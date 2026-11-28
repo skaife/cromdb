@@ -2,6 +2,25 @@
 
 CromDB Server, the `@cromdb/server` package and the `ghcr.io/skaife/cromdb-server` image. Each release is tagged `server-vX.Y.Z`. While it is 0.x, a release may change settings or behavior; this file says what to look out for.
 
+## 0.5.0
+
+To look out for:
+
+- Backups are off unless the server has a backups folder. The guide's `compose.yaml` now gives it one: the `cromdb-backups` volume, at `/backups`, named in `CROMDB_BACKUPS`. A server set up with the 0.4.0 `compose.yaml` makes no backups until you take the new one (or add the volume and the variable to yours).
+- Back up before upgrading: once a newer version has opened the data, an older one can't. The backup to keep is the one the version you run now makes.
+- Compaction now follows a file's free space (a quarter of the file, and at least 64 MB), not the number of entries purged.
+
+New:
+
+- Backups. Each night, at the start of maintenance, the server backs up its settings, the people and every database as one set in the backups folder; Back up now on the Backups page (or `POST /api/v0/server/backups`) makes one at once. `backupKeep` (7 by default) says how many sets are kept. With the server stopped, `cromdb-server backup` makes one too, and changes nothing in the data.
+- Restoring. One database while the server runs, from the Backups page: the file it replaces is kept for 30 days, and requests that meet the restore get 503 `DATABASE_RESTORING` with `Retry-After`. A whole server with `cromdb-server restore`, the server stopped; `--check` tries a set without restoring it.
+- Recovering. After a restore, what only the replaced file (or another backup of the database) holds comes back as suspects on the database's Backups tab, for its admins to accept, accept with edits, or discard.
+- Each copy's state: stale, a backup put in place, rewound, or retired, with a badge in the databases list and a banner on the database's pages, which then change nothing. A backup put in place by hand can be made the live copy (server admins).
+- Retiring a replica, from the database's Replicas tab, which also shows each replica's status and which replica introduced it.
+- The database's Settings tab shows its file size, the free space in it, and when it was last compacted.
+- A database the newest backup skipped (read-only, couldn't be opened, or its backup failed) keeps the sets that hold its last `backupKeep` backups until a newer set includes it again. The Backups page marks those sets "Kept", and the Status page warns: `Warning - Skipped: "Paging" couldn't be opened (...). Its last 7 backups are kept until it is fixed.`
+- Maintenance and backups skip a copy the engine can't purge or back up, and say why on the Status page ("Warning - Skipped: ..."), instead of failing on it each night.
+
 ## 0.4.0
 
 - The update check: a new setting, `updateCheck`, off unless turned on (in the admin UI's Settings, under Updates, or with `config set updateCheck yes`). When on, the server asks GitHub about once a day whether a newer version is published, and the Status page says so, with what changed and the steps to upgrade. It only reads the reply. It never downloads or installs anything.
