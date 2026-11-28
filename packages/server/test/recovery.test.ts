@@ -285,7 +285,7 @@ describe("suspects", () => {
 });
 
 describe("a copy that takes no changes", () => {
-  it("is left out of backups and left alone by maintenance, saying why, not failing", async () => {
+  it("is skipped by backups and by maintenance, saying why, not failing", async () => {
     const { admin, databaseId } = await withNotes();
     await retireThisCopy(databaseId);
     const started = await admin.api("POST", "/api/v0/server/backups");
@@ -304,15 +304,20 @@ describe("a copy that takes no changes", () => {
   });
 });
 
-describe("the backups of a copy that takes no changes", () => {
-  const backUp = async (browser: TestBrowser) => {
-    const started = await browser.api("POST", "/api/v0/server/backups");
-    expect(started.status).toBe(202);
-    await t.server.backups.settled();
-    return started.body.name as string;
-  };
-  const setNames = async (browser: TestBrowser) => ((await browser.api("GET", "/api/v0/server/backups")).body.sets as { name: string }[]).map((set) => set.name);
+/** Backs up now, and returns the set's name once it is finished. */
+async function backUp(browser: TestBrowser): Promise<string> {
+  const started = await browser.api("POST", "/api/v0/server/backups");
+  expect(started.status).toBe(202);
+  await t.server.backups.settled();
+  return started.body.name as string;
+}
 
+/** The sets' names, newest first. */
+async function setNames(browser: TestBrowser): Promise<string[]> {
+  return ((await browser.api("GET", "/api/v0/server/backups")).body.sets as { name: string }[]).map((set) => set.name);
+}
+
+describe("the backups of a copy that takes no changes", () => {
   it("keep its newest backupKeep sets past the count until it is live again, while other sets prune", async () => {
     const { databaseId } = await withNotes();
     await t.restart(async () => {
@@ -327,28 +332,64 @@ describe("the backups of a copy that takes no changes", () => {
     for (let n = 0; n < 3; n++) after.push(await backUp(admin));
     // The two sets that hold Notes stay; of the three without it, only the newest two do.
     expect(await setNames(admin)).toEqual([after[2], after[1], second, first]);
-    const copy = { databaseId, name: "Notes", state: "retired", kept: 2, sets: [second, first] };
-    expect((await admin.api("GET", "/api/v0/server/backups")).body.readOnly).toEqual([copy]);
-    expect((await admin.api("GET", "/api/v0/server/status")).body.backups.readOnly).toEqual([copy]);
-    expect(t.logs).toContain(`Kept the backup ${second} beyond backupKeep: it holds the last backups of "Notes" (retired), read-only until restored`);
+    const copy = { databaseId, name: "Notes", cause: "read-only", state: "retired", reason: expect.stringMatching(/^This copy is retired/), kept: 2, sets: [second, first] };
+    expect((await admin.api("GET", "/api/v0/server/backups")).body.skippedDatabases).toEqual([copy]);
+    expect((await admin.api("GET", "/api/v0/server/status")).body.backups.skippedDatabases).toEqual([copy]);
+    expect(t.logs).toContain(`Kept the backup ${second} beyond backupKeep: it holds the last backups of "Notes" (retired), which the newest backup skipped`);
     expect(t.logs).toContain(`Removed the backup ${after[0]}: only the newest 2 are kept (backupKeep)`);
 
-    // Restored, it is live again: its sets are no longer kept for it, and prune at the next run.
+    // Restored, it can change again, but its sets stay kept until a newer set holds it.
     expect((await admin.api("POST", `/api/v0/server/backups/${second}/restore`, { databaseId })).status).toBe(200);
-    expect((await admin.api("GET", "/api/v0/server/backups")).body.readOnly).toEqual([]);
+    expect((await admin.api("GET", "/api/v0/server/backups")).body.skippedDatabases).toEqual([{ ...copy, cause: "other", state: null }]);
     const last = await backUp(admin);
     expect(await setNames(admin)).toEqual([last, after[2]]);
-    expect((await admin.api("GET", "/api/v0/server/status")).body.backups.readOnly).toEqual([]);
+    expect((await admin.api("GET", "/api/v0/server/status")).body.backups.skippedDatabases).toEqual([]);
     // A restart and six backups: 5.8 s on a Windows runner.
   }, 30_000);
 
   it("are counted as none kept when no set holds it", async () => {
     const { admin, databaseId, set } = await withNotes();
     await retireThisCopy(databaseId);
-    expect((await admin.api("GET", "/api/v0/server/backups")).body.readOnly).toEqual([{ databaseId, name: "Notes", state: "retired", kept: 1, sets: [set] }]);
+    // Kept only once the newest set skipped it.
+    expect((await admin.api("GET", "/api/v0/server/backups")).body.skippedDatabases).toEqual([]);
+    await backUp(admin);
+    const skipped = { databaseId, name: "Notes", cause: "read-only", state: "retired", reason: expect.any(String) };
+    expect((await admin.api("GET", "/api/v0/server/backups")).body.skippedDatabases).toEqual([{ ...skipped, kept: 1, sets: [set] }]);
     rmSync(join(t.backupsDir, set), { recursive: true });
-    expect((await admin.api("GET", "/api/v0/server/backups")).body.readOnly).toEqual([{ databaseId, name: "Notes", state: "retired", kept: 0, sets: [] }]);
+    expect((await admin.api("GET", "/api/v0/server/backups")).body.skippedDatabases).toEqual([{ ...skipped, kept: 0, sets: [] }]);
   });
+});
+
+describe("the backups of a database the server couldn't open", () => {
+  it("keep its newest backupKeep sets past the count until a set holds it again", async () => {
+    const { databaseId } = await withNotes();
+    const file = join(t.dataDir, "databases", t.server.serverDb.databases().find((entry) => entry.databaseId === databaseId)?.file ?? "");
+    const aside = tempDir();
+    await t.restart(async () => {
+      expectExit(await runMain(["config", "set", "backupKeep", "2", "--data", t.dataDir]), 0);
+      copyFileSync(file, aside.join("notes.cromdb"));
+      rmSync(file);
+    });
+    let admin = t.browser();
+    await admin.login(h, h.users.admin);
+    const [first] = await setNames(admin);
+    const after: string[] = [];
+    for (let n = 0; n < 3; n++) after.push(await backUp(admin));
+    expect(await setNames(admin)).toEqual([after[2], after[1], first]);
+    const skipped = { databaseId, name: "Notes", cause: "unavailable", state: null, reason: expect.any(String), kept: 1, sets: [first] };
+    expect((await admin.api("GET", "/api/v0/server/status")).body.backups.skippedDatabases).toEqual([skipped]);
+
+    // Its file back: the next set holds it, and the old one prunes.
+    await t.restart(async () => {
+      copyFileSync(aside.join("notes.cromdb"), file);
+    });
+    aside.remove();
+    admin = t.browser();
+    await admin.login(h, h.users.admin);
+    const back = await backUp(admin);
+    expect(await setNames(admin)).toEqual([back, after[2]]);
+    expect((await admin.api("GET", "/api/v0/server/backups")).body.skippedDatabases).toEqual([]);
+  }, 30_000);
 });
 
 describe("what every route here refuses", () => {

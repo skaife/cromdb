@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { anythingWaiting, fieldOfPath, formOf, formProblems, httpsOf, settingsOf, waitingForRestart, type ServerSettings } from "../src/screens/server/server-settings.ts";
-import { keptNote, readOnlyWarning, skippedWarning } from "../src/screens/server/BackupsPage.tsx";
+import { keptNote, skippedDatabaseWarning, skippedWarning } from "../src/screens/server/BackupsPage.tsx";
 import { resultText, runSummary } from "../src/screens/server/StatusPage.tsx";
 
 const SAVED: ServerSettings = {
@@ -115,14 +115,21 @@ describe("the status page's words", () => {
     expect(skippedWarning("  ")).toBe("Warning - Skipped: unknown");
   });
 
-  it("say why a read-only database is left out, and what of it is kept", () => {
-    const copy = { databaseId: "p", name: "Paging", state: "rewound" as const, kept: 7, sets: ["a", "b"] };
-    expect(readOnlyWarning(copy)).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.');
-    expect(readOnlyWarning({ ...copy, state: "retired", kept: 1 })).toBe('Warning - Skipped: "Paging" is read-only (retired). Its last backup is kept until it is restored.');
-    expect(readOnlyWarning({ ...copy, state: "backup", kept: 0, sets: [] })).toBe('Warning - Skipped: "Paging" is read-only (a backup copy). No backup set holds it.');
+  it("say why a database was skipped, and what of it is kept", () => {
+    const copy = { databaseId: "p", name: "Paging", cause: "read-only" as const, state: "rewound" as const, reason: "This copy went back.", kept: 7, sets: ["a", "b"] };
+    expect(skippedDatabaseWarning(copy)).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.');
+    expect(skippedDatabaseWarning({ ...copy, state: "retired", kept: 1 })).toBe('Warning - Skipped: "Paging" is read-only (retired). Its last backup is kept until it is restored.');
+    expect(skippedDatabaseWarning({ ...copy, state: "backup", kept: 0, sets: [] })).toBe('Warning - Skipped: "Paging" is read-only (a backup copy). No backup set holds it.');
+    const closed = { ...copy, cause: "unavailable" as const, state: null, reason: "level 2 database; this server opens level 4 only" };
+    expect(skippedDatabaseWarning(closed)).toBe('Warning - Skipped: "Paging" couldn\'t be opened (level 2 database; this server opens level 4 only). Its last 7 backups are kept until it is fixed.');
+    expect(skippedDatabaseWarning({ ...copy, cause: "other", state: null, reason: "disk I/O error." })).toBe(
+      'Warning - Skipped: "Paging" wasn\'t backed up (disk I/O error). Its last 7 backups are kept until a backup includes it again.',
+    );
+    expect(skippedDatabaseWarning({ ...closed, reason: "" })).toContain("couldn't be opened (unknown).");
     const other = { ...copy, databaseId: "s", name: "Sales", sets: ["b"] };
     expect(keptNote("a", [copy, other])).toBe('Kept: holds the last backups of "Paging", which is read-only');
     expect(keptNote("b", [copy, other])).toBe('Kept: holds the last backups of "Paging" and "Sales", which are read-only');
+    expect(keptNote("b", [copy, { ...other, ...closed, databaseId: "s", name: "Sales", sets: ["b"] }])).toBe('Kept: holds the last backups of "Paging" and "Sales", which the newest backup skipped');
     expect(keptNote("c", [copy, other])).toBeUndefined();
   });
 

@@ -122,18 +122,27 @@ export interface BackupsOptions {
   readonly log: (message: string) => void;
 }
 
-/** A database whose copy here can't change until it is restored or made the live copy. */
-export interface ReadOnlyCopy {
+/**
+ * A database the newest set skipped that the server still has, and why, as
+ * it is now: its copy is read-only (retired, rewound, or a backup put in
+ * place), the server couldn't open it, or something else (its backup
+ * failed, or it was fixed since and no newer set includes it yet).
+ */
+export interface SkippedDatabase {
   readonly databaseId: string;
   readonly name: string;
-  readonly state: ReadOnlyState;
+  readonly cause: "read-only" | "unavailable" | "other";
+  /** For a read-only copy, its state; otherwise null. */
+  readonly state: ReadOnlyState | null;
+  /** Why: for an unavailable database, why it couldn't be opened; otherwise what the newest set says. */
+  readonly reason: string;
 }
 
-/** The read-only copies, each with how many backups of it are kept, and the sets kept for them beyond backupKeep's count. */
+/** The skipped databases, each with how many backups of it are kept, and the sets kept for them beyond backupKeep's count. */
 export interface Protection {
-  readonly copies: readonly (ReadOnlyCopy & { readonly kept: number })[];
-  /** Each protected set's name, with the read-only copies it is kept for. */
-  readonly sets: ReadonlyMap<string, readonly ReadOnlyCopy[]>;
+  readonly databases: readonly (SkippedDatabase & { readonly kept: number })[];
+  /** Each protected set's name, with the skipped databases it is kept for. */
+  readonly sets: ReadonlyMap<string, readonly SkippedDatabase[]>;
 }
 
 interface Target {
@@ -201,40 +210,50 @@ export class Backups {
   }
 
   /**
-   * The databases whose copies here are read-only (retired, rewound, or a
-   * backup put in place), and the sets that hold the newest backupKeep
-   * backups of each: pruning leaves those sets alone until the database is
-   * live again. Empty when backups are off.
+   * The databases the newest finished set skipped, whatever the reason,
+   * that the server still has, and the sets that hold the newest
+   * backupKeep backups of each: pruning leaves those sets alone until a
+   * newer set includes the database again. A database deleted from the
+   * server isn't one. Empty when backups are off.
    */
   async protection(): Promise<Protection> {
     const { folder, databases, driver } = this.#options;
-    if (folder === undefined) return { copies: [], sets: new Map() };
-    const readOnly: ReadOnlyCopy[] = [];
-    for (const state of databases.list()) {
-      if (state.status !== "open") continue;
-      let sync;
-      try {
-        sync = await driver.call("sync.state", { handle: state.handle, principal: SERVER_PRINCIPAL });
-      } catch {
+    const newest = folder === undefined ? undefined : listSets(folder).at(-1);
+    if (folder === undefined || newest === undefined) return { databases: [], sets: new Map() };
+    const registered = new Map(databases.list().map((state) => [state.record.databaseId, state]));
+    const skipped: SkippedDatabase[] = [];
+    for (const entry of newest.skipped) {
+      const state = registered.get(entry.databaseId);
+      if (state === undefined || skipped.some((known) => known.databaseId === entry.databaseId)) continue;
+      const { databaseId, name } = state.record;
+      if (state.status !== "open") {
+        skipped.push({ databaseId, name, cause: "unavailable", state: null, reason: state.reason });
         continue;
       }
-      const copyState = readOnlyState(sync);
-      if (copyState !== undefined) readOnly.push({ databaseId: state.record.databaseId, name: state.record.name, state: copyState });
+      let copyState;
+      try {
+        copyState = readOnlyState(await driver.call("sync.state", { handle: state.handle, principal: SERVER_PRINCIPAL }));
+      } catch {
+        copyState = undefined;
+      }
+      skipped.push(
+        copyState === undefined ? { databaseId, name, cause: "other", state: null, reason: entry.reason } : { databaseId, name, cause: "read-only", state: copyState, reason: entry.reason },
+      );
     }
     const kept = protectedSets(
       folder,
-      readOnly.map((copy) => copy.databaseId),
+      skipped.map((database) => database.databaseId),
       this.#options.keep(),
     );
-    const sets = new Map<string, ReadOnlyCopy[]>();
+    const sets = new Map<string, SkippedDatabase[]>();
     for (const [name, ids] of kept) {
       sets.set(
         name,
-        readOnly.filter((copy) => ids.includes(copy.databaseId)),
+        skipped.filter((database) => ids.includes(database.databaseId)),
       );
     }
-    const copies = readOnly.map((copy) => ({ ...copy, kept: [...kept.values()].filter((ids) => ids.includes(copy.databaseId)).length }));
-    return { copies, sets };
+    const counted = skipped.map((database) => ({ ...database, kept: [...kept.values()].filter((ids) => ids.includes(database.databaseId)).length }));
+    return { databases: counted, sets };
   }
 
   /** The backups folder's file system: its size and free space. */
@@ -350,7 +369,7 @@ export class Backups {
         throw new BackupError(`The set ${name} was written but its manifest can't be read back`);
       }
       log(
-        `Backed up to ${join(folder, name)}: ${set.databases} databases, ${megabytes(set.bytes)}, ${skipped.length} left out, ${((Date.now() - began) / 1000).toFixed(1)} s`,
+        `Backed up to ${join(folder, name)}: ${set.databases} databases, ${megabytes(set.bytes)}, ${skipped.length} skipped, ${((Date.now() - began) / 1000).toFixed(1)} s`,
       );
       if (trigger !== "command") {
         await this.#prune(folder);
@@ -367,16 +386,16 @@ export class Backups {
     }
   }
 
-  /** Removes the sets beyond backupKeep, except those that hold a read-only copy's last backups. */
+  /** Removes the sets beyond backupKeep, except those that hold the last backups of a database the newest set skipped. */
   async #prune(folder: string): Promise<void> {
     const { log } = this.#options;
     const keep = this.#options.keep();
     const { sets } = await this.protection();
     const all = listSets(folder);
     const beyond = new Set(all.slice(0, Math.max(0, all.length - keep)).map((set) => set.name));
-    for (const [name, copies] of sets) {
+    for (const [name, skipped] of sets) {
       if (beyond.has(name)) {
-        log(`Kept the backup ${name} beyond backupKeep: it holds the last backups of ${copies.map((copy) => `${JSON.stringify(copy.name)} (${copy.state})`).join(", ")}, read-only until restored`);
+        log(`Kept the backup ${name} beyond backupKeep: it holds the last backups of ${skipped.map((database) => `${JSON.stringify(database.name)} (${database.state ?? database.cause})`).join(", ")}, which the newest backup skipped`);
       }
     }
     for (const removed of prune(folder, keep, new Set(sets.keys()))) {
@@ -413,7 +432,7 @@ export class Backups {
       if (target.role === "database") {
         const reason = noBackupReason(await driver.call("sync.state", { handle: target.handle, principal: SERVER_PRINCIPAL }));
         if (reason !== undefined) {
-          log(`The backup leaves out ${target.what} (${target.databaseId}): ${reason}`);
+          log(`The backup skips ${target.what} (${target.databaseId}): ${reason}`);
           skipped.push({ databaseId: target.databaseId, name: target.name ?? target.what, reason });
           continue;
         }
@@ -424,7 +443,7 @@ export class Backups {
         if (target.role !== "database") {
           throw new BackupError(`Backing up ${target.what} failed: ${message(error)}`);
         }
-        log(`Backing up ${target.what} (${target.databaseId}) failed, so the set leaves it out: ${message(error)}`);
+        log(`Backing up ${target.what} (${target.databaseId}) failed, so the set skips it: ${message(error)}`);
         skipped.push({ databaseId: target.databaseId, name: target.name ?? target.what, reason: message(error) });
         continue;
       }

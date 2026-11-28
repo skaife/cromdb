@@ -453,7 +453,7 @@ export const BackupSet: Schema = object({
   bytes: integer,
   /** The databases in it; the server database and the directory are always in it too. */
   databases: integer,
-  /** Databases left out, and why. */
+  /** Databases skipped, and why. */
   skipped: { type: "array", items: object({ databaseId: string, name: string, reason: string }) },
 });
 
@@ -466,7 +466,7 @@ export const BackupRun: Schema = object(
     /** The set it made. */
     name: string,
     bytes: integer,
-    /** How many databases it left out. */
+    /** How many databases it skipped. */
     skipped: integer,
     /** Why it failed. */
     error: string,
@@ -510,15 +510,19 @@ export const DatabaseRestored: Schema = object({
 });
 
 /**
- * A database whose copy here is read-only (retired, rewound, or a backup put
- * in place): new sets leave it out, and the sets that hold its newest
- * backupKeep backups are kept past backupKeep's count until it is live
- * again (restored, or made the live copy).
+ * A database the newest set skipped that the server still has: the sets
+ * that hold its newest backupKeep backups are kept past backupKeep's count
+ * until a newer set includes it again. cause is as it is now: "read-only"
+ * (its copy is retired, rewound or a backup put in place; state says
+ * which), "unavailable" (the server couldn't open it; reason says why) or
+ * "other" (its backup failed, or it was fixed since; reason is the set's).
  */
-export const ReadOnlyCopy: Schema = object({
+export const SkippedDatabase: Schema = object({
   databaseId: string,
   name: string,
-  state: { enum: ["backup", "rewound", "retired"] },
+  cause: { enum: ["read-only", "unavailable", "other"] },
+  state: { type: ["string", "null"], enum: ["backup", "rewound", "retired", null] },
+  reason: string,
   /** How many backups of it are kept. */
   kept: integer,
   /** The sets kept for it, newest first. */
@@ -541,8 +545,8 @@ export const BackupList: Schema = object({
   space: { oneOf: [{ type: "null" }, Space] },
   /** Newest first. */
   sets: { type: "array", items: BackupSet },
-  /** The read-only copies, and the sets kept for them. Empty when backups are off. */
-  readOnly: { type: "array", items: ReadOnlyCopy },
+  /** The databases the newest set skipped, and the sets kept for them. Empty when backups are off. */
+  skippedDatabases: { type: "array", items: SkippedDatabase },
 });
 
 export const ServerStatus: Schema = object({
@@ -569,8 +573,8 @@ export const ServerStatus: Schema = object({
     last: { oneOf: [{ type: "null" }, BackupRun] },
     /** The backups folder's file system. */
     space: { oneOf: [{ type: "null" }, Space] },
-    /** The read-only copies, and the sets kept for them. Empty when backups are off. */
-    readOnly: { type: "array", items: ReadOnlyCopy },
+    /** The databases the newest set skipped, and the sets kept for them. Empty when backups are off. */
+    skippedDatabases: { type: "array", items: SkippedDatabase },
   }),
   /** The data directory's file system, or null if it can't be read. */
   dataSpace: { oneOf: [{ type: "null" }, Space] },
@@ -644,7 +648,7 @@ export const NAMED_SCHEMAS: Readonly<Record<string, Schema>> = {
   BackupSetDetail,
   DatabaseRestoreRequest,
   DatabaseRestored,
-  ReadOnlyCopy,
+  SkippedDatabase,
   BackupList,
   ServerStatus,
 };

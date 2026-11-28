@@ -307,9 +307,13 @@ Each backup is a set: a folder named by when it started, in UTC, such as
 and SHA-256. A folder ending in `.partial` is a backup that hasn't
 finished; the next backup removes it. The newest 7 sets are kept, and
 older ones are removed after each backup: change the number with Backups
-to keep on the Settings page (`backupKeep`). Sets that hold the last
-backups of a read-only database are kept too (see "A copy that takes no
-changes" below). The Backups page lists the sets, and the Status page shows
+to keep on the Settings page (`backupKeep`). When the newest set skipped
+a database, for whatever reason (it is read-only, the server couldn't open
+it, or its backup failed), the sets that hold its last 7 backups are kept
+too, until a newer set includes it again. The Backups page marks them
+"Kept", and the Status page warns, for example:
+
+    Warning - Skipped: "Paging" couldn't be opened (<reason>). Its last 7 backups are kept until it is fixed. The Backups page lists the sets, and the Status page shows
 the last one and the free space.
 
 While a database is being copied the server answers nothing else, so a
@@ -333,7 +337,7 @@ docker run --rm --user root --entrypoint tar -v cromdb-backups:/backups:ro -v "$
 To back up while the server is stopped, run the backup command. It makes
 one set in the same volume, never removes older ones, and never changes
 the data: a file made by an older server, which this one would convert at
-its first start, is left as it is and named in the set as left out (or,
+its first start, is left as it is and named in the set as skipped (or,
 for the server's own files, the command stops and says so):
 
 ```sh
@@ -400,13 +404,14 @@ sets made before hold it as it was.
 
 Since such a copy can't change, newer sets add nothing for it: its last
 backups from before it went read-only are what matters. So the sets that
-hold its newest 7 backups (`backupKeep`) are kept past that count, and the
-Backups page marks them "Kept". The Status page warns, for example:
+hold its newest 7 backups (`backupKeep`) are kept past that count, as for
+any skipped database (see Backups above). The Status page warns, for
+example:
 
     Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.
 
-Restoring the database from one of those sets is the way back. Once it is
-live again, its sets are removed as usual at the next backup.
+Restoring the database from one of those sets is the way back. Once a
+backup includes it again, its old sets are removed as usual.
 
 ### Copying the whole volume (one server only)
 
@@ -462,7 +467,7 @@ An upgrade replaces the container. The data stays in the volume.
    that is one way: an older image can't open the data afterwards. So the
    backup you may need is the one the current image makes. A newer
    image's backup command never converts anything either, but it can only
-   leave out the files it would convert, not back them up. To go back,
+   skip the files it would convert, not back them up. To go back,
    set the old version in `.env` again and restore that set with it.
 2. Set the new version in `.env` (`CROMDB_VERSION=...`), then:
 

@@ -146,7 +146,7 @@ export interface BackupRecord {
   readonly name?: string;
   /** The set's size in bytes, when it finished. */
   readonly bytes?: number;
-  /** How many databases were left out, when it finished. */
+  /** How many databases were skipped, when it finished. */
   readonly skipped?: number;
   /** Why it failed. */
   readonly error?: string;

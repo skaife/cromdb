@@ -220,7 +220,7 @@ describe("Back up now", () => {
     expect((await admin.api("GET", "/api/v0/server/status")).body.backups.last).toMatchObject({ ok: false });
   });
 
-  it("leaves out, and names, a database it can't back up", async () => {
+  it("skips, and names, a database it can't back up", async () => {
     const { admin, databaseId } = await withNotes();
     const file = t.server.serverDb.databases().find((entry) => entry.databaseId === databaseId)?.file ?? "";
     await t.restart(async () => {
@@ -240,10 +240,10 @@ describe("Back up now", () => {
     await admin.login(h, h.users.admin);
     expect(t.logs).toContain("Backups are off: there is no backups folder (--backups, or CROMDB_BACKUPS)");
     const list = await admin.api("GET", "/api/v0/server/backups");
-    expect(list.body).toEqual({ enabled: false, folder: null, keep: 7, running: false, current: null, last: null, space: null, sets: [], readOnly: [] });
+    expect(list.body).toEqual({ enabled: false, folder: null, keep: 7, running: false, current: null, last: null, space: null, sets: [], skippedDatabases: [] });
     const refused = await admin.api("POST", "/api/v0/server/backups");
     expect([refused.status, refused.body.error.code]).toEqual([409, "BACKUPS_OFF"]);
-    expect((await admin.api("GET", "/api/v0/server/status")).body.backups).toEqual({ enabled: false, last: null, space: null, readOnly: [] });
+    expect((await admin.api("GET", "/api/v0/server/status")).body.backups).toEqual({ enabled: false, last: null, space: null, skippedDatabases: [] });
 
     expect((await admin.api("POST", "/api/v0/invitations", { email: h.users.invited.email })).status).toBe(201);
     const person = t.browser();
@@ -283,7 +283,7 @@ describe("cromdb-server backup", () => {
         for (let n = 0; n < 2; n++) {
           const made = await runMain(["backup", "--data", t.dataDir, "--to", into.path]);
           expectExit(made, 0);
-          expect(made.io.lines).toContainEqual(expect.stringMatching(/^Backed up to .+: 1 databases, \d+\.\d MB, 0 left out, \d+\.\d s$/));
+          expect(made.io.lines).toContainEqual(expect.stringMatching(/^Backed up to .+: 1 databases, \d+\.\d MB, 0 skipped, \d+\.\d s$/));
         }
         // From CROMDB_BACKUPS when --to isn't given.
         expectExit(await runMain(["backup", "--data", t.dataDir], scriptedIo({ env: { CROMDB_BACKUPS: into.path } })), 0);
@@ -316,7 +316,7 @@ describe("cromdb-server backup", () => {
     }
   });
 
-  it("leaves out, and names, a database an older server made, and changes no file", async () => {
+  it("skips, and names, a database an older server made, and changes no file", async () => {
     await withNotes();
     const paths = dataPaths(t.dataDir);
     const into = tempDir();

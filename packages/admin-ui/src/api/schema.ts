@@ -433,10 +433,12 @@ export interface Schemas {
     replaced: string | null;
     registered: boolean;
   };
-  ReadOnlyCopy: {
+  SkippedDatabase: {
     databaseId: string;
     name: string;
-    state: "backup" | "rewound" | "retired";
+    cause: "read-only" | "unavailable" | "other";
+    state: "backup" | "rewound" | "retired" | null;
+    reason: string;
     kept: number;
     sets: string[];
   };
@@ -449,7 +451,7 @@ export interface Schemas {
     last: null | Schemas["BackupRun"];
     space: null | Schemas["Space"];
     sets: Schemas["BackupSet"][];
-    readOnly: Schemas["ReadOnlyCopy"][];
+    skippedDatabases: Schemas["SkippedDatabase"][];
   };
   ServerStatus: {
     serverName: string;
@@ -480,7 +482,7 @@ export interface Schemas {
       enabled: boolean;
       last: null | Schemas["BackupRun"];
       space: null | Schemas["Space"];
-      readOnly: Schemas["ReadOnlyCopy"][];
+      skippedDatabases: Schemas["SkippedDatabase"][];
     };
     dataSpace: null | Schemas["Space"];
     update: {

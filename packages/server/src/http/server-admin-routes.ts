@@ -119,11 +119,11 @@ function viewOf(context: Context) {
 
 const settingsReply = (context: Context, status = 200) => ({ status, json: viewOf(context), etag: context.services.admin.version });
 
-/** The read-only copies, each with the sets kept for it, newest first. */
-export async function readOnlyCopies(backups: Backups) {
-  const { copies, sets } = await backups.protection();
+/** The databases the newest set skipped, each with the sets kept for it, newest first. */
+export async function skippedDatabases(backups: Backups) {
+  const { databases, sets } = await backups.protection();
   const names = [...sets.keys()].sort(compareSetNames).reverse();
-  return copies.map((copy) => ({ ...copy, sets: names.filter((name) => sets.get(name)?.some((kept) => kept.databaseId === copy.databaseId)) }));
+  return databases.map((database) => ({ ...database, sets: names.filter((name) => sets.get(name)?.some((kept) => kept.databaseId === database.databaseId)) }));
 }
 
 async function backupList(context: Context) {
@@ -138,7 +138,7 @@ async function backupList(context: Context) {
     last: last ?? null,
     space: backups.space() ?? null,
     sets: backups.list().reverse(),
-    readOnly: await readOnlyCopies(backups),
+    skippedDatabases: await skippedDatabases(backups),
   };
 }
 
@@ -338,7 +338,7 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
     responses: { 200: json("The status.", ServerStatus) },
     handler: async (context) => {
       const { admin, databases } = context.services;
-      const readOnly = await readOnlyCopies(context.services.backups);
+      const skipped = await skippedDatabases(context.services.backups);
       const running = admin.running;
       const states = databases.list();
       const last = admin.maintenance.lastRun;
@@ -373,7 +373,7 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
             })),
           },
           update: admin.updates.status,
-          backups: { enabled: context.services.backups.enabled, last: context.services.backups.last ?? null, space: context.services.backups.space() ?? null, readOnly },
+          backups: { enabled: context.services.backups.enabled, last: context.services.backups.last ?? null, space: context.services.backups.space() ?? null, skippedDatabases: skipped },
           dataSpace: admin.dataSpace ?? null,
         },
       };

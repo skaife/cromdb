@@ -55,7 +55,7 @@ const STATUS = {
     enabled: true,
     last: { at: "2026-11-20T11:00:00.000Z", ok: true, trigger: "scheduled", name: "2026-11-20T10-59-58Z", bytes: 4_200_000, skipped: 0 },
     space: { totalBytes: 50_000_000_000, freeBytes: 12_300_000_000 },
-    readOnly: [] as { databaseId: string; name: string; state: string; kept: number; sets: string[] }[],
+    skippedDatabases: [] as { databaseId: string; name: string; cause: string; state: string | null; reason: string; kept: number; sets: string[] }[],
   },
   dataSpace: { totalBytes: 50_000_000_000, freeBytes: 12_400_000_000 },
 };
@@ -77,9 +77,10 @@ const BACKUPS = {
   last: STATUS.backups.last,
   space: STATUS.backups.space,
   sets: [{ ...SET, name: "2026-11-21T09-00-00Z", trigger: "manual", skipped: [{ databaseId: "d-old", name: "Old inventory", reason: "It is unavailable" }], databases: 3 }, SET],
-  readOnly: [] as { databaseId: string; name: string; state: string; kept: number; sets: string[] }[],
+  skippedDatabases: [] as { databaseId: string; name: string; cause: string; state: string | null; reason: string; kept: number; sets: string[] }[],
 };
-const PAGING = { databaseId: "d-paging", name: "Paging", state: "rewound", kept: 7, sets: [SET.name] };
+const PAGING = { databaseId: "d-paging", name: "Paging", cause: "read-only", state: "rewound", reason: "This copy went back.", kept: 7, sets: [SET.name] };
+const OLD = { databaseId: "d-old", name: "Old inventory", cause: "unavailable", state: null, reason: "level 2 database; this server opens level 4 only", kept: 1, sets: [SET.name] };
 
 function start(path: string, routes: Record<string, Answer | ((sent: Sent) => Answer)> = {}) {
   const server = fakeFetch({
@@ -321,10 +322,13 @@ describe("Status and Servers", () => {
     expect(storage).toContain("Backups: 12.3 GB free of 50.0 GB");
   });
 
-  it("warns about a read-only database that backups leave out, and says what is kept", async () => {
-    start("/server/status", { "GET /api/v0/server/status": { body: { ...STATUS, backups: { ...STATUS.backups, readOnly: [PAGING] } } } });
+  it("warns about each database the newest backup skipped, and says what is kept", async () => {
+    start("/server/status", { "GET /api/v0/server/status": { body: { ...STATUS, backups: { ...STATUS.backups, skippedDatabases: [PAGING, OLD] } } } });
     const warnings = await screen.findByRole("region", { name: "Warnings" });
-    expect(within(warnings).getByRole("listitem").textContent).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.');
+    expect(within(warnings).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      'Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.',
+      'Warning - Skipped: "Old inventory" couldn\'t be opened (level 2 database; this server opens level 4 only). Its last backup is kept until it is fixed.',
+    ]);
   });
 
   it("has no warnings while every database can change", async () => {
@@ -347,19 +351,19 @@ describe("Backups", () => {
     expect(screen.getByRole("region", { name: "Last backup" }).textContent).toMatch(/4\.2 MB$/);
     const rows = within(screen.getByRole("region", { name: "The backup sets, scrollable" })).getAllByRole("row");
     expect(rows).toHaveLength(3);
-    expect((rows[1] as HTMLElement).textContent).toMatch(/^2026-11-21T09-00-00Z.+Back up now3 \(1 left out: Old inventory\)4\.2 MBRestore…$/);
+    expect((rows[1] as HTMLElement).textContent).toMatch(/^2026-11-21T09-00-00Z.+Back up now3 \(1 skipped: Old inventory\)4\.2 MBRestore…$/);
     expect((rows[2] as HTMLElement).textContent).toMatch(/Nightly4/);
     expect(screen.getByRole("region", { name: "Keeping backups safe" }).textContent).toContain("isn't encrypted");
   });
 
   it("marks the sets kept for a read-only database, and warns about it", async () => {
-    start("/server/backups", { "GET /api/v0/server/backups": { body: { ...BACKUPS, readOnly: [PAGING] } } });
-    expect((await screen.findByRole("region", { name: "Kept in" })).textContent).toContain("The newest 7 kept (Settings), and the last backups of each read-only database");
+    start("/server/backups", { "GET /api/v0/server/backups": { body: { ...BACKUPS, skippedDatabases: [PAGING] } } });
+    expect((await screen.findByRole("region", { name: "Kept in" })).textContent).toContain("The newest 7 kept (Settings), and the last backups of each skipped database");
     const rows = within(screen.getByRole("region", { name: "The backup sets, scrollable" })).getAllByRole("row");
     expect((rows[1] as HTMLElement).textContent).not.toContain("Kept:");
     expect((rows[2] as HTMLElement).textContent).toContain('Kept: holds the last backups of "Paging", which is read-only');
-    const readOnly = screen.getByRole("region", { name: "Read-only databases" });
-    expect(within(readOnly).getByRole("listitem").textContent).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.');
+    const skipped = screen.getByRole("region", { name: "Skipped databases" });
+    expect(within(skipped).getByRole("listitem").textContent).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.');
   });
 
   it("starts a backup, follows it while it runs, then says what it made and lists it", async () => {

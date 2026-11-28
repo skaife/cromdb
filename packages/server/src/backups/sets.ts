@@ -46,7 +46,7 @@ export interface Manifest {
   readonly startedAt: string;
   readonly finishedAt: string;
   readonly files: readonly ManifestFile[];
-  /** Databases left out, and why. */
+  /** Databases skipped, and why. */
   readonly skipped: readonly { readonly databaseId: string; readonly name: string; readonly reason: string }[];
 }
 
@@ -160,15 +160,15 @@ export function setSummary(folder: string, name: string): BackupSet | undefined 
 }
 
 /**
- * The sets that hold the newest keep backups of each database in readOnly:
- * a copy that can't change gains nothing from newer sets, so its last
- * backups from before it went read-only are what matters. Maps each such
- * set's name to the IDs of the databases it is kept for.
+ * The sets that hold the newest keep backups of each database in skipped:
+ * a database newer sets don't hold keeps its last backups from before, so
+ * those are what matter for it. Maps each such set's name to the IDs of the
+ * databases it is kept for.
  */
-export function protectedSets(folder: string, readOnly: readonly string[], keep: number): Map<string, string[]> {
+export function protectedSets(folder: string, skipped: readonly string[], keep: number): Map<string, string[]> {
   const kept = new Map<string, string[]>();
-  if (readOnly.length === 0) return kept;
-  const holding = new Map<string, string[]>(readOnly.map((databaseId) => [databaseId, []]));
+  if (skipped.length === 0) return kept;
+  const holding = new Map<string, string[]>(skipped.map((databaseId) => [databaseId, []]));
   for (const set of listSets(folder).reverse()) {
     const manifest = readManifest(join(folder, set.name));
     for (const file of manifest?.files ?? []) {

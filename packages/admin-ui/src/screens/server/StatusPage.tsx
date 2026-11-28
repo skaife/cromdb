@@ -2,7 +2,7 @@
 // whether a newer version is published (when the update check is on); how
 // many databases it serves and which it couldn't open; the last backup and
 // the free space where the data and the backups are kept; warnings for the
-// read-only databases new backups leave out; and what the last
+// databases the newest backup skipped; and what the last
 // nightly maintenance did to each database. Peers come when servers sync
 // with each other (S5).
 
@@ -12,7 +12,7 @@ import { api } from "../../api/client.ts";
 import type { Schemas } from "../../api/schema.ts";
 import { errorMessage, formatMoment } from "../../app/format.ts";
 import { usePageTitle } from "../../app/title.ts";
-import { lastRunText, readOnlyWarning, skippedWarning, spaceText } from "./BackupsPage.tsx";
+import { lastRunText, skippedDatabaseWarning, skippedWarning, spaceText } from "./BackupsPage.tsx";
 import { hourLabel } from "./server-settings.ts";
 
 type Status = Schemas["ServerStatus"];
@@ -140,14 +140,14 @@ function StatusBody({ status }: { status: Status }) {
         </section>
       </div>
 
-      {backups.readOnly.length === 0 ? null : (
+      {backups.skippedDatabases.length === 0 ? null : (
         <section className="card" aria-labelledby="status-warnings">
           <h2 id="status-warnings" className="small-heading">
             Warnings
           </h2>
           <ul className="small warning-list">
-            {backups.readOnly.map((copy) => (
-              <li key={copy.databaseId}>{readOnlyWarning(copy)}</li>
+            {backups.skippedDatabases.map((database) => (
+              <li key={database.databaseId}>{skippedDatabaseWarning(database)}</li>
             ))}
           </ul>
           <p className="muted small">

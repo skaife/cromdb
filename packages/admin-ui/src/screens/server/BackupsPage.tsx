@@ -1,7 +1,7 @@
 // The server's backups, for server admins: whether backups are on and where
 // they go, Back up now, the last run, the free space where they are kept,
 // every set in the backups folder, newest first, which of them are kept
-// past backupKeep for a read-only database, and restoring one database
+// past backupKeep for a database the newest set skipped, and restoring one database
 // from a set while the server runs. A whole server is restored with the
 // restore command, the server stopped; the page says so.
 //
@@ -24,7 +24,7 @@ type Run = Schemas["BackupRun"];
 type Space = Schemas["Space"];
 type Detail = Schemas["BackupSetDetail"];
 type Restored = Schemas["DatabaseRestored"];
-type ReadOnlyCopy = Schemas["ReadOnlyCopy"];
+type SkippedDatabase = Schemas["SkippedDatabase"];
 
 const GUIDE = "https://github.com/skaife/cromdb/blob/main/docker/README.md#backups";
 
@@ -38,11 +38,11 @@ export function triggerLabel(trigger: BackupSet["trigger"]): string {
   return trigger === "scheduled" ? "Nightly" : trigger === "manual" ? "Back up now" : "Backup command";
 }
 
-/** The last run under its time: the set's size and what it left out, or when and why it failed. */
+/** The last run under its time: the set's size and what it skipped, or when and why it failed. */
 export function lastRunText(run: Run): string {
   if (!run.ok) return `${formatMoment(run.at)}: ${run.error ?? "see the server's log"}`;
   const left = run.skipped ?? 0;
-  return `${formatBytes(run.bytes ?? 0)}${left > 0 ? `, ${left} ${left === 1 ? "database" : "databases"} left out` : ""}`;
+  return `${formatBytes(run.bytes ?? 0)}${left > 0 ? `, ${left} ${left === 1 ? "database" : "databases"} skipped` : ""}`;
 }
 
 /** What a finished run says, from its record. */
@@ -63,21 +63,32 @@ export function skippedWarning(why: string | undefined): string {
   return `Warning - Skipped: ${why === undefined || why.trim() === "" ? "unknown" : why}`;
 }
 
-const STATE_WORD: Record<ReadOnlyCopy["state"], string> = { backup: "a backup copy", rewound: "rewound", retired: "retired" };
+const STATE_WORD: Record<NonNullable<SkippedDatabase["state"]>, string> = { backup: "a backup copy", rewound: "rewound", retired: "retired" };
 
-/** Why new sets leave a read-only database out, and what is kept of it. */
-export function readOnlyWarning(copy: ReadOnlyCopy): string {
-  const kept =
-    copy.kept === 0 ? "No backup set holds it." : copy.kept === 1 ? "Its last backup is kept until it is restored." : `Its last ${copy.kept} backups are kept until it is restored.`;
-  return skippedWarning(`"${copy.name}" is read-only (${STATE_WORD[copy.state]}). ${kept}`);
+/** A reason inside parentheses, without its last full stop. */
+const inParentheses = (reason: string) => `(${reason.trim().replace(/\.$/, "") || "unknown"})`;
+
+/** Why new sets skip a database, and what is kept of it. */
+export function skippedDatabaseWarning(database: SkippedDatabase): string {
+  const until = database.cause === "read-only" ? "until it is restored" : database.cause === "unavailable" ? "until it is fixed" : "until a backup includes it again";
+  const kept = database.kept === 0 ? "No backup set holds it." : database.kept === 1 ? `Its last backup is kept ${until}.` : `Its last ${database.kept} backups are kept ${until}.`;
+  const what =
+    database.cause === "read-only"
+      ? `is read-only (${database.state === null ? "unknown" : STATE_WORD[database.state]})`
+      : database.cause === "unavailable"
+        ? `couldn't be opened ${inParentheses(database.reason)}`
+        : `wasn't backed up ${inParentheses(database.reason)}`;
+  return skippedWarning(`"${database.name}" ${what}. ${kept}`);
 }
 
-/** The note on a set kept for read-only databases, or undefined for a set that isn't. */
-export function keptNote(set: string, readOnly: readonly ReadOnlyCopy[]): string | undefined {
-  const names = readOnly.filter((copy) => copy.sets.includes(set)).map((copy) => `"${copy.name}"`);
-  if (names.length === 0) return undefined;
+/** The note on a set kept for skipped databases, or undefined for a set that isn't. */
+export function keptNote(set: string, skipped: readonly SkippedDatabase[]): string | undefined {
+  const holding = skipped.filter((database) => database.sets.includes(set));
+  if (holding.length === 0) return undefined;
+  const names = holding.map((database) => `"${database.name}"`);
   const listed = names.length === 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
-  return `Kept: holds the last backups of ${listed}, which ${names.length === 1 ? "is" : "are"} read-only`;
+  const why = holding.every((database) => database.cause === "read-only") ? `${names.length === 1 ? "is" : "are"} read-only` : "the newest backup skipped";
+  return `Kept: holds the last backups of ${listed}, which ${why}`;
 }
 
 /** Free space as people read it: "12.3 GB free of 50.0 GB". */
@@ -200,23 +211,23 @@ function BackupsBody({
           <p className="stat-value wrap">{list.folder}</p>
           <p className="muted small">{list.space === null ? "Free space unknown" : spaceText(list.space)}</p>
           <p className="muted small">
-            The newest {list.keep} kept (<Link to="/server/settings">Settings</Link>){list.readOnly.some((copy) => copy.sets.length > 0) ? ", and the last backups of each read-only database" : ""}
+            The newest {list.keep} kept (<Link to="/server/settings">Settings</Link>){list.skippedDatabases.some((database) => database.sets.length > 0) ? ", and the last backups of each skipped database" : ""}
           </p>
         </section>
       </div>
 
-      {list.readOnly.length === 0 ? null : (
-        <section className="card" aria-labelledby="backups-read-only">
-          <h2 id="backups-read-only" className="small-heading">
-            Read-only databases
+      {list.skippedDatabases.length === 0 ? null : (
+        <section className="card" aria-labelledby="backups-skipped">
+          <h2 id="backups-skipped" className="small-heading">
+            Skipped databases
           </h2>
           <ul className="small warning-list">
-            {list.readOnly.map((copy) => (
-              <li key={copy.databaseId}>{readOnlyWarning(copy)}</li>
+            {list.skippedDatabases.map((database) => (
+              <li key={database.databaseId}>{skippedDatabaseWarning(database)}</li>
             ))}
           </ul>
           <p className="muted small">
-            New sets leave out a database that can&apos;t change. To go on with it, restore it from one of its kept sets, then recover from the copy the restore keeps aside; the guide&apos;s &quot;A copy that takes no changes&quot; shows how.
+            The newest backup skipped these databases, so the sets with their last backups are kept until a backup includes them again. A read-only one goes on once it is restored from one of its kept sets, then recovered from the copy the restore keeps aside; the guide&apos;s &quot;A copy that takes no changes&quot; shows how.
           </p>
         </section>
       )}
@@ -271,7 +282,7 @@ function BackupsBody({
               </thead>
               <tbody>
                 {list.sets.map((set) => {
-                  const note = keptNote(set.name, list.readOnly);
+                  const note = keptNote(set.name, list.skippedDatabases);
                   return (
                     <tr key={set.name}>
                       <th scope="row" className="row-name">
@@ -285,7 +296,7 @@ function BackupsBody({
                         {set.skipped.length === 0 ? null : (
                           <span className="error small">
                             {" "}
-                            ({set.skipped.length} left out: {set.skipped.map((skipped) => skipped.name).join(", ")})
+                            ({set.skipped.length} skipped: {set.skipped.map((skipped) => skipped.name).join(", ")})
                           </span>
                         )}
                       </td>

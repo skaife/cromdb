@@ -188,7 +188,7 @@ makes one into `--to`, or else `CROMDB_BACKUPS`; it refuses while the
 server runs, as every command does.
 
 A backup never changes the data. The backup command converts nothing: a
-database file an older server made, which `start` would raise, is left out
+database file an older server made, which `start` would raise, is skipped
 and named with the reason, and if that is `server.cromdb` or the directory
 the command stops before writing anything, saying to back it up with the
 version that made it. Nor does it record its run in `server.cromdb`. Back up
@@ -201,7 +201,7 @@ with the version you run now before you upgrade.
   deployment ID, name and versions, when the backup started and finished,
   and for each file its role, the database and instance it is a backup of,
   its size and its SHA-256. A database the server couldn't open, or whose
-  backup failed, is left out and named in the manifest with the reason. So
+  backup failed, is skipped and named in the manifest with the reason. So
   is one whose copy here is read-only for good (rewound or retired) or is
   itself a backup put in place: the engine backs up no such copy. The sets
   made before hold it as it was.
@@ -217,12 +217,15 @@ with the version you run now before you upgrade.
 - **Kept.** After each backup by the running server, the oldest sets beyond
   `backupKeep` (7 by default, 1 to 365, a setting that takes effect at once)
   are removed, except the sets that hold the newest `backupKeep` backups of
-  a database whose copy here is read-only (retired, rewound, or a backup put
-  in place). New sets leave such a copy out, so its last backups from before
-  are kept until it is live again (restored, or made the live copy); then
-  its sets are removed as usual at the next backup. Sets stay whole. The
-  Backups and Status pages list each read-only copy, how many backups of it
-  are kept and in which sets (`readOnly` in both answers). Only folders that
+  a database the newest set skipped, whatever the reason: its copy here is
+  read-only (retired, rewound, or a backup put in place), the server
+  couldn't open it, or its backup failed. Its last backups from before are
+  kept until a newer set includes it again; then its old sets are removed
+  as usual. A database the server no longer has isn't counted. Sets stay
+  whole. The Backups and Status pages list each skipped database, why, how
+  many backups of it are kept and in which sets (`skippedDatabases` in both
+  answers), and warn: "Warning - Skipped: "Paging" couldn't be opened
+  (...). Its last 7 backups are kept until it is fixed." Only folders that
   are sets, with a manifest, are ever removed. The backup command never
   removes any.
 - **Record.** The running server keeps the last backup's result in

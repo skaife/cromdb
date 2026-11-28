@@ -3,7 +3,7 @@
 // server runs; then the running server's own Back up now is the way.
 //
 // A backup never changes the data: nothing is raised (a file an older server
-// made is refused, or left out and named), and no record of the run is
+// made is refused, or skipped and named), and no record of the run is
 // written. A backup taken before an upgrade is then of the data exactly as
 // the older server left it.
 
