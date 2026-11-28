@@ -339,7 +339,8 @@ describe("the backups of a copy that takes no changes", () => {
     const last = await backUp(admin);
     expect(await setNames(admin)).toEqual([last, after[2]]);
     expect((await admin.api("GET", "/api/v0/server/status")).body.backups.readOnly).toEqual([]);
-  });
+    // A restart and six backups: 5.8 s on a Windows runner.
+  }, 30_000);
 
   it("are counted as none kept when no set holds it", async () => {
     const { admin, databaseId, set } = await withNotes();
