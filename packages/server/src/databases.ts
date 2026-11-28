@@ -2,11 +2,11 @@
 // their open handles.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Driver } from "@cromdb/driver";
 import { adopt, checkSet, copyInto, RestoreError } from "./backups/restore.js";
-import type { DataPaths } from "./data-dir.js";
+import { restrict, type DataPaths } from "./data-dir.js";
 import { SERVER_PRINCIPAL } from "./directory/directory.js";
 import { openServerFile } from "./store/open.js";
 import { serverFile, type DatabaseRecord, type ServerDb } from "./store/server-db.js";
@@ -296,6 +296,87 @@ export class Databases {
     if (this.#restoring.has(databaseId)) return true;
     const state = this.#byId.get(databaseId);
     return handle !== undefined && state?.status === "open" && state.handle !== handle;
+  }
+
+  /** The files restores replaced for this database, kept in databases/replaced, oldest first. */
+  replacedCopies(databaseId: string): { name: string; keptAt: string; bytes: number }[] {
+    const file = this.#byId.get(databaseId)?.record.file;
+    if (file === undefined) return [];
+    const folder = join(this.#paths.databases, "replaced");
+    let names: string[];
+    try {
+      names = readdirSync(folder);
+    } catch {
+      return [];
+    }
+    const copies = [];
+    for (const name of names.sort()) {
+      const match = REPLACED_NAME.exec(name);
+      const stamp = match?.[2];
+      if (match?.[1] !== file || stamp === undefined) continue;
+      const keptAt = `${stamp.slice(0, 13)}:${stamp.slice(14, 16)}:${stamp.slice(17, 19)}.000Z`;
+      copies.push({ name, keptAt, bytes: statSync(join(folder, name)).size });
+    }
+    return copies;
+  }
+
+  /** The path of a file a restore replaced for this database, or undefined if it has no such file. */
+  replacedPath(databaseId: string, name: string): string | undefined {
+    return this.replacedCopies(databaseId).some((copy) => copy.name === name) ? join(this.#paths.databases, "replaced", name) : undefined;
+  }
+
+  /**
+   * Runs work on a copy of the file at source, made in the data directory's
+   * recovering folder and removed afterwards, so the file itself is only
+   * read: opening a file can write to it.
+   */
+  async withCopy<T>(source: string, work: (path: string) => Promise<T>): Promise<T> {
+    const folder = join(this.#paths.root, "recovering");
+    mkdirSync(folder, { recursive: true });
+    restrict(folder, 0o700);
+    const path = join(folder, `${randomUUID()}.cromdb`);
+    try {
+      copyFileSync(source, path);
+      restrict(path, 0o600);
+      return await work(path);
+    } finally {
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+        rmSync(path + suffix, { force: true });
+      }
+    }
+  }
+
+  /**
+   * Makes a database whose file is a backup (someone put one in place by
+   * hand) the live copy: it is adopted, with a new instance ID and the one
+   * it was a backup of retired, and opened again. Only safe when no other
+   * copy of that replica is in use. Waits while a backup or a restore runs.
+   */
+  adoptInPlace(databaseId: string, by: string): Promise<{ state: OpenDatabase; instanceId: string; retired: string }> {
+    return this.#inTurn(async () => {
+      this.#restoring.add(databaseId);
+      try {
+        const before = this.#byId.get(databaseId);
+        if (before === undefined || before.status !== "open") {
+          throw new Error(`Database ${databaseId} is not open`);
+        }
+        const path = join(this.#paths.databases, before.record.file);
+        await this.#driver.call("database.close", { handle: before.handle });
+        let adopted;
+        try {
+          adopted = await this.#driver.call("database.adopt", { storage: serverFile(path), principal: SERVER_PRINCIPAL });
+        } catch (error) {
+          this.#byId.set(databaseId, await this.#openOne(before.record, this.#serverDb.identity.directoryDatabaseId));
+          throw error;
+        }
+        const state: OpenDatabase = { record: before.record, status: "open", handle: adopted.handle };
+        this.#byId.set(databaseId, state);
+        this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) made the live copy by ${by}: its file was a backup of ${adopted.retired}, now retired; instance ${adopted.instanceId}`);
+        return { state, instanceId: adopted.instanceId, retired: adopted.retired };
+      } finally {
+        this.#restoring.delete(databaseId);
+      }
+    });
   }
 
   /** Removes the files restores replaced that are older than REPLACED_KEEP_DAYS. Returns their names. */

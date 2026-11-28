@@ -11,6 +11,7 @@ import type { Person as StoredPerson, Status } from "../directory/person.js";
 import { compareStrings, emailProblem, normalizeEmail } from "../text.js";
 import { SERVER_ADMIN_ROUTES } from "./server-admin-routes.js";
 import { DATABASE_ROUTES } from "./database-routes.js";
+import { RECOVERY_ROUTES } from "./recovery-routes.js";
 import { ApiError } from "./errors.js";
 import { loginRefusedPage, OUTCOME_STATUS, type LoginOutcome } from "./pages.js";
 import type { Context, Reply, ResponseDoc, Route, Services } from "./route.js";
@@ -529,4 +530,4 @@ const SERVER_ROUTES: readonly Route[] = [
 ];
 
 /** Every route the server answers. */
-export const ROUTES: readonly Route[] = [...SERVER_ROUTES, ...SERVER_ADMIN_ROUTES, ...DATABASE_ROUTES];
+export const ROUTES: readonly Route[] = [...SERVER_ROUTES, ...SERVER_ADMIN_ROUTES, ...DATABASE_ROUTES, ...RECOVERY_ROUTES];

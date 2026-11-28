@@ -8,7 +8,7 @@ import { Routed } from "./routed.tsx";
 const ADA = { personId: "p-ada", displayName: "Ada Admin", email: "ada@example.com", serverAdmin: true, serverName: "office-1" };
 const full = { visible: true, read: true, write: true, create: true, admin: true };
 const readOnly = { visible: true, read: true, write: false, create: false, admin: false };
-const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full };
+const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok" };
 const BASE = "/api/v0/databases/d-1";
 const ACL = {
   admins: ["p-ada", "cromdb-server"],
@@ -179,9 +179,9 @@ describe("the Replicas tab", () => {
       [`GET ${BASE}/replicas`]: {
         body: {
           replicas: [
-            { instanceId: "i-office", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisCopy: true },
-            { instanceId: "i-warehouse", name: "warehouse", createdAt: "2026-11-13T10:00:00Z", thisCopy: false, knownThrough: 12 },
-            { instanceId: "i-0123456789abcdef", createdAt: "2026-11-14T10:00:00Z", thisCopy: false, knownThrough: 0 },
+            { instanceId: "i-office", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisCopy: true, status: "active" },
+            { instanceId: "i-warehouse", name: "warehouse", createdAt: "2026-11-13T10:00:00Z", thisCopy: false, knownThrough: 12, status: "active" },
+            { instanceId: "i-0123456789abcdef", createdAt: "2026-11-14T10:00:00Z", thisCopy: false, knownThrough: 0, status: "retired" },
           ],
           stale: false,
           purgedThrough: 0,
@@ -190,8 +190,11 @@ describe("the Replicas tab", () => {
     });
     const table = await screen.findByRole("table", { name: "The replicas" });
     const rows = within(table).getAllByRole("row").slice(1);
-    expect(rows.map((row) => within(row).getAllByRole("cell")[0]?.textContent)).toEqual(["n/a", "Yes", "Not yet"]);
-    expect((within(rows[0] as HTMLElement).getByRole("rowheader")).textContent).toMatch("office-1 (this copy) Active");
+    expect(rows.map((row) => within(row).getAllByRole("cell")[0]?.textContent)).toEqual(["Active", "Active", "Retired"]);
+    expect(rows.map((row) => within(row).getAllByRole("cell")[1]?.textContent)).toEqual(["n/a", "Yes", "Not yet"]);
+    expect((within(rows[0] as HTMLElement).getByRole("rowheader")).textContent).toMatch("office-1 (this copy)");
+    // Retire for every copy but this one and one already retired.
+    expect(rows.map((row) => within(row).queryByRole("button")?.textContent ?? null)).toEqual([null, "Retire…", null]);
     expect((within(rows[2] as HTMLElement).getByRole("rowheader")).textContent).toMatch("i-012345…");
     expect(screen.getByText(/come when servers sync with each other/)).toBeTruthy();
   });

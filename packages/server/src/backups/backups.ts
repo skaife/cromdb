@@ -19,6 +19,7 @@ import { restrict } from "../data-dir.js";
 import type { Databases } from "../databases.js";
 import { SERVER_PRINCIPAL } from "../directory/directory.js";
 import type { BackupRecord, ServerDb } from "../store/server-db.js";
+import { noBackupReason, readOnlyState, type ReadOnlyState } from "../states.js";
 import {
   freeName,
   isSetName,
@@ -28,6 +29,7 @@ import {
   MANIFEST_FORMAT,
   MANIFEST_KIND,
   PARTIAL,
+  protectedSets,
   prune,
   removeUnfinished,
   setSummary,
@@ -120,6 +122,20 @@ export interface BackupsOptions {
   readonly log: (message: string) => void;
 }
 
+/** A database whose copy here can't change until it is restored or made the live copy. */
+export interface ReadOnlyCopy {
+  readonly databaseId: string;
+  readonly name: string;
+  readonly state: ReadOnlyState;
+}
+
+/** The read-only copies, each with how many backups of it are kept, and the sets kept for them beyond backupKeep's count. */
+export interface Protection {
+  readonly copies: readonly (ReadOnlyCopy & { readonly kept: number })[];
+  /** Each protected set's name, with the read-only copies it is kept for. */
+  readonly sets: ReadonlyMap<string, readonly ReadOnlyCopy[]>;
+}
+
 interface Target {
   readonly role: ManifestFile["role"];
   readonly handle: string;
@@ -182,6 +198,43 @@ export class Backups {
     const path = join(folder, name);
     const manifest = readManifest(path);
     return manifest === undefined || manifest.name !== name ? undefined : { folder: path, manifest };
+  }
+
+  /**
+   * The databases whose copies here are read-only (retired, rewound, or a
+   * backup put in place), and the sets that hold the newest backupKeep
+   * backups of each: pruning leaves those sets alone until the database is
+   * live again. Empty when backups are off.
+   */
+  async protection(): Promise<Protection> {
+    const { folder, databases, driver } = this.#options;
+    if (folder === undefined) return { copies: [], sets: new Map() };
+    const readOnly: ReadOnlyCopy[] = [];
+    for (const state of databases.list()) {
+      if (state.status !== "open") continue;
+      let sync;
+      try {
+        sync = await driver.call("sync.state", { handle: state.handle, principal: SERVER_PRINCIPAL });
+      } catch {
+        continue;
+      }
+      const copyState = readOnlyState(sync);
+      if (copyState !== undefined) readOnly.push({ databaseId: state.record.databaseId, name: state.record.name, state: copyState });
+    }
+    const kept = protectedSets(
+      folder,
+      readOnly.map((copy) => copy.databaseId),
+      this.#options.keep(),
+    );
+    const sets = new Map<string, ReadOnlyCopy[]>();
+    for (const [name, ids] of kept) {
+      sets.set(
+        name,
+        readOnly.filter((copy) => ids.includes(copy.databaseId)),
+      );
+    }
+    const copies = readOnly.map((copy) => ({ ...copy, kept: [...kept.values()].filter((ids) => ids.includes(copy.databaseId)).length }));
+    return { copies, sets };
   }
 
   /** The backups folder's file system: its size and free space. */
@@ -300,9 +353,7 @@ export class Backups {
         `Backed up to ${join(folder, name)}: ${set.databases} databases, ${megabytes(set.bytes)}, ${skipped.length} left out, ${((Date.now() - began) / 1000).toFixed(1)} s`,
       );
       if (trigger !== "command") {
-        for (const removed of prune(folder, this.#options.keep())) {
-          log(`Removed the backup ${removed}: only the newest ${this.#options.keep()} are kept (backupKeep)`);
-        }
+        await this.#prune(folder);
       }
       await this.#record({ at: now().toISOString(), ok: true, trigger, name, bytes: set.bytes, skipped: skipped.length });
       return set;
@@ -313,6 +364,23 @@ export class Backups {
       log(`The backup failed: ${message(error)}`);
       await this.#record({ at: now().toISOString(), ok: false, trigger, error: message(error) });
       throw error instanceof BackupError ? error : new BackupError(message(error));
+    }
+  }
+
+  /** Removes the sets beyond backupKeep, except those that hold a read-only copy's last backups. */
+  async #prune(folder: string): Promise<void> {
+    const { log } = this.#options;
+    const keep = this.#options.keep();
+    const { sets } = await this.protection();
+    const all = listSets(folder);
+    const beyond = new Set(all.slice(0, Math.max(0, all.length - keep)).map((set) => set.name));
+    for (const [name, copies] of sets) {
+      if (beyond.has(name)) {
+        log(`Kept the backup ${name} beyond backupKeep: it holds the last backups of ${copies.map((copy) => `${JSON.stringify(copy.name)} (${copy.state})`).join(", ")}, read-only until restored`);
+      }
+    }
+    for (const removed of prune(folder, keep, new Set(sets.keys()))) {
+      log(`Removed the backup ${removed}: only the newest ${keep} are kept (backupKeep)`);
     }
   }
 
@@ -342,6 +410,14 @@ export class Backups {
     const files: ManifestFile[] = [];
     for (const target of targets) {
       const path = join(into, ...target.path.split("/"));
+      if (target.role === "database") {
+        const reason = noBackupReason(await driver.call("sync.state", { handle: target.handle, principal: SERVER_PRINCIPAL }));
+        if (reason !== undefined) {
+          log(`The backup leaves out ${target.what} (${target.databaseId}): ${reason}`);
+          skipped.push({ databaseId: target.databaseId, name: target.name ?? target.what, reason });
+          continue;
+        }
+      }
       try {
         await driver.call("database.backup", { handle: target.handle, principal: SERVER_PRINCIPAL, target: { kind: "sqlite", path } });
       } catch (error) {

@@ -100,6 +100,8 @@ export interface Route {
   readonly auth: Auth;
   /** If-Match is required (428 without it). */
   readonly ifMatch?: boolean;
+  /** Works on a copy that takes no changes (a search, say): never refused as READ_ONLY. */
+  readonly worksReadOnly?: boolean;
   /** Query parameters, all optional. */
   readonly query?: Readonly<Record<string, Schema>>;
   /** Unknown or malformed query parameters are refused (400). Browser routes are lenient. */
@@ -146,6 +148,9 @@ export function allResponses(route: Route): Readonly<Record<number, ResponseDoc>
     add(415, error("UNSUPPORTED_MEDIA_TYPE: a body must be application/json."));
   }
   add(500, error("INTERNAL: a fault in the server; it is logged."));
+  if (route.path.includes("{databaseId}") && changes && route.worksReadOnly !== true) {
+    add(409, error("READ_ONLY: this server's copy of the database takes no changes now (see its state)."));
+  }
   if (route.path.includes("{databaseId}")) {
     add(503, error("DATABASE_RESTORING: a restore holds the database; try again after Retry-After seconds."));
   }

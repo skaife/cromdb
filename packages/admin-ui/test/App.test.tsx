@@ -12,8 +12,8 @@ const IVY = { personId: "p-ivy", displayName: "Ivy Invited", email: "ivy@example
 const full = { visible: true, read: true, write: true, create: true, admin: true };
 const DATABASES = {
   databases: [
-    { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full },
-    { databaseId: "d-2", name: "Suggestions box", createdAt: "2026-11-15T10:00:00Z", createdBy: "p-carol", access: { visible: true, read: false, write: false, create: true, admin: false } },
+    { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok" },
+    { databaseId: "d-2", name: "Suggestions box", createdAt: "2026-11-15T10:00:00Z", createdBy: "p-carol", access: { visible: true, read: false, write: false, create: true, admin: false }, state: "ok" },
   ],
   unavailable: [{ databaseId: "d-3", name: "Old inventory", reason: "Level 2 database; this server hosts level 4 only" }],
 };
@@ -123,7 +123,7 @@ describe("the Databases list", () => {
       "GET /api/v0/databases": { body: { databases: [], unavailable: [] } },
       "POST /api/v0/databases": (request) => ({
         status: 201,
-        body: { databaseId: "d-new", name: (request.body as { name: string }).name, createdAt: "2026-11-21T10:00:00Z", createdBy: "p-ada", access: full },
+        body: { databaseId: "d-new", name: (request.body as { name: string }).name, createdAt: "2026-11-21T10:00:00Z", createdBy: "p-ada", access: full, state: "ok" },
       }),
     });
     await userEvent.click(await screen.findByRole("button", { name: "New database" }));

@@ -98,8 +98,8 @@ test("Replicas lists every copy this server's copy knows of", async ({ page }, i
   const table = page.getByRole("table", { name: "The replicas" });
   await expect(table.getByRole("row")).toHaveCount(3);
   await expect(table.getByRole("rowheader").first()).toContainText("(this copy)");
-  await expect(table.getByRole("rowheader").first()).toContainText("Active");
-  await expect(table.getByRole("row").nth(2).getByRole("cell").first()).toHaveText("Yes");
+  await expect(table.getByRole("row").nth(1).getByRole("cell").first()).toHaveText("Active");
+  await expect(table.getByRole("row").nth(2).getByRole("cell").nth(1)).toHaveText("Yes");
   await checkScreen(page, info, "replicas", watched);
 });
 

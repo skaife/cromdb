@@ -130,6 +130,13 @@ export const Database: Schema = object({
   /** A person ID. */
   createdBy: string,
   access: Access,
+  /**
+   * This server's copy: "ok"; "stale" (takes no writes until it is resynced);
+   * "backup" (a backup put in place, which takes no writes and doesn't sync);
+   * "rewound" (a sync found it went back) or "retired" (its own replica is
+   * retired): read-only for good.
+   */
+  state: { enum: ["ok", "stale", "backup", "rewound", "retired"] },
 });
 
 /** A registered database the server couldn't open. Only server admins see these. */
@@ -161,7 +168,11 @@ export const DatabaseSettings: Schema = object({
   /** Shared by every replica; when two admins change it before their replicas sync, the larger value wins. */
   purgeAfterDays,
   level: { type: "integer" },
-});
+  /** The file's size and the free space inside it, which compacting gives back. */
+  space: { type: "object", properties: { totalBytes: { type: "integer" }, freeBytes: { type: "integer" } }, required: ["totalBytes", "freeBytes"], additionalProperties: false },
+  /** When maintenance last compacted it, if it has. */
+  compactedAt: { type: "string", format: "date-time" },
+}, ["databaseId", "name", "purgeAfterDays", "level"]);
 
 export const DatabaseSettingsChange: Schema = object({ name: { type: "string", minLength: 1, maxLength: 200 }, purgeAfterDays });
 
@@ -174,8 +185,12 @@ export const Replica: Schema = object(
     thisCopy: boolean,
     /** For the other replicas: how far into that replica's log this copy is known to hold everything. 0 if nothing yet. */
     knownThrough: { type: "integer", minimum: 0 },
+    /** A retired replica's changes are refused from then on. */
+    status: { enum: ["active", "retired"] },
+    /** The replica that introduced it, when it was made from a ticket. */
+    introducedBy: string,
   },
-  ["instanceId", "createdAt", "thisCopy"],
+  ["instanceId", "createdAt", "thisCopy", "status"],
 );
 
 export const ReplicaList: Schema = object(
@@ -349,12 +364,82 @@ export const MaintenanceResult: Schema = object(
     entries: integer,
     compactedAt: timestamp,
     error: string,
+    /** Why it was left alone: a copy that takes no changes. */
+    skipped: string,
   },
   ["databaseId", "what", "at", "ok"],
 );
 
 /** A file system's size and free space, in bytes. */
 export const Space: Schema = object({ totalBytes: integer, freeBytes: integer });
+
+// ---------------------------------------------------------------------------
+// A database's backups and the versions recovered from old copies
+
+/** A database's copies the server keeps: in backup sets, and the files restores replaced. */
+export const DatabaseBackups: Schema = object({
+  copies: {
+    type: "array",
+    items: object({
+      /** The set's name. */
+      set: string,
+      finishedAt: timestamp,
+      bytes: integer,
+      /** The instance ID of the replica it is a backup of. */
+      instanceId: string,
+      /** A backup of the replica the server holds now: it has nothing this copy doesn't, so there is nothing to recover from it. */
+      ofThisCopy: boolean,
+    }),
+  },
+  replaced: { type: "array", items: object({ name: string, keptAt: timestamp, bytes: integer }) },
+  /** Pending suspects, counted up to the cap. */
+  suspects: integer,
+  suspectsCapped: boolean,
+});
+
+/** Where to recover from: a copy in a backup set, or a file a restore replaced. */
+export const RecoverRequest: Schema = {
+  oneOf: [object({ set: { type: "string", minLength: 1, maxLength: 200 } }), object({ replaced: { type: "string", minLength: 1, maxLength: 300 } })],
+};
+
+/** What a recover found. */
+export const Recovered: Schema = object({
+  /** New suspects: versions only the old copy had. */
+  suspects: integer,
+  /** Versions this copy already had, or had something after. */
+  known: integer,
+  /** Versions an earlier recover already compared, left as they were. */
+  seen: integer,
+});
+
+export const Suspect: Schema = object(
+  {
+    /** Opaque: pass it back as it is, in the path. */
+    key: string,
+    documentId: string,
+    /** "absent": not in this copy, so accepting may bring back a document someone deleted; "concurrent": a version this copy never superseded; "deleted": the old copy deleted the document, which is live here. */
+    reason: { enum: ["absent", "concurrent", "deleted"] },
+    /** The instance ID of the copy it was recovered from. */
+    from: string,
+    recoveredAt: timestamp,
+    /** The old copy's version. For a deletion, deleted is true and content is empty. */
+    document: Document,
+    /** Everything this copy holds of the document now, as one version, or null if it holds nothing: send it as ifVersion when accepting. */
+    current: nullableString,
+    /** The document as this copy holds it now, when you can read it. */
+    currentDocument: Document,
+  },
+  ["key", "documentId", "reason", "from", "recoveredAt", "document", "current"],
+);
+
+export const SuspectPage: Schema = object({ suspects: { type: "array", items: Suspect }, next: nullableString });
+
+export const SuspectAccept: Schema = object({ ifVersion: string }, []);
+
+export const SuspectAcceptContent: Schema = object({ ifVersion: string, content: Content, fieldTypes: FieldTypes, readers: names, writers: names }, ["content"]);
+
+/** What making a backup copy the live copy did. */
+export const Adopted: Schema = object({ instanceId: string, retired: string });
 
 /** A finished backup set in the backups folder. */
 export const BackupSet: Schema = object({
@@ -424,6 +509,22 @@ export const DatabaseRestored: Schema = object({
   registered: boolean,
 });
 
+/**
+ * A database whose copy here is read-only (retired, rewound, or a backup put
+ * in place): new sets leave it out, and the sets that hold its newest
+ * backupKeep backups are kept past backupKeep's count until it is live
+ * again (restored, or made the live copy).
+ */
+export const ReadOnlyCopy: Schema = object({
+  databaseId: string,
+  name: string,
+  state: { enum: ["backup", "rewound", "retired"] },
+  /** How many backups of it are kept. */
+  kept: integer,
+  /** The sets kept for it, newest first. */
+  sets: { type: "array", items: string },
+});
+
 export const BackupList: Schema = object({
   /** Whether the server has a backups folder. Without one, backups are off. */
   enabled: boolean,
@@ -440,6 +541,8 @@ export const BackupList: Schema = object({
   space: { oneOf: [{ type: "null" }, Space] },
   /** Newest first. */
   sets: { type: "array", items: BackupSet },
+  /** The read-only copies, and the sets kept for them. Empty when backups are off. */
+  readOnly: { type: "array", items: ReadOnlyCopy },
 });
 
 export const ServerStatus: Schema = object({
@@ -466,6 +569,8 @@ export const ServerStatus: Schema = object({
     last: { oneOf: [{ type: "null" }, BackupRun] },
     /** The backups folder's file system. */
     space: { oneOf: [{ type: "null" }, Space] },
+    /** The read-only copies, and the sets kept for them. Empty when backups are off. */
+    readOnly: { type: "array", items: ReadOnlyCopy },
   }),
   /** The data directory's file system, or null if it can't be read. */
   dataSpace: { oneOf: [{ type: "null" }, Space] },
@@ -525,12 +630,21 @@ export const NAMED_SCHEMAS: Readonly<Record<string, Schema>> = {
   Restarting,
   MaintenanceResult,
   Space,
+  DatabaseBackups,
+  RecoverRequest,
+  Recovered,
+  Suspect,
+  SuspectPage,
+  SuspectAccept,
+  SuspectAcceptContent,
+  Adopted,
   BackupSet,
   BackupRun,
   BackupStart,
   BackupSetDetail,
   DatabaseRestoreRequest,
   DatabaseRestored,
+  ReadOnlyCopy,
   BackupList,
   ServerStatus,
 };
@@ -569,6 +683,9 @@ export const ERROR_STATUS = {
   BACKUPS_OFF: 409,
   BACKUP_NO_SPACE: 507,
   RESTORE_REFUSED: 409,
+  RETIRE_REFUSED: 409,
+  RECOVER_REFUSED: 409,
+  ADOPT_REFUSED: 409,
   STALE_VERSION: 412,
   TOO_LARGE: 413,
   UNSUPPORTED_MEDIA_TYPE: 415,

@@ -12,6 +12,7 @@ import { shortId, useNames } from "../../api/names.ts";
 import type { Schemas } from "../../api/schema.ts";
 import { errorMessage, formatDateTime } from "../../app/format.ts";
 import { useMe } from "../../app/session.ts";
+import { useReadOnly } from "../database/read-only.tsx";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ConflictIcon } from "../../components/ConflictIcon.tsx";
 import { ConflictView } from "./ConflictView.tsx";
@@ -63,6 +64,7 @@ export interface InspectorProps {
 export function DocumentInspector(props: InspectorProps) {
   const { databaseId, documentId, onDirty } = props;
   const isNew = documentId === undefined;
+  const readOnly = useReadOnly();
   const me = useMe();
   const heading = useRef<HTMLHeadingElement>(null);
   const [loaded, setLoaded] = useState<Loaded>(isNew ? { kind: "loading" } : { kind: "loading" });
@@ -296,8 +298,8 @@ export function DocumentInspector(props: InspectorProps) {
     );
   }
 
-  const canEdit = isNew || (document !== undefined && document.access.update && !document.deleted);
-  const canDelete = document !== undefined && document.access.delete && !document.deleted;
+  const canEdit = readOnly === undefined && (isNew || (document !== undefined && document.access.update && !document.deleted));
+  const canDelete = readOnly === undefined && document !== undefined && document.access.delete && !document.deleted;
   const name = (id: string) => <Name label={book.label(id, me.personId)} />;
 
   return (
@@ -365,7 +367,7 @@ export function DocumentInspector(props: InspectorProps) {
               </>
             ) : null}
           </dl>
-          {!canEdit ? <p className="muted small">You can read this document but not change it.</p> : null}
+          {!canEdit ? <p className="muted small">{readOnly === undefined ? "You can read this document but not change it." : `${readOnly}.`}</p> : null}
         </>
       )}
 

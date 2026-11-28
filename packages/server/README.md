@@ -42,8 +42,15 @@ directly.
   beside them to read, edit, make and delete documents, and to resolve a
   document's conflict (keep one version, save new content, or delete it).
   Access (for the database's admins): who may do what, as a grid of the
-  five lists. Replicas: the copies this server's copy knows of. Settings:
-  the name and how long deletions are kept. For server admins, People:
+  five lists. Replicas: the copies this server's copy knows of, active or
+  retired, and Retire for the database's admins. Backups (for the
+  database's admins): its copies in the backup sets and the files restores
+  replaced, Recover from each, and the suspects recovering found, to accept
+  (as they are or with edits) or discard. Settings: the name, how long
+  deletions are kept, and the file's size and free space. A database whose
+  copy here takes no changes (stale, a backup put in place, rewound or
+  retired) is badged in the list and has a banner on every tab saying why
+  and what to do. For server admins, People:
   everyone on the server, filtered by name, email and status, with a
   person's details beside the list, where they can be made or stopped
   being a server admin and disabled or enabled; and Invitations: invite
@@ -66,8 +73,9 @@ directly.
 - `cromdb-server version` shows the versions of the server, driver and engine.
 - Backups of a running server, nightly and with Back up now, and
   `cromdb-server backup` for a stopped one; restoring one database while
-  the server runs, and a whole server with `cromdb-server restore` (see
-  Backups).
+  the server runs, and a whole server with `cromdb-server restore`; and
+  recovering what only an old copy of a database has (see Backups).
+- Retiring a replica of a database, for good (see The API).
 - One program at a time per data directory: the server and every command
   lock its database files while they run (see The data directory).
 - A daily maintenance: a backup, then a purge of every database the server
@@ -153,7 +161,9 @@ why it runs only then.
   tombstones, 40 entries, horizon 1234, 35 ms"), and a line for each
   compaction (with the file's size before and after) and each failure. A failure on one database doesn't stop the
   others. Databases the server couldn't open are skipped, and the log says
-  so.
+  so. So is a database whose copy here takes no changes (stale, a backup
+  put in place, rewound or retired): the engine purges no such copy, and
+  the Status page says so as "Warning - Skipped: <why>".
 - **Record.** The last run's results are kept in `server.cromdb`, and the
   admin UI's Status page shows them.
 - **Who.** Maintenance runs as "cromdb-server", which is an admin of every
@@ -191,7 +201,10 @@ with the version you run now before you upgrade.
   deployment ID, name and versions, when the backup started and finished,
   and for each file its role, the database and instance it is a backup of,
   its size and its SHA-256. A database the server couldn't open, or whose
-  backup failed, is left out and named in the manifest with the reason.
+  backup failed, is left out and named in the manifest with the reason. So
+  is one whose copy here is read-only for good (rewound or retired) or is
+  itself a backup put in place: the engine backs up no such copy. The sets
+  made before hold it as it was.
 - **Consistent.** Each file is copied in one transaction. Creating a
   database waits while a backup runs, so the server database's list of
   databases names exactly the files in the set. The files are copied one
@@ -203,8 +216,15 @@ with the version you run now before you upgrade.
   starts, a backup checks the free space and refuses if the files won't fit.
 - **Kept.** After each backup by the running server, the oldest sets beyond
   `backupKeep` (7 by default, 1 to 365, a setting that takes effect at once)
-  are removed. Only folders that are sets, with a manifest, are ever
-  removed. The backup command never removes any.
+  are removed, except the sets that hold the newest `backupKeep` backups of
+  a database whose copy here is read-only (retired, rewound, or a backup put
+  in place). New sets leave such a copy out, so its last backups from before
+  are kept until it is live again (restored, or made the live copy); then
+  its sets are removed as usual at the next backup. Sets stay whole. The
+  Backups and Status pages list each read-only copy, how many backups of it
+  are kept and in which sets (`readOnly` in both answers). Only folders that
+  are sets, with a manifest, are ever removed. The backup command never
+  removes any.
 - **Record.** The running server keeps the last backup's result in
   `server.cromdb`, and the Backups and Status pages show it. A refusal
   before the start (no backups folder: `409 BACKUPS_OFF`; the files won't
@@ -241,6 +261,30 @@ that went on without it.
   ended, so everyone logs in again. Any failure removes what it wrote.
   `--check` (with no `--data`) does the same into a temporary folder and
   removes it: a set it passes restores.
+
+### Recovering
+
+What was written to a database after the backup it was restored from is
+still in the file the restore kept aside. Recovering brings it forward: the
+database's admins choose Recover on its Backups tab, or
+`POST /api/v0/databases/{databaseId}/recover` with `{ "replaced": NAME }`
+(or `{ "set": NAME }` for its copy in a backup set). The engine compares
+every version in that copy with the database and keeps each one only the
+copy has as a suspect, on this server's copy only, never replicated. It
+works on a copy of the file, made in the data directory's `recovering`
+folder and removed afterwards, so the file itself is only read. Nothing is
+written to a document until an admin decides: accepting (as it is, or with
+edits) writes the suspect's version as a new version, which needs the
+access a save would; discarding drops it, and recovering from the same
+copy again never offers it. A copy of this replica itself (a backup of the
+copy the server holds now) has nothing to recover: `409 RECOVER_REFUSED`.
+
+The same works for a copy that went back or was retired, which is read-only
+for good: restore the database from a backup, then recover from the file
+the restore kept aside. A database whose file is a backup someone put in
+place by hand can be made the live copy (server admins,
+`POST /api/v0/databases/{databaseId}/adopt`), only safely when no other copy
+of it is in use.
 
 ## Updates
 
@@ -404,7 +448,10 @@ Databases (`{db}` is the database's ID):
   admin, creator, writer and reader, and nobody else has access until you
   change its ACL. `cromdb-server` is an admin too, for syncing between
   servers later.
-- `GET /databases/{db}`: one database, with what you may do in it.
+- `GET /databases/{db}`: one database, with what you may do in it. Both
+  give its `state`: `ok`, or `stale`, `backup`, `rewound` or `retired` for
+  a copy that takes no changes. Every route that would change such a
+  database answers `409 READ_ONLY`.
 - `GET` and `PUT /databases/{db}/acl` (the database's admins): its five
   lists, `admins`, `creators`, `writers`, `readers` and `noAccess`, replaced
   all together. The server refuses an ACL without `cromdb-server` in
@@ -416,14 +463,26 @@ Databases (`{db}` is the database's ID):
   how many documents in conflict you can read, counted up to 1000
   (`conflictsCapped` says when there are more). It reads every such
   document, so it is slow for a large database.
-- `GET /databases/{db}/settings`: the database's name, `purgeAfterDays`
-  and level. `PUT` (the database's admins) changes the name and
+- `GET /databases/{db}/settings`: the database's name, `purgeAfterDays`,
+  level, its file's size and free space (`space`), and when maintenance
+  last compacted it (`compactedAt`). `PUT` (the database's admins) changes the name and
   `purgeAfterDays`. The name is this server's only. `purgeAfterDays` is
   shared by every replica: when two admins change it before their replicas
   sync, the larger value wins.
 - `GET /databases/{db}/replicas`: every replica this server's copy knows
   of, which one is this copy, how far this copy is known to hold each
-  other one's changes (`knownThrough`), and whether this copy is stale.
+  other one's changes (`knownThrough`), each one's `status` (`active` or
+  `retired`) and `introducedBy`, and whether this copy is stale.
+- `POST /databases/{db}/replicas/{instanceId}/retire` (the database's
+  admins): retires another replica for good, so its changes are refused
+  from then on. This server's own copy can't be retired here
+  (`409 RETIRE_REFUSED`).
+- `GET /databases/{db}/backups` (the database's admins): its copies in the
+  backup sets, the files restores replaced, and how many suspects wait.
+  `POST /databases/{db}/recover`, `GET /databases/{db}/suspects`, and
+  `POST .../suspects/{key}/accept`, `/accept-content` and `/discard` (see
+  Recovering). `POST /databases/{db}/adopt` (server admins) makes a backup
+  put in place the live copy.
 
 Documents, in a database you can see:
 

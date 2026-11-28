@@ -1,6 +1,7 @@
 // The server's backups, for server admins: whether backups are on and where
 // they go, Back up now, the last run, the free space where they are kept,
-// every set in the backups folder, newest first, and restoring one database
+// every set in the backups folder, newest first, which of them are kept
+// past backupKeep for a read-only database, and restoring one database
 // from a set while the server runs. A whole server is restored with the
 // restore command, the server stopped; the page says so.
 //
@@ -23,6 +24,7 @@ type Run = Schemas["BackupRun"];
 type Space = Schemas["Space"];
 type Detail = Schemas["BackupSetDetail"];
 type Restored = Schemas["DatabaseRestored"];
+type ReadOnlyCopy = Schemas["ReadOnlyCopy"];
 
 const GUIDE = "https://github.com/skaife/cromdb/blob/main/docker/README.md#backups";
 
@@ -54,6 +56,28 @@ export function outcomeOf(run: Run | null): { readonly ok: boolean; readonly tex
 export function restoredText(restored: Restored, set: string): string {
   if (restored.registered) return `Restored "${restored.name}" from ${set}. The server didn't have it, so it was added.`;
   return `Restored "${restored.name}" from ${set}.${restored.replaced === null ? "" : ` The file it replaced is kept as ${restored.replaced} for 30 days.`}`;
+}
+
+/** Something the server left alone, always in this form. */
+export function skippedWarning(why: string | undefined): string {
+  return `Warning - Skipped: ${why === undefined || why.trim() === "" ? "unknown" : why}`;
+}
+
+const STATE_WORD: Record<ReadOnlyCopy["state"], string> = { backup: "a backup copy", rewound: "rewound", retired: "retired" };
+
+/** Why new sets leave a read-only database out, and what is kept of it. */
+export function readOnlyWarning(copy: ReadOnlyCopy): string {
+  const kept =
+    copy.kept === 0 ? "No backup set holds it." : copy.kept === 1 ? "Its last backup is kept until it is restored." : `Its last ${copy.kept} backups are kept until it is restored.`;
+  return skippedWarning(`"${copy.name}" is read-only (${STATE_WORD[copy.state]}). ${kept}`);
+}
+
+/** The note on a set kept for read-only databases, or undefined for a set that isn't. */
+export function keptNote(set: string, readOnly: readonly ReadOnlyCopy[]): string | undefined {
+  const names = readOnly.filter((copy) => copy.sets.includes(set)).map((copy) => `"${copy.name}"`);
+  if (names.length === 0) return undefined;
+  const listed = names.length === 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+  return `Kept: holds the last backups of ${listed}, which ${names.length === 1 ? "is" : "are"} read-only`;
 }
 
 /** Free space as people read it: "12.3 GB free of 50.0 GB". */
@@ -176,10 +200,26 @@ function BackupsBody({
           <p className="stat-value wrap">{list.folder}</p>
           <p className="muted small">{list.space === null ? "Free space unknown" : spaceText(list.space)}</p>
           <p className="muted small">
-            The newest {list.keep} kept (<Link to="/server/settings">Settings</Link>)
+            The newest {list.keep} kept (<Link to="/server/settings">Settings</Link>){list.readOnly.some((copy) => copy.sets.length > 0) ? ", and the last backups of each read-only database" : ""}
           </p>
         </section>
       </div>
+
+      {list.readOnly.length === 0 ? null : (
+        <section className="card" aria-labelledby="backups-read-only">
+          <h2 id="backups-read-only" className="small-heading">
+            Read-only databases
+          </h2>
+          <ul className="small warning-list">
+            {list.readOnly.map((copy) => (
+              <li key={copy.databaseId}>{readOnlyWarning(copy)}</li>
+            ))}
+          </ul>
+          <p className="muted small">
+            New sets leave out a database that can&apos;t change. To go on with it, restore it from one of its kept sets, then recover from the copy the restore keeps aside; the guide&apos;s &quot;A copy that takes no changes&quot; shows how.
+          </p>
+        </section>
+      )}
 
       <section className="card" aria-labelledby="backups-now">
         <h2 id="backups-now" className="small-heading">
@@ -230,30 +270,34 @@ function BackupsBody({
                 </tr>
               </thead>
               <tbody>
-                {list.sets.map((set) => (
-                  <tr key={set.name}>
-                    <th scope="row" className="row-name">
-                      <span className="nowrap">{set.name}</span>
-                    </th>
-                    <td className="nowrap">{formatMoment(set.finishedAt)}</td>
-                    <td>{triggerLabel(set.trigger)}</td>
-                    <td>
-                      {set.databases}
-                      {set.skipped.length === 0 ? null : (
-                        <span className="error small">
-                          {" "}
-                          ({set.skipped.length} left out: {set.skipped.map((skipped) => skipped.name).join(", ")})
-                        </span>
-                      )}
-                    </td>
-                    <td className="nowrap">{formatBytes(set.bytes)}</td>
-                    <td>
-                      <button type="button" className="button small-button" aria-label={`Restore from ${set.name}`} aria-expanded={chosen === set.name} onClick={() => setChosen(chosen === set.name ? undefined : set.name)}>
-                        Restore…
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {list.sets.map((set) => {
+                  const note = keptNote(set.name, list.readOnly);
+                  return (
+                    <tr key={set.name}>
+                      <th scope="row" className="row-name">
+                        <span className="nowrap">{set.name}</span>
+                        {note === undefined ? null : <span className="muted small kept-note">{note}</span>}
+                      </th>
+                      <td className="nowrap">{formatMoment(set.finishedAt)}</td>
+                      <td>{triggerLabel(set.trigger)}</td>
+                      <td>
+                        {set.databases}
+                        {set.skipped.length === 0 ? null : (
+                          <span className="error small">
+                            {" "}
+                            ({set.skipped.length} left out: {set.skipped.map((skipped) => skipped.name).join(", ")})
+                          </span>
+                        )}
+                      </td>
+                      <td className="nowrap">{formatBytes(set.bytes)}</td>
+                      <td>
+                        <button type="button" className="button small-button" aria-label={`Restore from ${set.name}`} aria-expanded={chosen === set.name} onClick={() => setChosen(chosen === set.name ? undefined : set.name)}>
+                          Restore…
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

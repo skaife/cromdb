@@ -3,8 +3,9 @@
 // (write-only), restart, and the status page's facts.
 
 import { isAbsolute } from "node:path";
-import { BackupNoSpaceError, BackupsOffError } from "../backups/backups.js";
+import { BackupNoSpaceError, BackupsOffError, type Backups } from "../backups/backups.js";
 import { RestoreError } from "../backups/restore.js";
+import { compareSetNames } from "../backups/sets.js";
 import { checkIssuer } from "../oidc-discovery.js";
 import { StaleSettingsError } from "../server-admin.js";
 import {
@@ -118,7 +119,14 @@ function viewOf(context: Context) {
 
 const settingsReply = (context: Context, status = 200) => ({ status, json: viewOf(context), etag: context.services.admin.version });
 
-function backupList(context: Context) {
+/** The read-only copies, each with the sets kept for it, newest first. */
+export async function readOnlyCopies(backups: Backups) {
+  const { copies, sets } = await backups.protection();
+  const names = [...sets.keys()].sort(compareSetNames).reverse();
+  return copies.map((copy) => ({ ...copy, sets: names.filter((name) => sets.get(name)?.some((kept) => kept.databaseId === copy.databaseId)) }));
+}
+
+async function backupList(context: Context) {
   const { backups } = context.services;
   const last = backups.last;
   return {
@@ -130,6 +138,7 @@ function backupList(context: Context) {
     last: last ?? null,
     space: backups.space() ?? null,
     sets: backups.list().reverse(),
+    readOnly: await readOnlyCopies(backups),
   };
 }
 
@@ -226,7 +235,7 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
     tag: "administration",
     auth: "serverAdmin",
     responses: { 200: json("The backups.", BackupList) },
-    handler: (context) => ({ status: 200, json: backupList(context) }),
+    handler: async (context) => ({ status: 200, json: await backupList(context) }),
   },
   {
     method: "post",
@@ -327,8 +336,9 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
     tag: "administration",
     auth: "serverAdmin",
     responses: { 200: json("The status.", ServerStatus) },
-    handler: (context) => {
+    handler: async (context) => {
       const { admin, databases } = context.services;
+      const readOnly = await readOnlyCopies(context.services.backups);
       const running = admin.running;
       const states = databases.list();
       const last = admin.maintenance.lastRun;
@@ -359,10 +369,11 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
               ...(entry.entries === undefined ? {} : { entries: entry.entries }),
               ...(entry.compactedAt === undefined ? {} : { compactedAt: entry.compactedAt }),
               ...(entry.error === undefined ? {} : { error: entry.error }),
+              ...(entry.skipped === undefined ? {} : { skipped: entry.skipped }),
             })),
           },
           update: admin.updates.status,
-          backups: { enabled: context.services.backups.enabled, last: context.services.backups.last ?? null, space: context.services.backups.space() ?? null },
+          backups: { enabled: context.services.backups.enabled, last: context.services.backups.last ?? null, space: context.services.backups.space() ?? null, readOnly },
           dataSpace: admin.dataSpace ?? null,
         },
       };

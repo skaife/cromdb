@@ -1,16 +1,20 @@
-// One database: its name, the tabs (Documents, Access for its admins,
-// Replicas, Settings) and the tab's screen.
+// One database: its name, the tabs (Documents, Access and Backups for its
+// admins, Replicas, Settings) and the tab's screen. A copy that takes no
+// changes gets a banner across every tab saying why, and the tabs disable
+// what would change it.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useParams } from "react-router";
 import { api, ApiError } from "../../api/client.ts";
 import type { Schemas } from "../../api/schema.ts";
 import { errorMessage } from "../../app/format.ts";
 import { usePageTitle } from "../../app/title.ts";
 import { AccessScreen } from "../access/AccessScreen.tsx";
+import { DatabaseBackupsScreen } from "../backups/DatabaseBackupsScreen.tsx";
 import { DocumentsScreen } from "../documents/DocumentsScreen.tsx";
 import { ReplicasScreen } from "../replicas/ReplicasScreen.tsx";
 import { DatabaseSettingsScreen } from "../settings/DatabaseSettingsScreen.tsx";
+import { readOnlyReason, ReadOnlyContext, StateBanner } from "./read-only.tsx";
 
 type State =
   | { readonly kind: "loading" }
@@ -21,10 +25,13 @@ type State =
 export function DatabasePage() {
   const databaseId = useParams()["databaseId"] ?? "";
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [reloads, setReloads] = useState(0);
+  const [suspects, setSuspects] = useState<{ count: number; capped: boolean } | undefined>(undefined);
+  const admin = state.kind === "loaded" && state.database.access.admin;
 
   useEffect(() => {
     let live = true;
-    setState({ kind: "loading" });
+    if (reloads === 0) setState({ kind: "loading" });
     api("getDatabase", { params: { databaseId } }).then(
       ({ data }) => live && setState({ kind: "loaded", database: data }),
       (error: unknown) => {
@@ -35,7 +42,18 @@ export function DatabasePage() {
     return () => {
       live = false;
     };
+  }, [databaseId, reloads]);
+
+  // The Backups tab's count of suspects waiting, for the database's admins.
+  const countSuspects = useCallback(() => {
+    api("getDatabaseBackups", { params: { databaseId } }).then(
+      ({ data }) => setSuspects({ count: data.suspects, capped: data.suspectsCapped }),
+      () => setSuspects(undefined),
+    );
   }, [databaseId]);
+  useEffect(() => {
+    if (admin) countSuspects();
+  }, [admin, countSuspects]);
 
   if (state.kind !== "loaded") {
     return <DatabaseProblem state={state} />;
@@ -50,6 +68,7 @@ export function DatabasePage() {
         <Link to="/databases">Databases</Link> <span aria-hidden="true">/</span>
       </nav>
       <h1 id="database-title">{database.name}</h1>
+      <StateBanner database={database} onAdopted={() => setReloads(reloads + 1)} />
       <nav aria-label="Database" className="tabs">
         <NavLink to={`${base}/documents`} className={tab}>
           Documents
@@ -62,10 +81,22 @@ export function DatabasePage() {
         <NavLink to={`${base}/replicas`} className={tab}>
           Replicas
         </NavLink>
+        {database.access.admin ? (
+          <NavLink to={`${base}/backups`} className={tab}>
+            Backups
+            {suspects !== undefined && suspects.count > 0 ? (
+              <span className="badge amber tab-count" aria-label={`${suspects.count}${suspects.capped ? " or more" : ""} suspects waiting`}>
+                {suspects.count}
+                {suspects.capped ? "+" : ""}
+              </span>
+            ) : null}
+          </NavLink>
+        ) : null}
         <NavLink to={`${base}/settings`} className={tab}>
           Settings
         </NavLink>
       </nav>
+      <ReadOnlyContext.Provider value={readOnlyReason(database.state)}>
       <Routes>
         <Route index element={<Navigate to={`${base}/documents`} replace />} />
         <Route path="documents/*" element={<DocumentsScreen database={database} />} />
@@ -75,11 +106,22 @@ export function DatabasePage() {
         />
         <Route path="replicas" element={<ReplicasScreen database={database} />} />
         <Route
+          path="backups"
+          element={
+            database.access.admin ? (
+              <DatabaseBackupsScreen database={database} onChanged={() => { countSuspects(); setReloads(reloads + 1); }} />
+            ) : (
+              <p className="muted">Only the database&apos;s admins can see its backups.</p>
+            )
+          }
+        />
+        <Route
           path="settings"
           element={<DatabaseSettingsScreen database={database} onRenamed={(name) => setState({ kind: "loaded", database: { ...database, name } })} />}
         />
         <Route path="*" element={<p className="muted">There is no such page for a database.</p>} />
       </Routes>
+      </ReadOnlyContext.Provider>
     </section>
   );
 }

@@ -1,0 +1,314 @@
+// The routes for a database's backups and the versions recovered from its
+// old copies: its copies the server keeps, recovering from one, and the
+// suspects a recover found, to accept or discard. Like every database route,
+// the driver calls are made as the person logged in, so the engine's rules
+// apply: database admins recover, list, accept and discard, and accepting
+// also needs the access a save, a create or a delete would.
+
+import { join } from "node:path";
+import { DriverError, type SuspectData } from "@cromdb/driver";
+import { checkSet, RestoreError } from "../backups/restore.js";
+import type { ManifestFile } from "../backups/sets.js";
+import type { OpenDatabase } from "../databases.js";
+import { SERVER_PRINCIPAL } from "../directory/directory.js";
+import { stateOf } from "../states.js";
+import { serverFile } from "../store/server-db.js";
+import {
+  call,
+  database,
+  databaseParam,
+  documentJson,
+  error,
+  info,
+  json,
+  NO_DATABASE,
+  notFound,
+  onHandle,
+  personId,
+  run,
+  visibleDatabase,
+} from "./database-routes.js";
+import { ApiError } from "./errors.js";
+import type { Context, Route } from "./route.js";
+import { Adopted, DatabaseBackups, PAGE_LIMIT, RecoverRequest, Recovered, SuspectAccept, SuspectAcceptContent, SuspectPage, Written } from "./schemas.js";
+
+/** Suspects are counted up to this many for the Backups tab. */
+export const SUSPECT_COUNT_CAP = 1000;
+
+const keyParams = { ...databaseParam, key: "The suspect's key, as listed (URL-encoded)" };
+const notAdmin = error("ACCESS_DENIED: you aren't an admin of this database.");
+
+/** The database, if the person is one of its admins; else 403 (or 404 for someone who can't see it). */
+async function adminDatabase(context: Context, what: string): Promise<OpenDatabase> {
+  const { db, access } = await visibleDatabase(context);
+  if (!access.admin) {
+    throw new ApiError("ACCESS_DENIED", `Only the database's admins can ${what}`);
+  }
+  return db;
+}
+
+/** This database's file in each backup set, newest set first. */
+function copiesInSets(context: Context, databaseId: string): { set: string; folder: string; file: ManifestFile; finishedAt: string }[] {
+  const { backups } = context.services;
+  const copies = [];
+  for (const summary of [...backups.list()].reverse()) {
+    const found = backups.set(summary.name);
+    const file = found?.manifest.files.find((entry) => entry.role === "database" && entry.databaseId === databaseId);
+    if (found !== undefined && file !== undefined) {
+      copies.push({ set: summary.name, folder: found.folder, file, finishedAt: found.manifest.finishedAt });
+    }
+  }
+  return copies;
+}
+
+async function countSuspects(context: Context, db: OpenDatabase): Promise<{ suspects: number; suspectsCapped: boolean }> {
+  let count = 0;
+  let after: string | undefined;
+  do {
+    const page = await run(context, db, "suspects.list", { limit: PAGE_LIMIT.max, ...(after === undefined ? {} : { after }) });
+    count += page.suspects.length;
+    after = page.next ?? undefined;
+  } while (after !== undefined && count <= SUSPECT_COUNT_CAP);
+  return { suspects: Math.min(count, SUSPECT_COUNT_CAP), suspectsCapped: count > SUSPECT_COUNT_CAP };
+}
+
+/** A suspect as the API shows it, with the document as this copy holds it now, when the person can read it. */
+async function suspectJson(context: Context, db: OpenDatabase, suspect: SuspectData) {
+  let currentDocument;
+  try {
+    const { document } = await call(context, db, "documents.get", { id: suspect.documentId });
+    if (document !== null) currentDocument = documentJson(document, false);
+  } catch (caught) {
+    if (!(caught instanceof DriverError) || (caught.code !== "NOT_FOUND" && caught.code !== "ACCESS_DENIED")) throw caught;
+  }
+  return {
+    key: suspect.key,
+    documentId: suspect.documentId,
+    reason: suspect.reason,
+    from: suspect.from,
+    recoveredAt: suspect.recoveredAt,
+    document: documentJson(suspect.document, false),
+    current: suspect.current,
+    ...(currentDocument === undefined ? {} : { currentDocument }),
+  };
+}
+
+function key(context: Context): string {
+  return context.params["key"] ?? "";
+}
+
+export const RECOVERY_ROUTES: readonly Route[] = [
+  {
+    method: "get",
+    path: "/api/v0/databases/{databaseId}/backups",
+    operationId: "getDatabaseBackups",
+    summary:
+      "The database's copies the server keeps: in the backup sets, and the files restores replaced (kept 30 days); and how many suspects are waiting. For the database's admins.",
+    tag: "databases",
+    auth: "person",
+    pathParams: databaseParam,
+    responses: { 200: json("The copies.", DatabaseBackups), 403: notAdmin, 404: notFound },
+    handler: async (context) => {
+      const db = await adminDatabase(context, "see its backups");
+      const { instanceId } = await info(context, db);
+      return {
+        status: 200,
+        json: {
+          copies: copiesInSets(context, db.record.databaseId).map((copy) => ({
+            set: copy.set,
+            finishedAt: copy.finishedAt,
+            bytes: copy.file.bytes,
+            instanceId: copy.file.instanceId,
+            ofThisCopy: copy.file.instanceId === instanceId,
+          })),
+          replaced: context.services.databases.replacedCopies(db.record.databaseId).reverse(),
+          ...(await countSuspects(context, db)),
+        },
+      };
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v0/databases/{databaseId}/recover",
+    operationId: "recoverDatabase",
+    summary:
+      "Compares an old copy of the database (its copy in a backup set, or a file a restore replaced) with this one, and keeps each version only the old copy has as a suspect, to accept or discard. Writes no document. Recovering again from the same copy finds only what it hasn't compared before. For the database's admins.",
+    tag: "databases",
+    auth: "person",
+    pathParams: databaseParam,
+    body: RecoverRequest,
+    responses: {
+      200: json("Compared.", Recovered),
+      403: notAdmin,
+      404: error(`NOT_FOUND: ${NO_DATABASE} Or no such set holding the database, or no such replaced file.`),
+      409: error(
+        "RECOVER_REFUSED: the copy can't be compared: it is a backup of this copy itself, or it was changed or damaged since the backup. READ_ONLY: this copy takes no changes now.",
+      ),
+    },
+    handler: async (context) => {
+      const db = await adminDatabase(context, "recover from an old copy");
+      const { databaseId } = db.record;
+      const body = context.body as { set?: string; replaced?: string };
+      let source: string;
+      let what: string;
+      if (body.set !== undefined) {
+        const copy = copiesInSets(context, databaseId).find((entry) => entry.set === body.set);
+        if (copy === undefined) {
+          throw new ApiError("NOT_FOUND", `There is no backup set ${JSON.stringify(body.set)} holding this database`);
+        }
+        try {
+          await checkSet(copy.folder, (file) => file.path === copy.file.path);
+        } catch (caught) {
+          if (caught instanceof RestoreError) throw new ApiError("RECOVER_REFUSED", caught.message);
+          throw caught;
+        }
+        source = join(copy.folder, ...copy.file.path.split("/"));
+        what = `its copy in the backup ${copy.set}`;
+      } else {
+        const name = body.replaced ?? "";
+        const path = context.services.databases.replacedPath(databaseId, name);
+        if (path === undefined) {
+          throw new ApiError("NOT_FOUND", `This database has no replaced file ${JSON.stringify(name)}`);
+        }
+        source = path;
+        what = `databases/replaced/${name}`;
+      }
+      let found;
+      try {
+        found = await context.services.databases.withCopy(source, (path) => run(context, db, "database.recover", { from: serverFile(path) }));
+      } catch (caught) {
+        if (caught instanceof DriverError && caught.code === "SYNC_MISMATCH") {
+          throw new ApiError("RECOVER_REFUSED", `${caught.message}: ${what} has nothing this copy doesn't`);
+        }
+        throw caught;
+      }
+      context.services.log(
+        `Database ${databaseId} (${JSON.stringify(db.record.name)}) recovered from ${what} by ${personId(context)}: ${found.suspects} suspects, ${found.known} known, ${found.seen} seen before`,
+      );
+      return { status: 200, json: { suspects: found.suspects, known: found.known, seen: found.seen } };
+    },
+  },
+  {
+    method: "get",
+    path: "/api/v0/databases/{databaseId}/suspects",
+    operationId: "listSuspects",
+    summary: "The suspects waiting: versions only an old copy had, found by recovering, ordered by key. They are kept on this copy only, and never replicated. For the database's admins.",
+    tag: "databases",
+    auth: "person",
+    strictQuery: true,
+    query: {
+      limit: { type: "integer", minimum: 1, maximum: PAGE_LIMIT.max, default: PAGE_LIMIT.default },
+      after: { type: "string", maxLength: 2000, description: "The next value of the page before" },
+    },
+    pathParams: databaseParam,
+    responses: { 200: json("A page of suspects.", SuspectPage), 403: notAdmin, 404: notFound },
+    handler: async (context) => {
+      const db = await adminDatabase(context, "see its suspects");
+      const limit = typeof context.query["limit"] === "number" ? context.query["limit"] : PAGE_LIMIT.default;
+      const after = typeof context.query["after"] === "string" ? context.query["after"] : undefined;
+      const page = await run(context, db, "suspects.list", { limit, ...(after === undefined ? {} : { after }) });
+      const suspects = [];
+      for (const suspect of page.suspects) suspects.push(await suspectJson(context, db, suspect));
+      return { status: 200, json: { suspects, next: page.next } };
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v0/databases/{databaseId}/suspects/{key}/accept",
+    operationId: "acceptSuspect",
+    summary:
+      "Writes the suspect's version as a new version of its document, which replicates. For the database's admins, with the access a save needs (a create, for a document this copy doesn't have; a delete, for a deletion). ifVersion is the suspect's current, left out only when that is null.",
+    tag: "databases",
+    auth: "person",
+    pathParams: keyParams,
+    body: SuspectAccept,
+    responses: {
+      200: json("Accepted.", Written),
+      403: error("ACCESS_DENIED: you aren't an admin of this database, or you can't write this document."),
+      404: error(`NOT_FOUND: ${NO_DATABASE} Or no suspect waiting with this key.`),
+      409: error("READ_ONLY: this copy takes no changes now."),
+      412: error("STALE_VERSION: the document changed since the suspect was read; read it again."),
+    },
+    handler: async (context) => {
+      const { db } = await visibleDatabase(context);
+      const { ifVersion } = context.body as { ifVersion?: string };
+      const written = await run(context, db, "suspects.accept", { key: key(context), ...(ifVersion === undefined ? {} : { ifVersion }) });
+      return { status: 200, json: { editedThroughConflict: written.editedThroughConflict } };
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v0/databases/{databaseId}/suspects/{key}/accept-content",
+    operationId: "acceptSuspectWithContent",
+    summary: "As accept, with content a person merged from the suspect and the document as it is now. Not for a deletion.",
+    tag: "databases",
+    auth: "person",
+    pathParams: keyParams,
+    body: SuspectAcceptContent,
+    responses: {
+      200: json("Accepted.", Written),
+      400: error("INVALID_INPUT: the body isn't valid, or the suspect is a deletion."),
+      403: error("ACCESS_DENIED: you aren't an admin of this database, or you can't write this document."),
+      404: error(`NOT_FOUND: ${NO_DATABASE} Or no suspect waiting with this key.`),
+      409: error("READ_ONLY: this copy takes no changes now."),
+      412: error("STALE_VERSION: the document changed since the suspect was read; read it again."),
+    },
+    handler: async (context) => {
+      const { db } = await visibleDatabase(context);
+      const body = context.body as { ifVersion?: string; content: Record<string, unknown>; fieldTypes?: Record<string, "datetime">; readers?: string[]; writers?: string[] };
+      const written = await run(context, db, "suspects.acceptWithContent", {
+        key: key(context),
+        content: body.content as never,
+        ...(body.ifVersion === undefined ? {} : { ifVersion: body.ifVersion }),
+        ...(body.fieldTypes === undefined ? {} : { fieldTypes: body.fieldTypes }),
+        ...(body.readers === undefined ? {} : { readers: body.readers }),
+        ...(body.writers === undefined ? {} : { writers: body.writers }),
+      });
+      return { status: 200, json: { editedThroughConflict: written.editedThroughConflict } };
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v0/databases/{databaseId}/suspects/{key}/discard",
+    operationId: "discardSuspect",
+    summary: "Drops the suspect: nothing is written, and recovering again never offers it. For the database's admins.",
+    tag: "databases",
+    auth: "person",
+    pathParams: keyParams,
+    responses: {
+      204: { description: "Discarded." },
+      403: notAdmin,
+      404: error(`NOT_FOUND: ${NO_DATABASE} Or no suspect waiting with this key.`),
+    },
+    worksReadOnly: true,
+    handler: async (context) => {
+      const db = await adminDatabase(context, "discard suspects");
+      await run(context, db, "suspects.discard", { key: key(context) });
+      return { status: 204 };
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v0/databases/{databaseId}/adopt",
+    operationId: "adoptDatabase",
+    summary:
+      "Makes a database whose file is a backup (one put in place by hand) the live copy: it gets a new instance ID, the one it was a backup of is retired in it, and it takes writes again. Only safe when no other copy of that replica is in use. For server admins.",
+    tag: "databases",
+    auth: "serverAdmin",
+    pathParams: databaseParam,
+    responses: {
+      200: json("Adopted.", Adopted),
+      404: notFound,
+      409: error("ADOPT_REFUSED: the database's file isn't a backup."),
+    },
+    handler: async (context) => {
+      const db = database(context);
+      const sync = await onHandle(context, db, () => context.services.databases.driver.call("sync.state", { handle: db.handle, principal: SERVER_PRINCIPAL }));
+      if (stateOf(sync) !== "backup") {
+        throw new ApiError("ADOPT_REFUSED", "This database's file isn't a backup; only a backup is made the live copy");
+      }
+      const done = await context.services.databases.adoptInPlace(db.record.databaseId, personId(context));
+      return { status: 200, json: { instanceId: done.instanceId, retired: done.retired } };
+    },
+  },
+];

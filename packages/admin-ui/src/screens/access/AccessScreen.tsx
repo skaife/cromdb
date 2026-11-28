@@ -13,6 +13,7 @@ import { usePageTitle } from "../../app/title.ts";
 import { useUnsavedChanges } from "../../app/useUnsavedChanges.tsx";
 import { applies, editable, gridLists, gridRows, LIST_LABELS, LISTS, listsOf, newRow, rowNote, rowWarns, sameLists, saveProblem, setBox, type GridRow, type ListName } from "./grid.ts";
 import { usePeopleSearch } from "./people-search.ts";
+import { useReadOnly } from "../database/read-only.tsx";
 
 type Loaded = { readonly kind: "loaded"; readonly acl: Schemas["Acl"]; readonly version: string };
 type State = { readonly kind: "loading" } | { readonly kind: "failed"; readonly message: string; readonly denied: boolean } | Loaded;
@@ -20,6 +21,7 @@ type State = { readonly kind: "loading" } | { readonly kind: "failed"; readonly 
 export function AccessScreen({ database }: { database: Schemas["Database"] }) {
   usePageTitle(`${database.name}: Access`);
   const me = useMe();
+  const readOnly = useReadOnly();
   const { databaseId } = database;
   const [state, setState] = useState<State>({ kind: "loading" });
   const [rows, setRows] = useState<GridRow[]>([]);
@@ -175,7 +177,7 @@ export function AccessScreen({ database }: { database: Schemas["Database"] }) {
         </p>
       )}
       <div className="actions">
-        <button type="button" className="button primary" onClick={() => void save()} disabled={busy || stale || !dirty || blocked !== undefined}>
+        <button type="button" className="button primary" onClick={() => void save()} disabled={busy || stale || !dirty || blocked !== undefined || readOnly !== undefined} title={readOnly}>
           {busy ? "Saving…" : "Save access"}
         </button>
         <button

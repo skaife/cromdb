@@ -73,6 +73,7 @@ export interface Schemas {
     createdAt: string;
     createdBy: string;
     access: Schemas["Access"];
+    state: "ok" | "stale" | "backup" | "rewound" | "retired";
   };
   UnavailableDatabase: {
     databaseId: string;
@@ -96,6 +97,11 @@ export interface Schemas {
     name: string;
     purgeAfterDays: number;
     level: number;
+    space?: {
+      totalBytes: number;
+      freeBytes: number;
+    };
+    compactedAt?: string;
   };
   DatabaseSettingsChange: {
     name: string;
@@ -107,6 +113,8 @@ export interface Schemas {
     createdAt: string;
     thisCopy: boolean;
     knownThrough?: number;
+    status: "active" | "retired";
+    introducedBy?: string;
   };
   ReplicaList: {
     replicas: Schemas["Replica"][];
@@ -303,10 +311,69 @@ export interface Schemas {
     entries?: number;
     compactedAt?: string;
     error?: string;
+    skipped?: string;
   };
   Space: {
     totalBytes: number;
     freeBytes: number;
+  };
+  DatabaseBackups: {
+    copies: ({
+      set: string;
+      finishedAt: string;
+      bytes: number;
+      instanceId: string;
+      ofThisCopy: boolean;
+    })[];
+    replaced: ({
+      name: string;
+      keptAt: string;
+      bytes: number;
+    })[];
+    suspects: number;
+    suspectsCapped: boolean;
+  };
+  RecoverRequest: {
+    set: string;
+  } | {
+    replaced: string;
+  };
+  Recovered: {
+    suspects: number;
+    known: number;
+    seen: number;
+  };
+  Suspect: {
+    key: string;
+    documentId: string;
+    reason: "absent" | "concurrent" | "deleted";
+    from: string;
+    recoveredAt: string;
+    document: Schemas["Document"];
+    current: string | null;
+    currentDocument?: Schemas["Document"];
+  };
+  SuspectPage: {
+    suspects: Schemas["Suspect"][];
+    next: string | null;
+  };
+  SuspectAccept: {
+    ifVersion?: string;
+  };
+  SuspectAcceptContent: {
+    ifVersion?: string;
+    content: {
+      [key: string]: unknown;
+    };
+    fieldTypes?: {
+      [key: string]: "datetime";
+    };
+    readers?: string[];
+    writers?: string[];
+  };
+  Adopted: {
+    instanceId: string;
+    retired: string;
   };
   BackupSet: {
     name: string;
@@ -366,6 +433,13 @@ export interface Schemas {
     replaced: string | null;
     registered: boolean;
   };
+  ReadOnlyCopy: {
+    databaseId: string;
+    name: string;
+    state: "backup" | "rewound" | "retired";
+    kept: number;
+    sets: string[];
+  };
   BackupList: {
     enabled: boolean;
     folder: string | null;
@@ -375,6 +449,7 @@ export interface Schemas {
     last: null | Schemas["BackupRun"];
     space: null | Schemas["Space"];
     sets: Schemas["BackupSet"][];
+    readOnly: Schemas["ReadOnlyCopy"][];
   };
   ServerStatus: {
     serverName: string;
@@ -405,6 +480,7 @@ export interface Schemas {
       enabled: boolean;
       last: null | Schemas["BackupRun"];
       space: null | Schemas["Space"];
+      readOnly: Schemas["ReadOnlyCopy"][];
     };
     dataSpace: null | Schemas["Space"];
     update: {
@@ -448,6 +524,7 @@ export const OPERATIONS = {
   getDatabaseSettings: { method: "GET", path: "/api/v0/databases/{databaseId}/settings", ifMatch: false },
   saveDatabaseSettings: { method: "PUT", path: "/api/v0/databases/{databaseId}/settings", ifMatch: true },
   listReplicas: { method: "GET", path: "/api/v0/databases/{databaseId}/replicas", ifMatch: false },
+  retireReplica: { method: "POST", path: "/api/v0/databases/{databaseId}/replicas/{instanceId}/retire", ifMatch: false },
   getAcl: { method: "GET", path: "/api/v0/databases/{databaseId}/acl", ifMatch: false },
   saveAcl: { method: "PUT", path: "/api/v0/databases/{databaseId}/acl", ifMatch: true },
   createDocument: { method: "POST", path: "/api/v0/databases/{databaseId}/documents", ifMatch: false },
@@ -457,6 +534,13 @@ export const OPERATIONS = {
   findDocuments: { method: "POST", path: "/api/v0/databases/{databaseId}/find", ifMatch: false },
   getConflict: { method: "GET", path: "/api/v0/databases/{databaseId}/documents/{documentId}/conflict", ifMatch: false },
   resolveConflict: { method: "POST", path: "/api/v0/databases/{databaseId}/documents/{documentId}/conflict/resolve", ifMatch: true },
+  getDatabaseBackups: { method: "GET", path: "/api/v0/databases/{databaseId}/backups", ifMatch: false },
+  recoverDatabase: { method: "POST", path: "/api/v0/databases/{databaseId}/recover", ifMatch: false },
+  listSuspects: { method: "GET", path: "/api/v0/databases/{databaseId}/suspects", ifMatch: false },
+  acceptSuspect: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/accept", ifMatch: false },
+  acceptSuspectWithContent: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/accept-content", ifMatch: false },
+  discardSuspect: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/discard", ifMatch: false },
+  adoptDatabase: { method: "POST", path: "/api/v0/databases/{databaseId}/adopt", ifMatch: false },
 } as const;
 
 export interface Operations {
@@ -873,6 +957,7 @@ export interface Operations {
       401: Schemas["Error"];
       403: Schemas["Error"];
       404: Schemas["Error"];
+      409: Schemas["Error"];
       412: Schemas["Error"];
       413: Schemas["Error"];
       415: Schemas["Error"];
@@ -890,6 +975,23 @@ export interface Operations {
       200: Schemas["ReplicaList"];
       401: Schemas["Error"];
       404: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  retireReplica: {
+    params: { databaseId: string; instanceId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      204: undefined;
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
       500: Schemas["Error"];
       503: Schemas["Error"];
     };
@@ -919,6 +1021,7 @@ export interface Operations {
       401: Schemas["Error"];
       403: Schemas["Error"];
       404: Schemas["Error"];
+      409: Schemas["Error"];
       412: Schemas["Error"];
       413: Schemas["Error"];
       415: Schemas["Error"];
@@ -938,6 +1041,7 @@ export interface Operations {
       401: Schemas["Error"];
       403: Schemas["Error"];
       404: Schemas["Error"];
+      409: Schemas["Error"];
       413: Schemas["Error"];
       415: Schemas["Error"];
       500: Schemas["Error"];
@@ -1038,10 +1142,132 @@ export interface Operations {
       401: Schemas["Error"];
       403: Schemas["Error"];
       404: Schemas["Error"];
+      409: Schemas["Error"];
       412: Schemas["Error"];
       413: Schemas["Error"];
       415: Schemas["Error"];
       428: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  getDatabaseBackups: {
+    params: { databaseId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["DatabaseBackups"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  recoverDatabase: {
+    params: { databaseId: string; };
+    query: Record<string, never>;
+    body: Schemas["RecoverRequest"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["Recovered"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  listSuspects: {
+    params: { databaseId: string; };
+    query: {
+      limit?: number;
+      after?: string;
+    };
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["SuspectPage"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  acceptSuspect: {
+    params: { databaseId: string; key: string; };
+    query: Record<string, never>;
+    body: Schemas["SuspectAccept"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["Written"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      412: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  acceptSuspectWithContent: {
+    params: { databaseId: string; key: string; };
+    query: Record<string, never>;
+    body: Schemas["SuspectAcceptContent"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["Written"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      412: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  discardSuspect: {
+    params: { databaseId: string; key: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      204: undefined;
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  adoptDatabase: {
+    params: { databaseId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["Adopted"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
       500: Schemas["Error"];
       503: Schemas["Error"];
     };

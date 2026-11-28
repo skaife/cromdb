@@ -1,7 +1,8 @@
 // The server's status, for server admins: its name, address and versions;
 // whether a newer version is published (when the update check is on); how
 // many databases it serves and which it couldn't open; the last backup and
-// the free space where the data and the backups are kept; and what the last
+// the free space where the data and the backups are kept; warnings for the
+// read-only databases new backups leave out; and what the last
 // nightly maintenance did to each database. Peers come when servers sync
 // with each other (S5).
 
@@ -11,7 +12,7 @@ import { api } from "../../api/client.ts";
 import type { Schemas } from "../../api/schema.ts";
 import { errorMessage, formatMoment } from "../../app/format.ts";
 import { usePageTitle } from "../../app/title.ts";
-import { lastRunText, spaceText } from "./BackupsPage.tsx";
+import { lastRunText, readOnlyWarning, skippedWarning, spaceText } from "./BackupsPage.tsx";
 import { hourLabel } from "./server-settings.ts";
 
 type Status = Schemas["ServerStatus"];
@@ -42,6 +43,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 /** What one database's step did, in a few words. */
 export function resultText(result: Result): string {
   if (!result.ok) return `Failed: ${result.error ?? "see the server's log"}`;
+  if (result.skipped !== undefined) return skippedWarning(result.skipped);
   const parts = [`${plural(result.tombstones ?? 0, "deletion")} removed`];
   if ((result.entries ?? 0) > 0) parts.push(`${plural(result.entries ?? 0, "change entry", "change entries")} dropped`);
   if (result.compactedAt !== undefined && result.compactedAt >= result.at.slice(0, 10)) parts.push("file compacted");
@@ -137,6 +139,22 @@ function StatusBody({ status }: { status: Status }) {
           {backups.enabled ? <p className="small">Backups: {backups.space === null ? "free space unknown" : spaceText(backups.space)}</p> : null}
         </section>
       </div>
+
+      {backups.readOnly.length === 0 ? null : (
+        <section className="card" aria-labelledby="status-warnings">
+          <h2 id="status-warnings" className="small-heading">
+            Warnings
+          </h2>
+          <ul className="small warning-list">
+            {backups.readOnly.map((copy) => (
+              <li key={copy.databaseId}>{readOnlyWarning(copy)}</li>
+            ))}
+          </ul>
+          <p className="muted small">
+            <Link to="/server/backups">Backups</Link>
+          </p>
+        </section>
+      )}
 
       <UpdateSection update={status.update} running={versions.server} />
 

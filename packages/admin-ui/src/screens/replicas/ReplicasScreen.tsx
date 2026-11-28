@@ -1,17 +1,21 @@
 // The Replicas tab: every copy of the database that this server's copy
-// knows of. Until servers sync with each other (S5) it shows only what the
-// engine keeps: each replica's name and created date, whether this copy has
-// anything from it yet, and whether this copy is stale. Which server holds a
-// copy, sync times, how far behind, and retiring come with S5.
+// knows of. Until servers sync with each other it shows only what the
+// engine keeps: each replica's name and created date, whether it is active
+// or retired, whether this copy has anything from it yet, and whether this
+// copy is stale. The database's admins can retire any copy but this one.
+// Which server holds a copy, sync times and how far behind come later.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { shortId } from "../../api/names.ts";
 import { api } from "../../api/client.ts";
 import type { Schemas } from "../../api/schema.ts";
 import { errorMessage, formatDay } from "../../app/format.ts";
 import { usePageTitle } from "../../app/title.ts";
+import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
+import { useReadOnly } from "../database/read-only.tsx";
 
 type List = Schemas["ReplicaList"];
+type Replica = List["replicas"][number];
 type State = { readonly kind: "loading" } | { readonly kind: "failed"; readonly message: string } | { readonly kind: "loaded"; readonly list: List };
 
 /** A replica's name, or its shortened instance ID when it has none. */
@@ -24,7 +28,7 @@ export function ReplicasScreen({ database }: { database: Schemas["Database"] }) 
   const { databaseId } = database;
   const [state, setState] = useState<State>({ kind: "loading" });
 
-  useEffect(() => {
+  const load = useCallback(() => {
     let live = true;
     api("listReplicas", { params: { databaseId } }).then(
       ({ data }) => live && setState({ kind: "loaded", list: data }),
@@ -34,6 +38,7 @@ export function ReplicasScreen({ database }: { database: Schemas["Database"] }) 
       live = false;
     };
   }, [databaseId]);
+  useEffect(load, [load]);
 
   return (
     <div className="tab-body">
@@ -48,17 +53,38 @@ export function ReplicasScreen({ database }: { database: Schemas["Database"] }) 
           {state.message}
         </p>
       ) : (
-        <Replicas list={state.list} />
+        <Replicas list={state.list} database={database} onRetired={load} />
       )}
       <p className="muted small">
-        Which server holds each copy, when it last synced, how far behind it is, and retiring a copy come when servers sync with each other. Adding a copy on another
-        server will be done from the Servers page.
+        Which server holds each copy, when it last synced, and how far behind it is come when servers sync with each other. Adding a copy on another server will be done
+        from the Servers page.
       </p>
     </div>
   );
 }
 
-function Replicas({ list }: { list: List }) {
+function Replicas({ list, database, onRetired }: { list: List; database: Schemas["Database"]; onRetired: () => void }) {
+  const readOnly = useReadOnly();
+  const [asking, setAsking] = useState<Replica | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | undefined>(undefined);
+  const introduced = (replica: Replica) => list.replicas.filter((other) => other.introducedBy === replica.instanceId && other.status === "active");
+
+  const retire = async (replica: Replica) => {
+    setBusy(true);
+    setOutcome(undefined);
+    try {
+      await api("retireReplica", { params: { databaseId: database.databaseId, instanceId: replica.instanceId } });
+      setOutcome({ ok: true, text: `Retired ${replicaName(replica)}. This copy refuses its changes from now on.` });
+      onRetired();
+    } catch (error) {
+      setOutcome({ ok: false, text: errorMessage(error) });
+    } finally {
+      setBusy(false);
+      setAsking(undefined);
+    }
+  };
+
   const source = list.staleSource === undefined ? undefined : list.replicas.find((replica) => replica.instanceId === list.staleSource);
   return (
     <>
@@ -76,8 +102,14 @@ function Replicas({ list }: { list: List }) {
           <thead>
             <tr>
               <th scope="col">Replica</th>
+              <th scope="col">Status</th>
               <th scope="col">Synced with this copy</th>
               <th scope="col">Created</th>
+              {database.access.admin ? (
+                <th scope="col">
+                  <span className="visually-hidden">Retire</span>
+                </th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
@@ -85,20 +117,68 @@ function Replicas({ list }: { list: List }) {
               <tr key={replica.instanceId}>
                 <th scope="row" className="who">
                   <span title={replica.instanceId}>{replicaName(replica)}</span>
-                  {replica.thisCopy ? (
-                    <>
-                      <span className="muted small"> (this copy)</span>{" "}
-                      {list.stale ? <span className="badge amber">Stale: needs a resync</span> : <span className="badge green">Active</span>}
-                    </>
-                  ) : null}
+                  {replica.thisCopy ? <span className="muted small"> (this copy)</span> : null}
                 </th>
+                <td>
+                  {replica.status === "retired" ? (
+                    <span className="badge grey">Retired</span>
+                  ) : replica.thisCopy && list.stale ? (
+                    <span className="badge amber">Stale: needs a resync</span>
+                  ) : (
+                    <span className="badge green">Active</span>
+                  )}
+                </td>
                 <td>{replica.thisCopy ? <span className="muted">n/a</span> : (replica.knownThrough ?? 0) > 0 ? "Yes" : "Not yet"}</td>
                 <td>{formatDay(replica.createdAt)}</td>
+                {database.access.admin ? (
+                  <td>
+                    {replica.thisCopy || replica.status === "retired" ? null : (
+                      <button
+                        type="button"
+                        className="button small-button danger"
+                        disabled={busy || readOnly !== undefined}
+                        title={readOnly}
+                        aria-label={`Retire ${replicaName(replica)}`}
+                        onClick={() => setAsking(replica)}
+                      >
+                        Retire…
+                      </button>
+                    )}
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      <div aria-live="polite">
+        {outcome === undefined ? null : (
+          <p className={outcome.ok ? "notice" : "error"} role={outcome.ok ? "status" : "alert"}>
+            {outcome.text}
+          </p>
+        )}
+      </div>
+      {asking === undefined ? null : (
+        <ConfirmDialog
+          title={`Retire ${replicaName(asking)}?`}
+          confirmLabel={busy ? "Retiring…" : "Retire"}
+          danger
+          busy={busy}
+          onConfirm={() => void retire(asking)}
+          onCancel={() => setAsking(undefined)}
+        >
+          <p>
+            Retiring is for good: this copy refuses that copy&apos;s changes from now on, and once servers sync, so will every copy that learns of it. Retire a copy that is
+            gone, or that went back, and won&apos;t be used again.
+          </p>
+          {introduced(asking).length === 0 ? null : (
+            <p className="error">
+              It introduced {introduced(asking).length === 1 ? "another copy" : `${introduced(asking).length} other copies`} ({introduced(asking).map(replicaName).join(", ")}).
+              Make sure {introduced(asking).length === 1 ? "that copy has" : "those copies have"} synced with another copy first, or they may not be recognised.
+            </p>
+          )}
+        </ConfirmDialog>
+      )}
     </>
   );
 }

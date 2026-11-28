@@ -276,6 +276,7 @@ describe("databases", () => {
       createdAt: expect.any(String),
       createdBy: adminId,
       access: { visible: true, read: true, write: true, create: true, admin: true },
+      state: "ok",
     });
     expect(response.headers.get("location")).toBe(base(id));
     const acl = await ok(admin.api("GET", `${base(id)}/acl`));
@@ -299,8 +300,8 @@ describe("databases", () => {
     const second = await newDatabase("Archive");
     expect((await ok(admin.api("GET", "/api/v0/databases"))).body).toEqual({
       databases: [
-        { databaseId: second, name: "Archive", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true } },
-        { databaseId: db, name: "Notes", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true } },
+        { databaseId: second, name: "Archive", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok" },
+        { databaseId: db, name: "Notes", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok" },
       ],
       unavailable: [],
     });
@@ -764,6 +765,7 @@ describe("while a restore holds a database", () => {
         ["GET", `${base(db)}/settings`],
         ["PUT", `${base(db)}/settings`, { name: "Renamed", purgeAfterDays: 90 }, ifMatch(etag(settings))],
         ["GET", `${base(db)}/replicas`],
+        ["POST", `${base(db)}/replicas/another/retire`],
         ["GET", `${base(db)}/acl`],
         ["PUT", `${base(db)}/acl`, lists, ifMatch(etag(acl))],
         ["POST", `${base(db)}/documents`, { content: { title: "Second" } }],
@@ -820,7 +822,14 @@ describe("the summary", () => {
 describe("database settings", () => {
   it("are read by anyone who can see the database, with a version as ETag", async () => {
     const read = await ok(admin.api("GET", `${base(db)}/settings`));
-    expect(read.body).toEqual({ databaseId: db, name: "Notes", purgeAfterDays: expect.any(Number), level: 4 });
+    expect(read.body).toEqual({
+      databaseId: db,
+      name: "Notes",
+      purgeAfterDays: expect.any(Number),
+      level: 4,
+      space: { totalBytes: expect.any(Number), freeBytes: expect.any(Number) },
+    });
+    expect(read.body.space.totalBytes).toBeGreaterThan(0);
     expect(etag(read)).toMatch(/^"[0-9a-f]{32}"$/);
     await ok(setAcl(db, { readers: [adminId, ivyId] }));
     expect((await ok(ivy.api("GET", `${base(db)}/settings`))).body).toEqual(read.body);
@@ -830,9 +839,9 @@ describe("database settings", () => {
   it("are saved by the database's admins: the name on this server, and the purge days shared by every replica", async () => {
     const read = await ok(admin.api("GET", `${base(db)}/settings`));
     const saved = await ok(admin.api("PUT", `${base(db)}/settings`, { name: "  Field notes ", purgeAfterDays: 21 }, ifMatch(etag(read))));
-    expect(saved.body).toEqual({ databaseId: db, name: "Field notes", purgeAfterDays: 21, level: 4 });
+    expect(saved.body).toMatchObject({ databaseId: db, name: "Field notes", purgeAfterDays: 21, level: 4 });
     expect(etag(saved)).not.toBe(etag(read));
-    expect((await ok(admin.api("GET", `${base(db)}/settings`))).body).toEqual(saved.body);
+    expect((await ok(admin.api("GET", `${base(db)}/settings`))).body).toMatchObject({ name: "Field notes", purgeAfterDays: 21 });
     expect((await ok(admin.api("GET", `${base(db)}`))).body.name).toBe("Field notes");
     const listed = (await ok(admin.api("GET", "/api/v0/databases"))).body.databases.map((d: { name: string }) => d.name);
     expect(listed).toContain("Field notes");
@@ -873,14 +882,79 @@ describe("database settings", () => {
 describe("replicas", () => {
   it("are listed, this copy marked, with how far this copy holds each other one's changes", async () => {
     const one = await ok(admin.api("GET", `${base(db)}/replicas`));
-    expect(one.body).toEqual({ replicas: [{ instanceId: expect.any(String), createdAt: expect.any(String), thisCopy: true }], stale: false, purgedThrough: 0 });
+    expect(one.body).toEqual({ replicas: [{ instanceId: expect.any(String), createdAt: expect.any(String), thisCopy: true, status: "active" }], stale: false, purgedThrough: 0 });
     await conflictOn(doc);
     const two = await ok(admin.api("GET", `${base(db)}/replicas`));
     expect(two.body.replicas).toHaveLength(2);
     const [here, there] = [two.body.replicas.find((r: { thisCopy: boolean }) => r.thisCopy), two.body.replicas.find((r: { thisCopy: boolean }) => !r.thisCopy)];
     expect(here.knownThrough).toBeUndefined();
     expect(there.knownThrough).toBeGreaterThan(0);
+    expect(there).toMatchObject({ status: "active", introducedBy: here.instanceId });
     await ok(setAcl(db, { readers: [adminId, ivyId] }));
     expect((await ok(ivy.api("GET", `${base(db)}/replicas`))).body).toEqual(two.body);
+  });
+
+  it("are retired by the database's admins, for good, but never this copy", async () => {
+    await conflictOn(doc);
+    const listed = (await ok(admin.api("GET", `${base(db)}/replicas`))).body.replicas as { instanceId: string; thisCopy: boolean }[];
+    const here = listed.find((r) => r.thisCopy)?.instanceId ?? "";
+    const there = listed.find((r) => !r.thisCopy)?.instanceId ?? "";
+    await ok(setAcl(db, { writers: [adminId, ivyId], readers: [adminId, ivyId] }));
+    const denied = await ivy.api("POST", `${base(db)}/replicas/${there}/retire`);
+    expect([denied.status, denied.body.error.code]).toEqual([403, "ACCESS_DENIED"]);
+    expect((await sam.api("POST", `${base(db)}/replicas/${there}/retire`)).status).toBe(404);
+    const unknown = await admin.api("POST", `${base(db)}/replicas/not-a-replica/retire`);
+    expect([unknown.status, unknown.body.error.code]).toEqual([404, "NOT_FOUND"]);
+    const own = await admin.api("POST", `${base(db)}/replicas/${here}/retire`);
+    expect([own.status, own.body.error.code]).toEqual([409, "RETIRE_REFUSED"]);
+
+    expect((await admin.api("POST", `${base(db)}/replicas/${there}/retire`)).status).toBe(204);
+    expect(t.logs).toContainEqual(expect.stringMatching(new RegExp(`^Replica ${there} of database ${db} \\("Notes"\\) retired by `)));
+    const after = (await ok(admin.api("GET", `${base(db)}/replicas`))).body.replicas as { instanceId: string; status: string }[];
+    expect(Object.fromEntries(after.map((r) => [r.instanceId, r.status]))).toEqual({ [here]: "active", [there]: "retired" });
+    // Again does nothing.
+    expect((await admin.api("POST", `${base(db)}/replicas/${there}/retire`)).status).toBe(204);
+  });
+});
+
+describe("a database's state", () => {
+  it("is read-only for good once this copy's own replica is retired, as the list and the database say", async () => {
+    await conflictOn(doc);
+    const found = await admin.api("GET", `${base(db)}/documents/${doc}/conflict`);
+    const version = etag(await admin.api("GET", `${base(db)}/documents/${doc}`));
+    const settings = await ok(admin.api("GET", `${base(db)}/settings`));
+    const acl = await ok(admin.api("GET", `${base(db)}/acl`));
+    const { driver } = t.server.databases;
+    const handle = (t.server.databases.get(db) as { handle: string }).handle;
+    // Retired from another replica, as a peer would: here, the registration written on this copy itself.
+    const { ticket } = await driver.call("replicas.register", { handle, principal: { id: SERVER } });
+    const other = await driver.call("database.createFromTicket", { storage: { kind: "memory" }, principal: { id: SERVER }, ticket });
+    const { instanceId } = await driver.call("database.info", { handle });
+    await driver.call("replicas.retire", { handle: other.handle, principal: { id: SERVER }, instanceId });
+    const { hello } = await driver.call("sync.hello", { handle: other.handle, principal: { id: SERVER } });
+    await driver.call("sync.checkPeer", { handle, principal: { id: SERVER }, hello });
+    const { since } = await driver.call("sync.position", { handle, principal: { id: SERVER }, sourceInstanceId: other.instanceId });
+    const { batch } = await driver.call("sync.export", { handle: other.handle, principal: { id: SERVER }, since });
+    await driver.call("sync.apply", { handle, principal: { id: SERVER }, batch });
+    await driver.call("database.close", { handle: other.handle });
+
+    expect((await ok(admin.api("GET", `${base(db)}`))).body.state).toBe("retired");
+    expect(found.status).toBe(200);
+    expect((await ok(admin.api("GET", "/api/v0/databases"))).body.databases.find((d: { databaseId: string }) => d.databaseId === db).state).toBe("retired");
+    const { admins, creators, writers, readers, noAccess } = acl.body as Lists;
+    for (const [method, path, body, headers] of [
+      ["POST", `${base(db)}/documents`, { content: { title: "No" } }],
+      ["PUT", `${base(db)}/documents/${doc}`, { content: { title: "No" } }, ifMatch(version)],
+      ["DELETE", `${base(db)}/documents/${doc}`, undefined, ifMatch(version)],
+      ["POST", `${base(db)}/documents/${doc}/conflict/resolve`, { delete: true }, ifMatch(etag(found))],
+      ["PUT", `${base(db)}/acl`, { admins, creators, writers, readers: [...readers, ivyId], noAccess }, ifMatch(etag(acl))],
+      ["PUT", `${base(db)}/settings`, { name: "Notes", purgeAfterDays: settings.body.purgeAfterDays + 1 }, ifMatch(etag(settings))],
+      ["POST", `${base(db)}/replicas/${other.instanceId}/retire`],
+    ] as [string, string, unknown?, Record<string, string>?][]) {
+      const refused = await admin.api(method, path, body, headers);
+      expect([refused.status, refused.body.error?.code], `${method} ${path}`).toEqual([409, "READ_ONLY"]);
+    }
+    // Reads work as before.
+    expect((await ok(admin.api("GET", `${base(db)}/documents/${doc}`))).body.id).toBe(doc);
   });
 });

@@ -9,6 +9,7 @@ import type { Driver } from "@cromdb/driver";
 import { SERVER_PRINCIPAL } from "../directory/directory.js";
 import type { MaintenanceEntry, MaintenanceRecord, ServerDb } from "../store/server-db.js";
 import { isDue } from "./schedule.js";
+import { noPurgeReason } from "../states.js";
 
 /** Compact a file once at least this share of it is free space... */
 export const COMPACT_FREE_SHARE = 0.25;
@@ -177,6 +178,12 @@ export class Maintenance {
       const began = Date.now();
       let result;
       try {
+        const skip = noPurgeReason(await driver.call("sync.state", on));
+        if (skip !== undefined) {
+          log(`Maintenance skips ${database.what} (${database.databaseId}): ${skip}`);
+          databases[database.databaseId] = { what: database.what, at: now().toISOString(), ok: true, sinceCompact, ...kept, skipped: skip };
+          continue;
+        }
         result = await driver.call("database.purge", on);
       } catch (error) {
         log(`Purging ${database.what} (${database.databaseId}) failed: ${message(error)}`);

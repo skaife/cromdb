@@ -107,6 +107,12 @@
   color: var(--warning-text);
 }
 
+.banner.danger {
+  background: var(--error-bg);
+  border: 1px solid var(--error-line);
+  color: var(--error);
+}
+
 .banner p {
   flex: 1 1 220px;
 }
@@ -595,6 +601,11 @@
   font-weight: 600;
 }
 
+.badge.red {
+  background: var(--error-bg);
+  color: var(--error);
+}
+
 .conflict-table {
   font-size: 13px;
 }
@@ -1023,4 +1034,51 @@ td.row-actions {
 .update-notice p,
 .update-notice ol {
   margin: 0;
+}
+
+/* A database's Backups tab: its copies, and the suspects recovering found */
+
+.row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.card.suspect {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.card.suspect .actions {
+  margin-top: 0;
+}
+
+.suspect-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.suspect-head .mono {
+  overflow-wrap: anywhere;
+}
+
+.warning-list {
+  margin: 0 0 8px;
+  padding-left: 20px;
+  color: var(--warning-text);
+}
+
+.warning-list li + li {
+  margin-top: 4px;
+}
+
+.kept-note {
+  display: block;
+  font-weight: 400;
+  white-space: normal;
 }

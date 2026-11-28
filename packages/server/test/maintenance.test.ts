@@ -113,6 +113,8 @@ interface Stub {
   readonly space: Map<string, { totalBytes: number; freeBytes: number }>;
   /** A purge waits for this, when set. */
   gate: Promise<void> | undefined;
+  /** What sync.state reports, by handle; an ordinary copy otherwise. */
+  readonly states: Map<string, Partial<{ stale: boolean; rewound: boolean; retired: boolean; backupOf: string }>>;
 }
 
 function stubDriver(): Stub {
@@ -120,12 +122,14 @@ function stubDriver(): Stub {
     calls: [],
     entries: new Map(),
     space: new Map(),
+    states: new Map(),
     gate: undefined,
     driver: undefined as unknown as Driver,
   };
   const call = async (op: string, input: unknown) => {
     if (op === "driver.info") return { capabilities: ["purge", "compact", "space"] };
     const { handle } = input as { handle: string };
+    if (op === "sync.state") return { stale: false, purgedThrough: 0, rewound: false, retired: false, ...stub.states.get(handle) };
     stub.calls.push({ op, handle });
     if (op === "database.purge") {
       await stub.gate;
@@ -213,6 +217,31 @@ describe("the maintenance runner", () => {
     expect(next.databases["db-a"]).toMatchObject({ sinceCompact: 110 });
     expect(next.databases["db-b"]).toMatchObject({ sinceCompact: 0, compactedAt: "2026-06-02T03:30:00.000Z" });
     expect(stub.calls.filter((call) => call.op === "database.compact").map((call) => call.handle)).toEqual(["h-b"]);
+  });
+
+  it("leaves a copy that takes no changes alone, saying why, and keeps what it recorded before", async () => {
+    const stub = stubDriver();
+    const serverDb = stubServerDb({
+      lastRunAt: "2026-06-01T03:00:00.000Z",
+      databases: { "db-b": { what: 'database "B"', at: "2026-06-01T03:00:00.000Z", ok: true, sinceCompact: 7, compactedAt: "2026-05-01T03:00:00.000Z" } },
+    });
+    stub.states.set("h-b", { retired: true });
+    const logs: string[] = [];
+    const record = await runner(stub, serverDb, () => new Date("2026-06-02T03:30:00.000Z"), logs).runNow();
+    expect(stub.calls.filter((call) => call.handle === "h-b")).toEqual([]);
+    expect(record.databases["db-b"]).toEqual({
+      what: 'database "B"',
+      at: "2026-06-02T03:30:00.000Z",
+      ok: true,
+      sinceCompact: 7,
+      compactedAt: "2026-05-01T03:00:00.000Z",
+      skipped: "it is read-only for good, so there is nothing to purge",
+    });
+    expect(logs).toContain('Maintenance skips database "B" (db-b): it is read-only for good, so there is nothing to purge');
+    stub.states.set("h-b", { stale: true });
+    expect((await runner(stub, serverDb, () => new Date("2026-06-03T03:30:00.000Z")).runNow()).databases["db-b"]?.skipped).toBe(
+      "it is stale, and takes no changes until it is resynced",
+    );
   });
 
   it("backs up before it purges anything, and purges even when the backup fails", async () => {

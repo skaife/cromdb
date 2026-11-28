@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { anythingWaiting, fieldOfPath, formOf, formProblems, httpsOf, settingsOf, waitingForRestart, type ServerSettings } from "../src/screens/server/server-settings.ts";
+import { keptNote, readOnlyWarning, skippedWarning } from "../src/screens/server/BackupsPage.tsx";
 import { resultText, runSummary } from "../src/screens/server/StatusPage.tsx";
 
 const SAVED: ServerSettings = {
@@ -99,9 +100,30 @@ describe("the status page's words", () => {
   const at = "2026-11-22T03:10:00.000Z";
   it("say what one database's maintenance did", () => {
     expect(resultText({ databaseId: "d", what: "x", at, ok: true, tombstones: 1, entries: 0 })).toBe("1 deletion removed");
+    expect(resultText({ databaseId: "d", what: "x", at, ok: true, skipped: "it is read-only for good, so there is nothing to purge" })).toBe(
+      "Warning - Skipped: it is read-only for good, so there is nothing to purge",
+    );
+    expect(resultText({ databaseId: "d", what: "x", at, ok: true, skipped: "" })).toBe("Warning - Skipped: unknown");
     expect(resultText({ databaseId: "d", what: "x", at, ok: true, tombstones: 212, entries: 3, compactedAt: at })).toBe("212 deletions removed, 3 change entries dropped, file compacted");
     expect(resultText({ databaseId: "d", what: "x", at, ok: true, tombstones: 0, entries: 0, compactedAt: "2026-10-01T03:10:00.000Z" })).toBe("0 deletions removed");
     expect(resultText({ databaseId: "d", what: "x", at, ok: false, error: "disk full" })).toBe("Failed: disk full");
+  });
+
+  it("say what was skipped always the same way", () => {
+    expect(skippedWarning("why")).toBe("Warning - Skipped: why");
+    expect(skippedWarning(undefined)).toBe("Warning - Skipped: unknown");
+    expect(skippedWarning("  ")).toBe("Warning - Skipped: unknown");
+  });
+
+  it("say why a read-only database is left out, and what of it is kept", () => {
+    const copy = { databaseId: "p", name: "Paging", state: "rewound" as const, kept: 7, sets: ["a", "b"] };
+    expect(readOnlyWarning(copy)).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.');
+    expect(readOnlyWarning({ ...copy, state: "retired", kept: 1 })).toBe('Warning - Skipped: "Paging" is read-only (retired). Its last backup is kept until it is restored.');
+    expect(readOnlyWarning({ ...copy, state: "backup", kept: 0, sets: [] })).toBe('Warning - Skipped: "Paging" is read-only (a backup copy). No backup set holds it.');
+    const other = { ...copy, databaseId: "s", name: "Sales", sets: ["b"] };
+    expect(keptNote("a", [copy, other])).toBe('Kept: holds the last backups of "Paging", which is read-only');
+    expect(keptNote("b", [copy, other])).toBe('Kept: holds the last backups of "Paging" and "Sales", which are read-only');
+    expect(keptNote("c", [copy, other])).toBeUndefined();
   });
 
   it("sum up a run", () => {

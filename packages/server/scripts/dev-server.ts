@@ -32,7 +32,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { startServer } from "../dist/index.js";
 import { fakeProvider } from "../test/fake-provider.ts";
-import { makeDevData } from "./dev-data.ts";
+import { makeDevData, makeRecoveryData } from "./dev-data.ts";
 
 const { values } = parseArgs({
   options: {
@@ -137,6 +137,7 @@ if (made) {
   await makeDevData(server, ada.person.personId, new Date(), ned.person.personId, bob.person.personId);
   // A first maintenance run now, so the Status and Backups pages have results to show.
   await server.maintenance.runNow();
+  await makeRecoveryData(server, ada.person.personId, new Date());
 }
 console.log(`Dev server: ${server.url}, reached at ${publicUrl}; data in ${dataDir}, backups in ${backupsDir}; login provider ${provider.issuer("dev")}`);
 

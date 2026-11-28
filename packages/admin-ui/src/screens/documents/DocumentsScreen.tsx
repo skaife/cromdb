@@ -24,6 +24,7 @@ import { cellOf, loadColumns, saveColumns, titleOf } from "./columns.ts";
 import { DocumentInspector } from "./DocumentInspector.tsx";
 import { describeFilter, filterFromSearch, filterToSearch, isFiltered, toFindFilter, type Filter } from "./filter.ts";
 import { FilterPanel } from "./FilterPanel.tsx";
+import { useReadOnly } from "../database/read-only.tsx";
 
 export const PAGE_SIZE = 50;
 const CONFLICT_WIDTH = 680;
@@ -35,6 +36,7 @@ type Page = { readonly kind: "loading" } | { readonly kind: "failed"; readonly m
 export function DocumentsScreen({ database }: { database: Schemas["Database"] }) {
   usePageTitle(`${database.name}: Documents`);
   const me = useMe();
+  const readOnly = useReadOnly();
   const navigate = useNavigate();
   const location = useLocation();
   const [search] = useSearchParams();
@@ -137,7 +139,7 @@ export function DocumentsScreen({ database }: { database: Schemas["Database"] })
         <button type="button" className="button" aria-expanded={addingColumn} onClick={() => setAddingColumn(!addingColumn)}>
           + Column
         </button>
-        {database.access.create ? (
+        {database.access.create && readOnly === undefined ? (
           <Link className="button primary" to={withFilter(`${base}/${NEW}`)}>
             New document
           </Link>

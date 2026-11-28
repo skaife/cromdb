@@ -307,8 +307,10 @@ Each backup is a set: a folder named by when it started, in UTC, such as
 and SHA-256. A folder ending in `.partial` is a backup that hasn't
 finished; the next backup removes it. The newest 7 sets are kept, and
 older ones are removed after each backup: change the number with Backups
-to keep on the Settings page (`backupKeep`). The Backups page lists the
-sets, and the Status page shows the last one and the free space.
+to keep on the Settings page (`backupKeep`). Sets that hold the last
+backups of a read-only database are kept too (see "A copy that takes no
+changes" below). The Backups page lists the sets, and the Status page shows
+the last one and the free space.
 
 While a database is being copied the server answers nothing else, so a
 backup of a large database pauses the server for a moment.
@@ -352,8 +354,18 @@ goes back to how it was when that backup finished. What was written to it
 since then isn't in it, and its access lists go back to how they were then
 too: check them after restoring. Someone given access since then loses it,
 and someone removed since then has it again. The file as it was is kept in
-the data volume, in `databases/replaced`, for 30 days, and then removed. A database the server
-no longer has is added back under its name in the set.
+the data volume, in `databases/replaced`, for 30 days, and then removed. A
+database the server no longer has is added back under its name in the set.
+The database's Backups tab has the same Restore, next to each of its
+copies.
+
+**Getting back what a restore left out.** What was written to the database
+after that backup is still in the file kept aside. On the database's
+Backups tab, choose Recover from this copy next to it: every version only
+that file has is listed as a suspect, beside the document as it is now,
+the fields that differ marked. Accept one to write it as a new version of
+the document (as it is, or with your edits), or discard it. Nothing changes
+until you choose, and the file itself is only read.
 
 **The whole server, with it stopped.** The restore command puts a set
 back into an empty data volume: the server's settings and secrets, the
@@ -375,6 +387,26 @@ writes nothing where it counts, and says whether the set is whole. Emptying
 the volume deletes the data as it is now; to keep a way back to it, copy
 the whole volume first (below). A set copied out earlier goes back into the
 `cromdb-backups` volume the same way it came out, with `tar` the other way.
+
+### A copy that takes no changes
+
+A database's banner says when the server's copy of it takes no changes,
+and the databases list marks it. Stale: it needs a resync, which comes
+when servers sync with each other. Rewound (a sync found it went back) or
+retired: it is read-only for good; restore it from a backup and recover
+from the file the restore keeps aside, as above. Backups and the nightly
+maintenance leave such a copy alone and say so on the Status page; the
+sets made before hold it as it was.
+
+Since such a copy can't change, newer sets add nothing for it: its last
+backups from before it went read-only are what matters. So the sets that
+hold its newest 7 backups (`backupKeep`) are kept past that count, and the
+Backups page marks them "Kept". The Status page warns, for example:
+
+    Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.
+
+Restoring the database from one of those sets is the way back. Once it is
+live again, its sets are removed as usual at the next backup.
 
 ### Copying the whole volume (one server only)
 

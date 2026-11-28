@@ -12,6 +12,7 @@ import { errorMessage, formatDay } from "../../app/format.ts";
 import { useMe } from "../../app/session.ts";
 import { usePageTitle } from "../../app/title.ts";
 import { Name } from "../../components/Name.tsx";
+import { StateBadge } from "../database/read-only.tsx";
 import { accessBadges } from "./access.ts";
 import { useSummaries, type Summary } from "./summaries.ts";
 import { NewDatabasePanel } from "./NewDatabasePanel.tsx";
@@ -98,6 +99,12 @@ export function DatabasesPage() {
                       <Link className="strong" to={`/databases/${encodeURIComponent(database.databaseId)}/documents`}>
                         {database.name}
                       </Link>
+                      {database.state === "ok" ? null : (
+                        <>
+                          {" "}
+                          <StateBadge state={database.state} />
+                        </>
+                      )}
                     </td>
                     <td>
                       <span className="badges">

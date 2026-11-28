@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { DriverError, type AclData, type AclLists, type DocumentData, type Input, type OperationName, type Output } from "@cromdb/driver";
 import type { OpenDatabase } from "../databases.js";
 import { SERVER_PRINCIPAL } from "../directory/directory.js";
+import { stateOf } from "../states.js";
 import { compareStrings } from "../text.js";
 import { ApiError } from "./errors.js";
 import type { Context, ResponseDoc, Route } from "./route.js";
@@ -49,9 +50,10 @@ function accessJson(access: Access) {
   return { visible: access.visible, read: access.read, write: access.write, create: access.create, admin: access.admin };
 }
 
-function databaseJson(database: OpenDatabase, access: Access) {
+async function databaseJson(context: Context, database: OpenDatabase, access: Access) {
   const { record } = database;
-  return { databaseId: record.databaseId, name: record.name, createdAt: record.createdAt, createdBy: record.createdBy, access: accessJson(access) };
+  const state = stateOf(await call(context, database, "sync.state", {}));
+  return { databaseId: record.databaseId, name: record.name, createdAt: record.createdAt, createdBy: record.createdBy, access: accessJson(access), state };
 }
 
 function aclJson(acl: AclData) {
@@ -93,7 +95,7 @@ export function documentJson(document: DocumentData, inConflict: boolean) {
 // ---------------------------------------------------------------------------
 // From a request to a driver call
 
-function personId(context: Context): string {
+export function personId(context: Context): string {
   if (context.person === undefined) {
     throw new Error("A database route ran without a person");
   }
@@ -101,12 +103,12 @@ function personId(context: Context): string {
 }
 
 /** The same answer for a database that doesn't exist and one the person can't see. */
-function noDatabase(databaseId: string): ApiError {
+export function noDatabase(databaseId: string): ApiError {
   return new ApiError("NOT_FOUND", `There is no database ${databaseId} that you can see`);
 }
 
 /** The open database the path names, or 404. A database the server couldn't open is 404 too. */
-function database(context: Context): OpenDatabase {
+export function database(context: Context): OpenDatabase {
   const databaseId = context.params["databaseId"] ?? "";
   if (context.services.databases.restoring(databaseId)) {
     throw restoring();
@@ -128,7 +130,7 @@ function restoring(): ApiError {
  * (UNKNOWN_HANDLE, with a restore holding the database or done since) is
  * DATABASE_RESTORING, never a fault.
  */
-async function onHandle<T>(context: Context, db: OpenDatabase, work: () => Promise<T>): Promise<T> {
+export async function onHandle<T>(context: Context, db: OpenDatabase, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -140,19 +142,19 @@ async function onHandle<T>(context: Context, db: OpenDatabase, work: () => Promi
 }
 
 /** The database's level and this replica's instance ID. */
-function info(context: Context, db: OpenDatabase): Promise<Output<"database.info">> {
+export function info(context: Context, db: OpenDatabase): Promise<Output<"database.info">> {
   return onHandle(context, db, () => context.services.databases.driver.call("database.info", { handle: db.handle }));
 }
 
 type OnDatabase = "handle" | "principal";
 
 /** One driver call on the database, as the person logged in. */
-function call<Op extends OperationName>(context: Context, db: OpenDatabase, op: Op, input: Omit<Input<Op>, OnDatabase>): Promise<Output<Op>> {
+export function call<Op extends OperationName>(context: Context, db: OpenDatabase, op: Op, input: Omit<Input<Op>, OnDatabase>): Promise<Output<Op>> {
   return onHandle(context, db, () => context.services.databases.driver.call(op, { ...input, handle: db.handle, principal: { id: personId(context) } } as Input<Op>));
 }
 
 /** What the person may do in the database. Never refused: someone without access gets all false. */
-function mine(context: Context, db: OpenDatabase): Promise<Access> {
+export function mine(context: Context, db: OpenDatabase): Promise<Access> {
   return call(context, db, "access.mine", {});
 }
 
@@ -162,7 +164,7 @@ function mine(context: Context, db: OpenDatabase): Promise<Access> {
  * NOT_FOUND 404, STALE_DOCUMENT 412 STALE_VERSION, READ_ONLY 409, and input
  * the engine refuses 400. Anything else is a fault (500, logged).
  */
-async function run<Op extends OperationName>(context: Context, db: OpenDatabase, op: Op, input: Omit<Input<Op>, OnDatabase>): Promise<Output<Op>> {
+export async function run<Op extends OperationName>(context: Context, db: OpenDatabase, op: Op, input: Omit<Input<Op>, OnDatabase>): Promise<Output<Op>> {
   try {
     return await call(context, db, op, input);
   } catch (error) {
@@ -218,7 +220,7 @@ function documentFields(body: { fieldTypes?: Record<string, "datetime">; readers
 }
 
 /** The database, if the person can see it; else 404. */
-async function visibleDatabase(context: Context): Promise<{ db: OpenDatabase; access: Access }> {
+export async function visibleDatabase(context: Context): Promise<{ db: OpenDatabase; access: Access }> {
   const db = database(context);
   const access = await mine(context, db);
   if (!access.visible) {
@@ -250,7 +252,16 @@ async function countConflicts(context: Context, db: OpenDatabase): Promise<{ con
 async function settingsJson(context: Context, db: OpenDatabase) {
   const { settings } = await run(context, db, "settings.get", {});
   const { level } = await info(context, db);
-  const json = { databaseId: db.record.databaseId, name: db.record.name, purgeAfterDays: settings.purgeAfterDays, level };
+  const space = await onHandle(context, db, () => context.services.databases.driver.call("database.space", { handle: db.handle }));
+  const compactedAt = context.services.admin.maintenance.lastRun?.databases[db.record.databaseId]?.compactedAt;
+  const json = {
+    databaseId: db.record.databaseId,
+    name: db.record.name,
+    purgeAfterDays: settings.purgeAfterDays,
+    level,
+    space: { totalBytes: space.totalBytes, freeBytes: space.freeBytes },
+    ...(compactedAt === undefined ? {} : { compactedAt }),
+  };
   const etag = createHash("sha256").update(JSON.stringify([json.name, json.purgeAfterDays])).digest("hex").slice(0, 32);
   return { json, etag };
 }
@@ -287,13 +298,13 @@ export function aclProblem(lists: AclLists): { path: string; problem: string } |
 // ---------------------------------------------------------------------------
 // The table
 
-const json = (description: string, schema: ResponseDoc["json"], extra: Partial<ResponseDoc> = {}): ResponseDoc => ({ description, json: schema, ...extra });
-const error = (description: string): ResponseDoc => json(description, ErrorBody);
+export const json = (description: string, schema: ResponseDoc["json"], extra: Partial<ResponseDoc> = {}): ResponseDoc => ({ description, json: schema, ...extra });
+export const error = (description: string): ResponseDoc => json(description, ErrorBody);
 
-const NO_DATABASE = "There is no such database, or you can't see it.";
-const notFound = error(`NOT_FOUND: ${NO_DATABASE}`);
+export const NO_DATABASE = "There is no such database, or you can't see it.";
+export const notFound = error(`NOT_FOUND: ${NO_DATABASE}`);
 const notFoundDocument = error(`NOT_FOUND: ${NO_DATABASE} Or no document with this ID that you can read.`);
-const databaseParam = { databaseId: "The database's ID" };
+export const databaseParam = { databaseId: "The database's ID" };
 const documentParams = { ...databaseParam, documentId: "The document's ID" };
 const conflictRefused = error("ACCESS_DENIED: you can't write this document.");
 
@@ -312,7 +323,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       for (const state of context.services.databases.list()) {
         if (state.status === "open") {
           const access = await mine(context, state);
-          if (access.visible) databases.push(databaseJson(state, access));
+          if (access.visible) databases.push(await databaseJson(context, state, access));
         } else if (context.person?.person.serverAdmin === true) {
           unavailable.push({ databaseId: state.record.databaseId, name: state.record.name, reason: state.reason });
         }
@@ -337,7 +348,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
         throw new ApiError("INVALID_INPUT", "name must not be blank", { path: "/name" });
       }
       const db = await context.services.databases.create({ name, personId: personId(context), now: context.services.now() });
-      return { status: 201, json: databaseJson(db, await mine(context, db)), location: `/api/v0/databases/${db.record.databaseId}` };
+      return { status: 201, json: await databaseJson(context, db, await mine(context, db)), location: `/api/v0/databases/${db.record.databaseId}` };
     },
   },
   {
@@ -355,7 +366,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       if (!access.visible) {
         throw noDatabase(db.record.databaseId);
       }
-      return { status: 200, json: databaseJson(db, access) };
+      return { status: 200, json: await databaseJson(context, db, access) };
     },
   },
   {
@@ -449,12 +460,47 @@ export const DATABASE_ROUTES: readonly Route[] = [
             createdAt: replica.createdAt,
             thisCopy: replica.instanceId === instanceId,
             ...(replica.knownThrough === undefined || replica.instanceId === instanceId ? {} : { knownThrough: replica.knownThrough }),
+            status: replica.status,
+            ...(replica.introducedBy === undefined ? {} : { introducedBy: replica.introducedBy }),
           })),
           stale: state.stale,
           ...(state.staleSource === undefined ? {} : { staleSource: state.staleSource }),
           purgedThrough: state.purgedThrough,
         },
       };
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v0/databases/{databaseId}/replicas/{instanceId}/retire",
+    operationId: "retireReplica",
+    summary:
+      "Retires a replica of the database, for good: its changes are refused from then on. For the database's admins. This server's own copy can't be retired here, and retiring one already retired does nothing.",
+    tag: "databases",
+    auth: "person",
+    pathParams: { ...databaseParam, instanceId: "The replica's instance ID" },
+    responses: {
+      204: { description: "Retired." },
+      403: error("ACCESS_DENIED: you aren't an admin of this database."),
+      404: error(`NOT_FOUND: ${NO_DATABASE} Or the database knows no replica with this instance ID.`),
+      409: error("READ_ONLY: this copy takes no changes now. RETIRE_REFUSED: it is this server's own copy."),
+    },
+    handler: async (context) => {
+      const { db, access } = await visibleDatabase(context);
+      if (!access.admin) {
+        throw new ApiError("ACCESS_DENIED", "Only the database's admins can retire its replicas");
+      }
+      const instanceId = context.params["instanceId"] ?? "";
+      const { replicas } = await run(context, db, "replicas.list", {});
+      if (!replicas.some((replica) => replica.instanceId === instanceId)) {
+        throw new ApiError("NOT_FOUND", `The database knows no replica ${instanceId}`);
+      }
+      if ((await info(context, db)).instanceId === instanceId) {
+        throw new ApiError("RETIRE_REFUSED", "This is the server's own copy; a replica can't retire itself");
+      }
+      await run(context, db, "replicas.retire", { instanceId });
+      context.services.log(`Replica ${instanceId} of database ${db.record.databaseId} (${JSON.stringify(db.record.name)}) retired by ${personId(context)}`);
+      return { status: 204 };
     },
   },
   {
@@ -624,6 +670,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
     operationId: "findDocuments",
     summary: `Documents you can read that match the filter, oldest first, in pages (limit ${PAGE_LIMIT.default} by default, at most ${PAGE_LIMIT.max}). A POST, because filters are JSON; it changes nothing.`,
     tag: "documents",
+    worksReadOnly: true,
     auth: "person",
     pathParams: databaseParam,
     body: FindRequest,

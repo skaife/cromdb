@@ -9,7 +9,7 @@ import { Routed } from "./routed.tsx";
 
 const ADA = { personId: "p-ada", displayName: "Ada Admin", email: "ada@example.com", serverAdmin: true, serverName: "office-1" };
 const full = { visible: true, read: true, write: true, create: true, admin: true };
-const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full };
+const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok" };
 const BASE = "/api/v0/databases/d-1";
 
 function doc(id: string, content: Record<string, unknown>, extra: Partial<Schemas["Document"]> = {}): Schemas["Document"] {
@@ -82,7 +82,7 @@ describe("the documents view", () => {
     const server = start("/databases/d-1", {});
     expect(await screen.findByRole("heading", { name: "Sales tickets", level: 1 })).toBeTruthy();
     const tabs = screen.getByRole("navigation", { name: "Database" });
-    expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Documents", "Access", "Replicas", "Settings"]);
+    expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Documents", "Access", "Replicas", "Backups", "Settings"]);
     await waitFor(() => expect(where).toBe("/databases/d-1/documents"));
     expect(within(tabs).getByRole("link", { name: "Documents" }).getAttribute("aria-current")).toBe("page");
     const table = await screen.findByRole("table", { name: "Documents, oldest created first" });

@@ -124,6 +124,8 @@ export interface MaintenanceEntry {
   readonly totalBytes?: number;
   readonly freeBytes?: number;
   readonly error?: string;
+  /** Why the step left the database alone: a copy that takes no changes. */
+  readonly skipped?: string;
 }
 
 /** The last maintenance run, kept for the status page. */

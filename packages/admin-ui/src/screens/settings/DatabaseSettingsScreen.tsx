@@ -1,13 +1,15 @@
 // The Settings tab: the database's name on this server and how long its
-// deletions are kept, which its admins can change, and its level and ID.
+// deletions are kept, which its admins can change, and its level, ID, and
+// the size of its file and the free space inside it.
 // Saved with the version read (If-Match), as everywhere else.
 
 import { useCallback, useEffect, useId, useState } from "react";
 import { api, ApiError } from "../../api/client.ts";
 import type { Schemas } from "../../api/schema.ts";
-import { errorMessage } from "../../app/format.ts";
+import { errorMessage, formatBytes, formatMoment } from "../../app/format.ts";
 import { usePageTitle } from "../../app/title.ts";
 import { useUnsavedChanges } from "../../app/useUnsavedChanges.tsx";
+import { useReadOnly } from "../database/read-only.tsx";
 
 type Settings = Schemas["DatabaseSettings"];
 type State = { readonly kind: "loading" } | { readonly kind: "failed"; readonly message: string } | { readonly kind: "loaded"; readonly settings: Settings; readonly version: string };
@@ -27,6 +29,7 @@ export function DatabaseSettingsScreen({ database, onRenamed }: { database: Sche
   const id = useId();
   const { databaseId } = database;
   const admin = database.access.admin;
+  const readOnly = useReadOnly();
   const [state, setState] = useState<State>({ kind: "loading" });
   const [name, setName] = useState("");
   const [days, setDays] = useState("");
@@ -164,7 +167,8 @@ export function DatabaseSettingsScreen({ database, onRenamed }: { database: Sche
           inputMode="numeric"
           className="days-input"
           value={days}
-          readOnly={!admin}
+          readOnly={!admin || readOnly !== undefined}
+          title={readOnly}
           disabled={busy || stale}
           aria-invalid={daysProblem !== undefined}
           aria-describedby={`${id}-days-help${daysProblem === undefined ? "" : ` ${id}-days-problem`}`}
@@ -175,7 +179,7 @@ export function DatabaseSettingsScreen({ database, onRenamed }: { database: Sche
         />
         <div id={`${id}-days-help`} className="muted small">
           Shared by every copy of this database. A copy out of touch for longer than this needs a resync. If two admins change it at the same time, the larger value
-          wins.
+          wins.{readOnly === undefined ? "" : ` ${readOnly}, so this can't change now; the name can.`}
         </div>
         {daysProblem === undefined || !admin ? null : (
           <div id={`${id}-days-problem`} className="field-error">
@@ -186,6 +190,23 @@ export function DatabaseSettingsScreen({ database, onRenamed }: { database: Sche
       <dl className="envelope settings-facts">
         <dt>Level</dt>
         <dd>{settings.level}</dd>
+        {settings.space === undefined ? null : (
+          <>
+            <dt>File size</dt>
+            <dd>{formatBytes(settings.space.totalBytes)}</dd>
+            <dt>Free space in the file</dt>
+            <dd>
+              {formatBytes(settings.space.freeBytes)}
+              <span className="muted small">
+                {" "}
+                ({settings.space.totalBytes === 0 ? 0 : Math.round((settings.space.freeBytes / settings.space.totalBytes) * 100)}%). Maintenance compacts the file when at least a
+                quarter of it, and at least 64 MB, is free.
+              </span>
+            </dd>
+          </>
+        )}
+        <dt>Last compacted</dt>
+        <dd>{settings.compactedAt === undefined ? <span className="muted">Not yet</span> : formatMoment(settings.compactedAt)}</dd>
         <dt>Database ID</dt>
         <dd>
           <span className="mono wrap">{settings.databaseId}</span>{" "}

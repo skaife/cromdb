@@ -22,6 +22,7 @@ import { conflictRows, orderVersions, sameNames } from "./conflict.ts";
 import { blankRow, contentToRows, rowsSignature, rowsToContent, type FieldRow } from "./fields.ts";
 import { FieldRows } from "./FieldRows.tsx";
 import { PrincipalList } from "./PrincipalList.tsx";
+import { useReadOnly } from "../database/read-only.tsx";
 
 type Conflict = Schemas["Conflict"];
 type Version = Schemas["ConflictVersion"];
@@ -68,6 +69,7 @@ export function ConflictView({
   onDirty: (dirty: boolean) => void;
 }) {
   const me = useMe();
+  const readOnly = useReadOnly();
   const phone = useWindowWidth() <= PHONE;
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [reloads, setReloads] = useState(0);
@@ -326,7 +328,8 @@ export function ConflictView({
                     <button
                       type="button"
                       className="button small-button"
-                      disabled={busy || stale}
+                      disabled={busy || stale || readOnly !== undefined}
+                      title={readOnly}
                       onClick={() => setAsking({ kind: "keep", version, n: cell(index) + 1 })}
                     >
                       Keep {versionLabel(version, cell(index) + 1).replace(" (shown now)", "").toLowerCase()}
@@ -350,10 +353,10 @@ export function ConflictView({
 
       {draft === undefined ? (
         <div className="actions">
-          <button type="button" className="button" onClick={startDraft} disabled={busy || stale}>
+          <button type="button" className="button" onClick={startDraft} disabled={busy || stale || readOnly !== undefined} title={readOnly}>
             Save new content…
           </button>
-          <button type="button" className="button danger" onClick={() => setAsking({ kind: "delete" })} disabled={busy || stale}>
+          <button type="button" className="button danger" onClick={() => setAsking({ kind: "delete" })} disabled={busy || stale || readOnly !== undefined} title={readOnly}>
             Delete the document
           </button>
         </div>

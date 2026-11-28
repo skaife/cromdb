@@ -68,19 +68,42 @@ export function setName(at: Date): string {
   return `${at.toISOString().slice(0, 19).replaceAll(":", "-")}Z`;
 }
 
-/** A name no set or unfinished set in the folder has: the time, then -2, -3 and so on. */
+/**
+ * A name for a run that starts at this time, after every set or unfinished
+ * set in the folder from the same second: the time, then -2, -3 and so on.
+ * A name a removed set had is never given again, so the names keep the
+ * order the runs started in.
+ */
 export function freeName(folder: string, at: Date): string {
   const base = setName(at);
-  for (let n = 1; ; n++) {
-    const name = n === 1 ? base : `${base}-${n}`;
-    if (!existsSync(join(folder, name)) && !existsSync(join(folder, name + PARTIAL))) {
-      return name;
-    }
+  let names: string[];
+  try {
+    names = readdirSync(folder);
+  } catch {
+    names = [];
   }
+  let last = 0;
+  for (const name of names) {
+    const set = name.endsWith(PARTIAL) ? name.slice(0, -PARTIAL.length) : name;
+    if (set === base) last = Math.max(last, 1);
+    else if (set.startsWith(`${base}-`) && isSetName(set)) last = Math.max(last, Number(set.slice(base.length + 1)));
+  }
+  return last === 0 ? base : `${base}-${last + 1}`;
 }
 
 export function isSetName(name: string): boolean {
   return NAME.test(name);
+}
+
+/** Orders set names by the time, then the number after it, so -10 comes after -9. */
+export function compareSetNames(a: string, b: string): number {
+  const split = (name: string): [string, number] => {
+    const dash = name.indexOf("Z-");
+    return dash === -1 ? [name, 1] : [name.slice(0, dash + 1), Number(name.slice(dash + 2))];
+  };
+  const [aTime, aNumber] = split(a);
+  const [bTime, bNumber] = split(b);
+  return aTime < bTime ? -1 : aTime > bTime ? 1 : aNumber - bNumber;
 }
 
 /** The manifest of the set in folder, or undefined if it has none that this server reads. */
@@ -121,7 +144,7 @@ export function listSets(folder: string): BackupSet[] {
     return [];
   }
   const sets: BackupSet[] = [];
-  for (const name of names.filter(isSetName).sort()) {
+  for (const name of names.filter(isSetName).sort(compareSetNames)) {
     const path = join(folder, name);
     if (!statSync(path).isDirectory()) continue;
     const manifest = readManifest(path);
@@ -137,12 +160,39 @@ export function setSummary(folder: string, name: string): BackupSet | undefined 
 }
 
 /**
- * Removes the oldest finished sets beyond keep. Only folders listSets lists
- * are ever removed. Returns the names removed.
+ * The sets that hold the newest keep backups of each database in readOnly:
+ * a copy that can't change gains nothing from newer sets, so its last
+ * backups from before it went read-only are what matters. Maps each such
+ * set's name to the IDs of the databases it is kept for.
  */
-export function prune(folder: string, keep: number): string[] {
+export function protectedSets(folder: string, readOnly: readonly string[], keep: number): Map<string, string[]> {
+  const kept = new Map<string, string[]>();
+  if (readOnly.length === 0) return kept;
+  const holding = new Map<string, string[]>(readOnly.map((databaseId) => [databaseId, []]));
+  for (const set of listSets(folder).reverse()) {
+    const manifest = readManifest(join(folder, set.name));
+    for (const file of manifest?.files ?? []) {
+      const sets = file.role === "database" ? holding.get(file.databaseId) : undefined;
+      if (sets !== undefined && sets.length < keep && !sets.includes(set.name)) sets.push(set.name);
+    }
+  }
+  for (const [databaseId, sets] of holding) {
+    for (const name of sets) kept.set(name, [...(kept.get(name) ?? []), databaseId]);
+  }
+  return kept;
+}
+
+/**
+ * Removes the oldest finished sets beyond keep, except those named in
+ * protect (see protectedSets). Only folders listSets lists are ever
+ * removed. Returns the names removed.
+ */
+export function prune(folder: string, keep: number, protect: ReadonlySet<string> = new Set()): string[] {
   const sets = listSets(folder);
-  const removed = sets.slice(0, Math.max(0, sets.length - keep)).map((set) => set.name);
+  const removed = sets
+    .slice(0, Math.max(0, sets.length - keep))
+    .map((set) => set.name)
+    .filter((name) => !protect.has(name));
   for (const name of removed) {
     rmSync(join(folder, name), { recursive: true, force: true });
   }
