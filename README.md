@@ -20,8 +20,15 @@ An embeddable, replicated, offline-first document database with vector-clock con
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
 >
-> Next: CromDB Server, then moving databases made by 0.3.0 and earlier
-> to user IDs, then replica trust.
+> Next: integrating the engine's replication into CromDB Server, so
+> servers sync with each other, then moving databases made by 0.3.0
+> and earlier to user IDs, then replica trust.
+
+## CromDB Server
+
+CromDB Server serves CromDB databases over HTTP, with logins through an OpenID Connect provider such as Keycloak and an admin UI in the browser. It is published as a Docker image, `ghcr.io/skaife/cromdb-server`.
+
+The [Docker guide](docker/README.md) covers setting it up with Docker Compose, the login provider, HTTPS, backups and upgrades. Replication is already built into the CromDB engine, published on npm as `cromdb`, with replicas syncing, conflicts detected and kept, and recovery. The next step is integrating it into the server, so servers sync with each other; until then, each server runs on its own. Like the rest of CromDB, the server is 0.x and not for production use. More in [packages/server](packages/server/README.md).
 
 ## Demo
 
