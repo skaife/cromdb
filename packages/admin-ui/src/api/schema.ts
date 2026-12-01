@@ -258,6 +258,7 @@ export interface Schemas {
     maintenanceTimeZone: string | null;
     updateCheck: boolean;
     backupKeep: number;
+    syncIntervalSeconds: number;
   };
   ServerSettingsChange: {
     serverName: string;
@@ -277,6 +278,7 @@ export interface Schemas {
     maintenanceTimeZone: string | null;
     updateCheck: boolean;
     backupKeep: number;
+    syncIntervalSeconds: number;
     allowPlainHttp?: boolean;
   };
   ServerSettingsView: {
@@ -492,6 +494,225 @@ export interface Schemas {
       changesUrl: string | null;
     };
   };
+  PeerInfo: {
+    serverId: string;
+    serverName: string;
+    publicUrl: string;
+    fingerprint: string;
+    version: string;
+    levels: {
+      min: number;
+      max: number;
+    };
+    issuer: string;
+    clientId: string;
+  };
+  JoinRequestBody: {
+    payload: {
+      serverId: string;
+      name: string;
+      publicUrl: string;
+      publicKey: string;
+      version: string;
+      levels: {
+        min: number;
+        max: number;
+      };
+      issuer: string;
+      at: string;
+      nonce: string;
+    };
+    signature: string;
+  };
+  JoinAccepted: {
+    requestId: string;
+    expiresAt: string;
+    serverId: string;
+    name: string;
+    publicUrl: string;
+    fingerprint: string;
+  };
+  JoinStatusRequest: {
+    payload: {
+      requestId: string;
+      serverId: string;
+      at: string;
+      nonce: string;
+    };
+    signature: string;
+  };
+  Approval: {
+    deploymentId: string;
+    directoryDatabaseId: string;
+    ticket: {
+      [key: string]: unknown;
+    };
+    linkId: string;
+    token: string;
+    peer: {
+      serverId: string;
+      name: string;
+      publicUrl: string;
+      publicKey: string;
+    };
+  };
+  JoinStatus: {
+    state: "pending" | "approved" | "refused";
+    reason?: string;
+    approval?: Schemas["Approval"];
+  };
+  TokenRequest: {
+    payload: {
+      serverId: string;
+      peer: string;
+      at: string;
+      nonce: string;
+    };
+    signature: string;
+  };
+  LinkToken: {
+    linkId: string;
+    token: string;
+  };
+  PeerStatus: {
+    serverId: string;
+    deploymentId: string;
+    version: string;
+    levels: {
+      min: number;
+      max: number;
+    };
+  };
+  SyncHello: {
+    hello: {
+      [key: string]: unknown;
+    };
+  };
+  ExportRequest: {
+    since: number;
+    limit: number;
+  };
+  SyncBatch: {
+    batch: {
+      [key: string]: unknown;
+    };
+  };
+  PositionRequest: {
+    sourceInstanceId: string;
+  };
+  SyncPosition: {
+    since: number;
+  };
+  SyncApplied: {
+    applied: number;
+    skipped: number;
+    toSeq: number;
+    hasMore: boolean;
+  };
+  LinkSync: {
+    lastAttemptAt: string | null;
+    lastSuccessAt: string | null;
+    reachable: boolean | null;
+    since: string | null;
+    error: null | {
+      failure: string;
+      code: string | null;
+      message: string;
+    };
+    received: number;
+    sent: number;
+    running: boolean;
+  };
+  ServerLink: {
+    linkId: string;
+    runner: string;
+    peer: string;
+    status: "active" | "revoked";
+    createdAt: string;
+    runHere: boolean;
+    plainHttp: boolean;
+    sync: null | Schemas["LinkSync"];
+    served: null | {
+      lastAt: string;
+      received: number;
+    };
+  };
+  ServerEntry: {
+    serverId: string;
+    name: string;
+    publicUrl: string;
+    fingerprint: string;
+    version: string;
+    versionDiffers: boolean;
+    joinedAt: string;
+    approvedBy: string;
+    removed: null | {
+      at: string;
+      by: string;
+      on: string;
+    };
+    self: boolean;
+    directoryHome: boolean;
+    links: Schemas["ServerLink"][];
+  };
+  PendingJoin: {
+    requestId: string;
+    serverId: string;
+    name: string;
+    publicUrl: string;
+    address: string;
+    version: string;
+    versionDiffers: boolean;
+    fingerprint: string;
+    receivedAt: string;
+    expiresAt: string;
+  };
+  DirectoryHome: {
+    home: string;
+    generation: number;
+    kind: "start" | "move" | "takeover" | "confirm";
+    at: string;
+    state: "home" | "pending" | "elsewhere" | "lost";
+    waitingFor: string[];
+    homeRemoved: boolean;
+  };
+  ServersView: {
+    serverId: string;
+    fingerprint: string;
+    removed: boolean;
+    directoryHome: null | Schemas["DirectoryHome"];
+    servers: Schemas["ServerEntry"][];
+    joinRequests: Schemas["PendingJoin"][];
+    syncIntervalSeconds: number;
+  };
+  LinkRequest: {
+    address?: string;
+  };
+  ServerRemoved: {
+    server: Schemas["ServerEntry"];
+    directoryHome: boolean;
+  };
+  HomeMove: {
+    serverId: string;
+  };
+  Joining: {
+    state: "asking" | "waiting" | "refused" | "approved";
+    since: string;
+    server: {
+      name: string;
+      publicUrl: string;
+      fingerprint: string;
+    };
+    joining: {
+      address: string;
+      serverId: string | null;
+      name: string | null;
+      publicUrl: string | null;
+      fingerprint: string | null;
+    };
+    reason: string | null;
+    lastError: string | null;
+  };
 }
 
 /** Each API operation's method and path. */
@@ -519,6 +740,17 @@ export const OPERATIONS = {
   getBackup: { method: "GET", path: "/api/v0/server/backups/{name}", ifMatch: false },
   restoreDatabase: { method: "POST", path: "/api/v0/server/backups/{name}/restore", ifMatch: false },
   getServerStatus: { method: "GET", path: "/api/v0/server/status", ifMatch: false },
+  getJoining: { method: "GET", path: "/api/v0/server/joining", ifMatch: false },
+  listServers: { method: "GET", path: "/api/v0/server/servers", ifMatch: false },
+  approveJoin: { method: "POST", path: "/api/v0/server/join-requests/{requestId}/approve", ifMatch: false },
+  refuseJoin: { method: "POST", path: "/api/v0/server/join-requests/{requestId}/refuse", ifMatch: false },
+  syncNow: { method: "POST", path: "/api/v0/server/servers/{serverId}/sync", ifMatch: false },
+  linkServer: { method: "POST", path: "/api/v0/server/servers/{serverId}/link", ifMatch: false },
+  revokeLink: { method: "POST", path: "/api/v0/server/links/{linkId}/revoke", ifMatch: false },
+  removeServer: { method: "POST", path: "/api/v0/server/servers/{serverId}/remove", ifMatch: false },
+  moveDirectoryHome: { method: "POST", path: "/api/v0/server/directory-home/move", ifMatch: false },
+  takeOverDirectoryHome: { method: "POST", path: "/api/v0/server/directory-home/take-over", ifMatch: false },
+  confirmDirectoryHome: { method: "POST", path: "/api/v0/server/directory-home/confirm", ifMatch: false },
   listDatabases: { method: "GET", path: "/api/v0/databases", ifMatch: false },
   createDatabase: { method: "POST", path: "/api/v0/databases", ifMatch: false },
   getDatabase: { method: "GET", path: "/api/v0/databases/{databaseId}", ifMatch: false },
@@ -543,6 +775,16 @@ export const OPERATIONS = {
   acceptSuspectWithContent: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/accept-content", ifMatch: false },
   discardSuspect: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/discard", ifMatch: false },
   adoptDatabase: { method: "POST", path: "/api/v0/databases/{databaseId}/adopt", ifMatch: false },
+  peerInfo: { method: "GET", path: "/api/v0/peer/info", ifMatch: false },
+  peerJoin: { method: "POST", path: "/api/v0/peer/join", ifMatch: false },
+  peerJoinStatus: { method: "POST", path: "/api/v0/peer/join/status", ifMatch: false },
+  peerToken: { method: "POST", path: "/api/v0/peer/token", ifMatch: false },
+  peerRotateToken: { method: "POST", path: "/api/v0/peer/token/rotate", ifMatch: false },
+  peerStatus: { method: "GET", path: "/api/v0/peer/status", ifMatch: false },
+  peerHello: { method: "POST", path: "/api/v0/peer/sync/{databaseId}/hello", ifMatch: false },
+  peerExport: { method: "POST", path: "/api/v0/peer/sync/{databaseId}/export", ifMatch: false },
+  peerPosition: { method: "POST", path: "/api/v0/peer/sync/{databaseId}/position", ifMatch: false },
+  peerApply: { method: "POST", path: "/api/v0/peer/sync/{databaseId}/apply", ifMatch: false },
 } as const;
 
 export interface Operations {
@@ -587,6 +829,7 @@ export interface Operations {
       200: Schemas["Me"];
       401: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   listPeople: {
@@ -605,6 +848,7 @@ export interface Operations {
       401: Schemas["Error"];
       403: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   getPersonCards: {
@@ -619,6 +863,7 @@ export interface Operations {
       400: Schemas["Error"];
       401: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   getPersonCard: {
@@ -631,6 +876,7 @@ export interface Operations {
       401: Schemas["Error"];
       404: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   getPerson: {
@@ -644,6 +890,7 @@ export interface Operations {
       403: Schemas["Error"];
       404: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   disablePerson: {
@@ -663,6 +910,7 @@ export interface Operations {
       415: Schemas["Error"];
       428: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   enablePerson: {
@@ -681,6 +929,7 @@ export interface Operations {
       415: Schemas["Error"];
       428: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   setServerAdmin: {
@@ -700,6 +949,7 @@ export interface Operations {
       415: Schemas["Error"];
       428: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   listInvitations: {
@@ -717,6 +967,7 @@ export interface Operations {
       401: Schemas["Error"];
       403: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   invite: {
@@ -733,6 +984,7 @@ export interface Operations {
       413: Schemas["Error"];
       415: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   revokeInvitation: {
@@ -752,6 +1004,7 @@ export interface Operations {
       415: Schemas["Error"];
       428: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   getServerSettings: {
@@ -764,6 +1017,7 @@ export interface Operations {
       401: Schemas["Error"];
       403: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   saveServerSettings: {
@@ -781,6 +1035,7 @@ export interface Operations {
       415: Schemas["Error"];
       428: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   setClientSecret: {
@@ -796,6 +1051,7 @@ export interface Operations {
       413: Schemas["Error"];
       415: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   restartServer: {
@@ -811,6 +1067,7 @@ export interface Operations {
       413: Schemas["Error"];
       415: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   listBackups: {
@@ -823,6 +1080,7 @@ export interface Operations {
       401: Schemas["Error"];
       403: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   backUpNow: {
@@ -838,6 +1096,7 @@ export interface Operations {
       413: Schemas["Error"];
       415: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
       507: Schemas["Error"];
     };
   };
@@ -852,6 +1111,7 @@ export interface Operations {
       403: Schemas["Error"];
       404: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   restoreDatabase: {
@@ -869,6 +1129,7 @@ export interface Operations {
       413: Schemas["Error"];
       415: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   getServerStatus: {
@@ -881,6 +1142,182 @@ export interface Operations {
       401: Schemas["Error"];
       403: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  getJoining: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["Joining"];
+      404: Schemas["Error"];
+      500: Schemas["Error"];
+    };
+  };
+  listServers: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["ServersView"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  approveJoin: {
+    params: { requestId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["ServersView"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  refuseJoin: {
+    params: { requestId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["ServersView"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  syncNow: {
+    params: { serverId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["LinkSync"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  linkServer: {
+    params: { serverId: string; };
+    query: Record<string, never>;
+    body: Schemas["LinkRequest"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["LinkSync"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      502: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  revokeLink: {
+    params: { linkId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["ServersView"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  removeServer: {
+    params: { serverId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["ServerRemoved"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  moveDirectoryHome: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: Schemas["HomeMove"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["ServersView"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  takeOverDirectoryHome: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["ServersView"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  confirmDirectoryHome: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["ServersView"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   listDatabases: {
@@ -892,6 +1329,7 @@ export interface Operations {
       200: Schemas["DatabaseList"];
       401: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   createDatabase: {
@@ -907,6 +1345,7 @@ export interface Operations {
       413: Schemas["Error"];
       415: Schemas["Error"];
       500: Schemas["Error"];
+      503: Schemas["Error"];
     };
   };
   getDatabase: {
@@ -1270,6 +1709,166 @@ export interface Operations {
       409: Schemas["Error"];
       413: Schemas["Error"];
       415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerInfo: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["PeerInfo"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerJoin: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: Schemas["JoinRequestBody"];
+    ifMatch: false;
+    responses: {
+      202: Schemas["JoinAccepted"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      429: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerJoinStatus: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: Schemas["JoinStatusRequest"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["JoinStatus"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      404: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerToken: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: Schemas["TokenRequest"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["LinkToken"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerRotateToken: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["LinkToken"];
+      401: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      429: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerStatus: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["PeerStatus"];
+      401: Schemas["Error"];
+      429: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerHello: {
+    params: { databaseId: string; };
+    query: Record<string, never>;
+    body: Schemas["SyncHello"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["SyncHello"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      429: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerExport: {
+    params: { databaseId: string; };
+    query: Record<string, never>;
+    body: Schemas["ExportRequest"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["SyncBatch"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      429: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerPosition: {
+    params: { databaseId: string; };
+    query: Record<string, never>;
+    body: Schemas["PositionRequest"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["SyncPosition"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      429: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerApply: {
+    params: { databaseId: string; };
+    query: Record<string, never>;
+    body: Schemas["SyncBatch"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["SyncApplied"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      429: Schemas["Error"];
       500: Schemas["Error"];
       503: Schemas["Error"];
     };

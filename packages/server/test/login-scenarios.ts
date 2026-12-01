@@ -206,15 +206,16 @@ export function loginScenarios(makeHarness: () => Promise<LoginHarness>): void {
       expectRefused(await browser.login(h, h.users.uninvited), browser, 403, /not been invited/, /\(not-invited\)/, before);
     });
 
-    it("admits no one while two invitations have the same email", async () => {
+    it("admits on the older of two invitations of one email", async () => {
       await admin();
-      // Two servers inviting at once (later releases); here, written directly.
-      for (let i = 0; i < 2; i++) {
-        await t.server.directory.invite({ email: h.users.uninvited.email, serverAdmin: false, by: "test", now: new Date() });
-      }
-      const before = people();
+      // Two servers inviting at once, before either saw the other's; here, written directly.
+      const now = Date.now();
+      const newer = await t.server.directory.invite({ email: h.users.uninvited.email, serverAdmin: false, by: "test", now: new Date(now + 1000) });
+      const older = await t.server.directory.invite({ email: h.users.uninvited.email, serverAdmin: false, by: "test", now: new Date(now) });
       const browser = t.browser();
-      expectRefused(await browser.login(h, h.users.uninvited), browser, 403, /more than one invitation/, /\(ambiguous\)/, before);
+      expect((await browser.login(h, h.users.uninvited)).status).toBe(302);
+      expect(t.server.directory.index.get(older.person.personId)?.person.status).toBe("active");
+      expect(t.server.directory.index.get(newer.person.personId)?.person.status).toBe("invited");
     });
   });
 

@@ -7,15 +7,29 @@ import type { LoginStates } from "../auth/login-states.js";
 import type { OidcClient } from "../auth/oidc.js";
 import type { Backups } from "../backups/backups.js";
 import type { Databases } from "../databases.js";
+import type { Deployment } from "../directory/deployment.js";
 import type { Directory, PersonEntry } from "../directory/directory.js";
+import type { JoiningView } from "../peers/joiner.js";
+import type { PeerCaller, Peers } from "../peers/peers.js";
 import type { ServerAdmin } from "../server-admin.js";
 import type { Settings } from "../settings.js";
 import { ErrorBody, type Schema } from "./schemas.js";
 
 export type Method = "get" | "post" | "put" | "delete";
 
-/** none: anyone. person: an active person with a session. serverAdmin: a server admin with a session. */
-export type Auth = "none" | "person" | "serverAdmin";
+/**
+ * none: anyone. person: an active person with a session. serverAdmin: a
+ * server admin with a session. peer: another server of the deployment, with
+ * its link's token (Authorization: Bearer), never a cookie.
+ */
+export type Auth = "none" | "person" | "serverAdmin" | "peer";
+
+/** Where the routes other servers call live. They take no cookies, need no Origin, and take larger bodies. */
+export const PEER_PREFIX = "/api/v0/peer/";
+
+export function isPeerPath(path: string): boolean {
+  return path.startsWith(PEER_PREFIX);
+}
 
 export interface ResponseDoc {
   readonly description: string;
@@ -47,6 +61,10 @@ export interface Services {
   /** The backups folder's sets, and Back up now. */
   readonly backups: Backups;
   readonly directory: Directory;
+  /** The servers, links and the directory's home, from the directory. */
+  readonly deployment: Deployment;
+  /** Joins, links, tokens and sync with the other servers. */
+  readonly peers: Peers;
   /** The databases the server serves. */
   readonly databases: Databases;
   readonly sessions: Sessions;
@@ -59,12 +77,18 @@ export interface Services {
   readonly log: (message: string) => void;
   /** openapi.json, as served. */
   readonly openapi: Readonly<Record<string, unknown>>;
+  /** While the server waits to join a deployment: what its waiting screen shows. */
+  readonly joining?: (() => JoiningView | undefined) | undefined;
 }
 
 export interface Context {
   readonly services: Services;
   /** The person logged in, if any; always set on person and serverAdmin routes. */
   readonly person: PersonEntry | undefined;
+  /** The server calling, on peer routes. */
+  readonly peer?: PeerCaller | undefined;
+  /** The caller's address (the proxy's X-Forwarded-For when trustProxy is on). */
+  readonly address: string;
   readonly params: Readonly<Record<string, string>>;
   /** Query parameters, checked against the route's query schema when it has strictQuery. */
   readonly query: Readonly<Record<string, unknown>>;
@@ -127,13 +151,17 @@ export function allResponses(route: Route): Readonly<Record<number, ResponseDoc>
     responses[status] = before === undefined ? doc : { ...doc, description: `${before.description} ${doc.description}` };
   };
   const changes = route.method !== "get";
+  const peer = isPeerPath(route.path);
   if (route.body !== undefined || route.strictQuery === true || route.ifMatch === true) {
     add(400, error("INVALID_INPUT: the body, a query parameter or If-Match is not valid."));
   }
-  if (route.auth !== "none") {
+  if (route.auth === "peer") {
+    add(401, error("PEER_UNAUTHENTICATED: no link token, or one this server doesn't know. PEER_REVOKED: the link was revoked, or the calling server removed."));
+    add(429, error("RATE_LIMITED: too many failed token checks from this address in the last minute; try again after Retry-After seconds."));
+  } else if (route.auth !== "none") {
     add(401, error("UNAUTHENTICATED: no session, or it has expired."));
   }
-  if (changes) {
+  if (changes && !peer) {
     add(403, error("BAD_ORIGIN: the request doesn't come from this server's pages (Origin, Sec-Fetch-Site)."));
   }
   if (route.auth === "serverAdmin") {
@@ -144,14 +172,17 @@ export function allResponses(route: Route): Readonly<Record<number, ResponseDoc>
     add(428, error("IF_MATCH_REQUIRED: send the version from ETag in If-Match."));
   }
   if (changes) {
-    add(413, error("TOO_LARGE: the body is over the limit."));
+    add(413, error(peer ? "TOO_LARGE: the body is over 32 MB." : "TOO_LARGE: the body is over 1 MB."));
     add(415, error("UNSUPPORTED_MEDIA_TYPE: a body must be application/json."));
   }
   add(500, error("INTERNAL: a fault in the server; it is logged."));
-  if (route.path.includes("{databaseId}") && changes && route.worksReadOnly !== true) {
+  if (!JOINING_ROUTES.includes(route.operationId)) {
+    add(503, error("JOINING: this server is waiting to join a deployment; until then only its waiting screen works."));
+  }
+  if (route.path.includes("{databaseId}") && !peer && changes && route.worksReadOnly !== true) {
     add(409, error("READ_ONLY: this server's copy of the database takes no changes now (see its state)."));
   }
-  if (route.path.includes("{databaseId}")) {
+  if (route.path.includes("{databaseId}") && !peer) {
     add(503, error("DATABASE_RESTORING: a restore holds the database; try again after Retry-After seconds."));
   }
   for (const [status, doc] of Object.entries(route.responses)) {
@@ -159,6 +190,9 @@ export function allResponses(route: Route): Readonly<Record<number, ResponseDoc>
   }
   return responses;
 }
+
+/** The routes a server answers while it waits to join a deployment: everything else is 503 JOINING. */
+export const JOINING_ROUTES: readonly string[] = ["health", "openapi", "about", "getJoining"];
 
 /** The Express form of an OpenAPI path: {name} becomes :name. */
 export function expressPath(path: string): string {

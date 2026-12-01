@@ -1,12 +1,14 @@
 // cromdb-server run: what the container runs. On an empty data directory it
-// sets up from CROMDB_* variables first, never asking; then it starts.
+// sets up from CROMDB_* variables first, never asking; then it starts. With
+// CROMDB_JOIN, the setup joins the deployment of the server at that address
+// instead of starting a new one.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Driver } from "@cromdb/driver";
 import { dataPaths } from "../data-dir.js";
 import { checkIssuer, DiscoveryError } from "../oidc-discovery.js";
-import { DEFAULT_LISTEN, isPlainHttpOffMachine, parseSettingText, parseYesNo } from "../settings.js";
+import { checkUrl, DEFAULT_LISTEN, isPlainHttpOffMachine, parseSettingText, parseYesNo } from "../settings.js";
 import { emailProblem, normalizeEmail } from "../text.js";
 import { loadTlsFiles, TlsError } from "../tls.js";
 import { CommandError, type Io } from "./io.js";
@@ -14,6 +16,7 @@ import { setup, type SetupFlags } from "./setup.js";
 
 /** The variables setup reads; used only on the first start. */
 export const SETUP_VARIABLES = [
+  "CROMDB_JOIN",
   "CROMDB_SERVER_NAME",
   "CROMDB_PUBLIC_URL",
   "CROMDB_ALLOW_PLAIN_HTTP",
@@ -65,6 +68,14 @@ export async function setupFromEnvironment(io: Io, listen: string): Promise<{ fl
     return checked.value as string;
   };
 
+  const joinText = variable(io, "CROMDB_JOIN");
+  let join: string | undefined;
+  if (joinText !== undefined) {
+    const checked = checkUrl(joinText, "CROMDB_JOIN");
+    if (checked.ok) join = checked.value;
+    else problems.push(`CROMDB_JOIN: ${checked.problem}`);
+  }
+  const joining = joinText !== undefined;
   const serverName = setting("CROMDB_SERVER_NAME", "serverName", "the server name, shown to people");
   const publicUrl = setting("CROMDB_PUBLIC_URL", "publicUrl", "the public URL, where people reach the server");
   const allowPlainHttp = yesNoVariable(io, "CROMDB_ALLOW_PLAIN_HTTP", problems) === true;
@@ -75,6 +86,7 @@ export async function setupFromEnvironment(io: Io, listen: string): Promise<{ fl
     }
   };
   if (publicUrl !== undefined) plainHttp("CROMDB_PUBLIC_URL", publicUrl);
+  if (join !== undefined) plainHttp("CROMDB_JOIN", join);
 
   const certFile = variable(io, "CROMDB_TLS_CERT");
   const keyFile = variable(io, "CROMDB_TLS_KEY");
@@ -93,8 +105,9 @@ export async function setupFromEnvironment(io: Io, listen: string): Promise<{ fl
     }
   }
 
-  const issuer = setting("CROMDB_ISSUER", "oidcIssuer", "the login provider's issuer URL");
-  if (issuer !== undefined) {
+  // A server joining a deployment learns the issuer and client ID from the server it asks.
+  const issuer = joining && variable(io, "CROMDB_ISSUER") === undefined ? undefined : setting("CROMDB_ISSUER", "oidcIssuer", "the login provider's issuer URL");
+  if (issuer !== undefined && !joining) {
     plainHttp("CROMDB_ISSUER", issuer);
     try {
       await checkIssuer(issuer, io.fetch);
@@ -103,7 +116,7 @@ export async function setupFromEnvironment(io: Io, listen: string): Promise<{ fl
       problems.push(`CROMDB_ISSUER: ${error.message}`);
     }
   }
-  const clientId = setting("CROMDB_CLIENT_ID", "oidcClientId", "the client ID at the login provider");
+  const clientId = joining && variable(io, "CROMDB_CLIENT_ID") === undefined ? undefined : setting("CROMDB_CLIENT_ID", "oidcClientId", "the client ID at the login provider");
 
   const secret = variable(io, "CROMDB_CLIENT_SECRET");
   const secretFile = variable(io, "CROMDB_CLIENT_SECRET_FILE");
@@ -119,7 +132,10 @@ export async function setupFromEnvironment(io: Io, listen: string): Promise<{ fl
     }
   }
 
-  const email = needed("CROMDB_ADMIN_EMAIL", "the email address of the first server admin");
+  const email = joining ? undefined : needed("CROMDB_ADMIN_EMAIL", "the email address of the first server admin");
+  if (joining && variable(io, "CROMDB_ADMIN_EMAIL") !== undefined) {
+    io.out("CROMDB_ADMIN_EMAIL is not used: a server joining a deployment gets its people from it.");
+  }
   if (email !== undefined) {
     const problem = emailProblem(normalizeEmail(email));
     if (problem !== undefined) problems.push(`CROMDB_ADMIN_EMAIL: the email address ${problem}`);
@@ -130,17 +146,18 @@ export async function setupFromEnvironment(io: Io, listen: string): Promise<{ fl
   }
   return {
     flags: {
-      deployment: "new",
+      deployment: joining ? "join" : "new",
+      ...(join === undefined ? {} : { join }),
       "server-name": serverName,
       "public-url": publicUrl,
       "allow-plain-http": allowPlainHttp,
       ...(certFile !== undefined && keyFile !== undefined ? { "tls-cert": certFile, "tls-key": keyFile } : { "no-tls": true }),
       "trust-proxy": trustProxy ? "yes" : "no",
       listen,
-      issuer,
-      "client-id": clientId,
+      ...(issuer === undefined ? {} : { issuer }),
+      ...(clientId === undefined ? {} : { "client-id": clientId }),
       ...(secretFile === undefined ? {} : { "client-secret-file": secretFile }),
-      "admin-email": email,
+      ...(email === undefined ? {} : { "admin-email": email }),
     },
   };
 }

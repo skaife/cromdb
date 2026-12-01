@@ -7,19 +7,27 @@
 // needs it (403); query and body against their schemas (400); If-Match if
 // it needs it (428). Then the handler. Paths outside the route table go to
 // the admin UI (static.ts), and what it doesn't answer is a JSON 404.
+//
+// The routes other servers call, under /api/v0/peer/, differ: they take
+// bodies up to 32 MB, never look at cookies or Origin, and a peer route
+// checks the link's bearer token instead of a session. While the server
+// waits to join a deployment, only the routes in JOINING_ROUTES answer.
 
 import express, { type ErrorRequestHandler, type Express, type Request, type RequestHandler, type Response } from "express";
 import { originAllowed, publicOrigin } from "../auth/checks.js";
 import { parseCookies, serializeCookie } from "../auth/cookies.js";
 import type { PersonEntry } from "../directory/directory.js";
+import { PeerError } from "../peers/peers.js";
 import { ApiError } from "./errors.js";
 import { RETRY_AFTER } from "./schemas.js";
-import { allResponses, expressPath, type Context, type Reply, type Route, type Services } from "./route.js";
+import { allResponses, expressPath, isPeerPath, JOINING_ROUTES, type Context, type Reply, type Route, type Services } from "./route.js";
 import { adminUiHandler, NOTHING_CSP, pageCsp, type AdminUi } from "./static.js";
 import { checkBody, checkQuery } from "./validate.js";
 
 /** Bodies larger than this are refused (413). */
 export const BODY_LIMIT_BYTES = 1024 * 1024;
+/** The limit for the routes other servers call, which carry batches of changes. */
+export const PEER_BODY_LIMIT_BYTES = 32 * 1024 * 1024;
 
 export interface AppOptions {
   readonly trustProxy: boolean;
@@ -27,6 +35,8 @@ export interface AppOptions {
   readonly services: Services;
   /** The built admin UI, or undefined when it isn't built. */
   readonly adminUi?: AdminUi | undefined;
+  /** While the server waits to join a deployment: only JOINING_ROUTES answer, and no session is read. */
+  readonly joining?: boolean;
 }
 
 interface Locals {
@@ -94,9 +104,16 @@ const jsonOnly: RequestHandler = (req, _res, next) => {
   next();
 };
 
-/** The session from its cookie: a live session of an active person. */
+/** The session from its cookie: a live session of an active person. Never on the routes other servers call. */
 function session(services: Services): RequestHandler {
   return (req, res, next) => {
+    if (isPeerPath(req.path)) {
+      const local = locals(res);
+      local.sessionIds = [];
+      local.loginIds = [];
+      next();
+      return;
+    }
     const cookies = parseCookies(req.headers.cookie);
     const local = locals(res);
     local.sessionIds = cookies.get(services.cookies.session) ?? [];
@@ -149,16 +166,29 @@ function parseIfMatch(value: string | undefined): string {
   return match[1];
 }
 
-function handlerFor(route: Route, services: Services, expectedOrigin: string): RequestHandler {
+function handlerFor(route: Route, services: Services, expectedOrigin: string, joining: boolean): RequestHandler {
+  const peerRoute = isPeerPath(route.path);
   return async (req, res) => {
     const local = locals(res);
-    if (route.auth !== "none" && local.person === undefined) {
+    if (joining && !JOINING_ROUTES.includes(route.operationId)) {
+      throw new ApiError("JOINING", "This server is waiting to join a deployment");
+    }
+    const address = req.ip ?? req.socket.remoteAddress ?? "";
+    let peer: Context["peer"];
+    if (route.auth === "peer") {
+      try {
+        peer = await services.peers.authenticate(req.get("authorization"), address);
+      } catch (error) {
+        if (error instanceof PeerError) throw new ApiError(error.code, error.message, error.details, error.retryAfter);
+        throw error;
+      }
+    } else if (route.auth !== "none" && local.person === undefined) {
       // A cookie that names no live session is removed.
       const cookies = local.sessionIds.length > 0 ? [serializeCookie(services.cookies.session, "", { path: "/", maxAge: 0, secure: services.secure })] : [];
       for (const cookie of cookies) res.append("Set-Cookie", cookie);
       throw new ApiError("UNAUTHENTICATED", "Log in first");
     }
-    if (route.method !== "get" && !originAllowed({ origin: req.headers.origin, secFetchSite: req.get("sec-fetch-site") }, expectedOrigin)) {
+    if (route.method !== "get" && !peerRoute && !originAllowed({ origin: req.headers.origin, secFetchSite: req.get("sec-fetch-site") }, expectedOrigin)) {
       throw new ApiError("BAD_ORIGIN", "The request must come from this server's own pages");
     }
     if (route.auth === "serverAdmin" && local.person?.person.serverAdmin !== true) {
@@ -173,6 +203,8 @@ function handlerFor(route: Route, services: Services, expectedOrigin: string): R
     const context: Context = {
       services,
       person: local.person,
+      peer,
+      address,
       params: req.params as Record<string, string>,
       query,
       body: req.body,
@@ -195,12 +227,14 @@ export function createApp(options: AppOptions): Express {
   app.use(securityHeaders);
   app.use(requestLog(services.log));
   app.use(jsonOnly);
-  app.use(express.json({ limit: BODY_LIMIT_BYTES, strict: true, type: "application/json" }));
+  const peerJson = express.json({ limit: PEER_BODY_LIMIT_BYTES, strict: true, type: "application/json" });
+  const json = express.json({ limit: BODY_LIMIT_BYTES, strict: true, type: "application/json" });
+  app.use((req, res, next) => (isPeerPath(req.path) ? peerJson : json)(req, res, next));
   app.use(session(services));
 
   const expectedOrigin = publicOrigin(services.settings.publicUrl);
   for (const route of options.routes) {
-    app[route.method](expressPath(route.path), handlerFor(route, services, expectedOrigin));
+    app[route.method](expressPath(route.path), handlerFor(route, services, expectedOrigin, options.joining === true));
   }
   app.use(adminUiHandler({ ui: options.adminUi, csp: pageCsp(loginOrigin(services.settings.oidcIssuer)), serverName: () => services.settings.serverName }));
 
@@ -217,7 +251,7 @@ export function createApp(options: AppOptions): Express {
     if (error instanceof ApiError) {
       apiError = error;
     } else if (error?.type === "entity.too.large") {
-      apiError = new ApiError("TOO_LARGE", `A request body may be at most ${BODY_LIMIT_BYTES} bytes`);
+      apiError = new ApiError("TOO_LARGE", `A request body may be at most ${isPeerPath(req.path) ? PEER_BODY_LIMIT_BYTES : BODY_LIMIT_BYTES} bytes`);
     } else if (error?.type === "charset.unsupported" || error?.type === "encoding.unsupported") {
       apiError = new ApiError("UNSUPPORTED_MEDIA_TYPE", "A request body must be JSON in UTF-8");
     } else if (error?.type === "entity.parse.failed") {
@@ -229,7 +263,7 @@ export function createApp(options: AppOptions): Express {
       services.log(`${req.method} ${req.path} failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
       apiError = new ApiError("INTERNAL", "Something went wrong on the server");
     }
-    const retryAfter = RETRY_AFTER[apiError.code];
+    const retryAfter = apiError.retryAfter ?? RETRY_AFTER[apiError.code];
     if (retryAfter !== undefined) res.set("Retry-After", String(retryAfter));
     res.status(apiError.status).json(apiError.body);
   };

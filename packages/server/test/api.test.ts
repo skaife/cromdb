@@ -4,6 +4,8 @@
 // route; then sessions. Last, every documented response of these routes must
 // have been produced. Databases and documents are in databases.test.ts.
 
+import { PEER_ROUTES } from "../src/http/peer-routes.js";
+import { SERVERS_ROUTES } from "../src/http/servers-routes.js";
 import { copyFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,7 +87,7 @@ async function call(
 
 const code = (response: { text: string }) => (JSON.parse(response.text) as { error: { code: string } }).error.code;
 /** The routes this file is about. */
-const TABLE = ROUTES.filter((route) => route.tag !== "databases" && route.tag !== "documents");
+const TABLE = ROUTES.filter((route) => route.tag !== "databases" && route.tag !== "documents" && !PEER_ROUTES.includes(route) && !SERVERS_ROUTES.includes(route));
 const apiRoutes = TABLE.filter((route) => route.tag !== "browser");
 const changing = TABLE.filter((route) => route.method !== "get");
 

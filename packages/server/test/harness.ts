@@ -88,8 +88,13 @@ export function missingCoverage(routes: readonly Route[], allowed: (route: Route
   return missing;
 }
 
-/** 500 is only produced by a fault in the server; the error handler is tested on its own. */
-export const ONLY_ON_FAULTS = (_route: Route, status: number) => status === 500;
+/**
+ * 500 is only produced by a fault in the server; the error handler is tested
+ * on its own. 503 JOINING, on every route a joining server doesn't answer, is
+ * tested in servers.test.ts; on the database routes 503 is a restore's too,
+ * and is tested there.
+ */
+export const ONLY_ON_FAULTS = (route: Route, status: number) => status === 500 || (status === 503 && !route.path.includes("{databaseId}"));
 
 // ---------------------------------------------------------------------------
 // The browser
@@ -302,6 +307,9 @@ export async function fakeHarness(options: { alg?: "RS256" | "ES256" } = {}): Pr
 // ---------------------------------------------------------------------------
 // The server under test
 
+/** What setup printed, by data directory. */
+export const setupOutput = new Map<string, string[]>();
+
 export interface TokenTap {
   /** Changes the provider's token response before the server sees it. */
   tamper: ((body: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>) | undefined;
@@ -343,20 +351,28 @@ export async function startTestServer(
     /** Turn backups on, into the test's own backups folder. */
     backups?: boolean;
     fileSystemSpace?: (path: string) => { totalBytes: number; freeBytes: number } | undefined;
+    /** Set up to join the deployment of the server at this address, instead of a new one. */
+    join?: string;
+    serverName?: string;
+    /** How often a joining server asks; 50 ms by default here. */
+    joinPollMs?: number;
+    /** Run sync rounds on the server's timer; off by default here, so tests run them with Sync now. */
+    syncTimer?: boolean;
+    /** The server's fetch is this one, wrapped: to put a proxy or a failure between servers. */
+    peerFetch?: Fetch;
   } = {},
 ): Promise<TestServer> {
   const publicUrl = options.publicUrl ?? PUBLIC_URL;
   const dir = tempDir();
   const dataDir = dir.join("data");
-  const io = scriptedIo({ env: { CROMDB_CLIENT_SECRET: harness.client.secret } });
+  const io = scriptedIo({ env: { CROMDB_CLIENT_SECRET: harness.client.secret }, now: new Date() });
   const flags = [
     "setup",
     "--data",
     dataDir,
-    "--deployment",
-    "new",
+    ...(options.join === undefined ? ["--deployment", "new"] : ["--deployment", "join", "--join", options.join]),
     "--server-name",
-    "Test <Server>",
+    options.serverName ?? "Test <Server>",
     "--public-url",
     publicUrl,
     ...(publicUrl.startsWith("https:") ? ["--no-tls"] : []),
@@ -364,15 +380,11 @@ export async function startTestServer(
     "no",
     "--listen",
     "127.0.0.1:0",
-    "--issuer",
-    harness.issuer,
-    "--client-id",
-    harness.client.clientId,
-    "--admin-email",
-    harness.users.admin.email,
+    ...(options.join === undefined ? ["--issuer", harness.issuer, "--client-id", harness.client.clientId, "--admin-email", harness.users.admin.email] : []),
   ];
   const status = await main(flags, io);
   if (status !== 0) throw new Error(`setup failed: ${io.text()}`);
+  setupOutput.set(dataDir, io.lines);
 
   const logs: string[] = [];
   const tokens: TokenTap = { tamper: undefined, responses: [] };
@@ -398,8 +410,13 @@ export async function startTestServer(
   };
   const serverFetch: Fetch = async (input, init) => {
     if (test.offline) throw new TypeError("fetch failed");
-    const response = await fetch(input, init);
+    const response = await (options.peerFetch ?? fetch)(input, init);
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const path = new URL(url).pathname;
+    if (path.startsWith("/api/v0/peer/") && response.headers.get("content-type")?.startsWith("application/json") === true) {
+      // What one server answers another is checked against the route table too.
+      checkResponse(init?.method ?? "GET", path, response.clone(), await response.clone().text());
+    }
     if (!url.endsWith("/protocol/openid-connect/token") || response.status !== 200) {
       return response;
     }
@@ -425,6 +442,8 @@ export async function startTestServer(
       // Restart is offered only with onRestart, whatever the environment says.
       restartOnExit: options.onRestart !== undefined,
       ...(options.onRestart === undefined ? {} : { onRestart: options.onRestart }),
+      joinPollMs: options.joinPollMs ?? 50,
+      syncTimer: options.syncTimer ?? false,
     });
   test.server = await start();
   return test;

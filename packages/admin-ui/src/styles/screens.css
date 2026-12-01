@@ -1082,3 +1082,44 @@ td.row-actions {
   font-weight: 400;
   white-space: normal;
 }
+
+/* The Servers page */
+
+.fingerprints {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 8px 0 12px;
+}
+
+.fingerprints dt {
+  font-weight: 600;
+}
+
+.fingerprints dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+td.actions-cell {
+  text-align: right;
+}
+
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.dialog-field input {
+  width: 100%;
+  padding: 6px 8px;
+  font: inherit;
+}
+
+/* A server waiting to join a deployment */
+
+.joining-steps {
+  margin: 12px 0 0;
+}

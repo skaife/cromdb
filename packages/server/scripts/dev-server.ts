@@ -17,6 +17,13 @@
 //                        name with -backups, beside it)
 //   --fresh              remove the data directory and the backups folder
 //                        first
+//   --redirect URL       also let the fake provider send people back to URL
+//                        (repeatable): the public URL of a second dev server
+//                        that joins this one
+//   --join URL           instead of a new deployment, set up a server that
+//                        joins the dev server at URL (the first time), and
+//                        runs no provider of its own: people log in through
+//                        that server's. --server-name names it.
 //
 // Logging in shows the fake provider's page of people to pick from. Ada
 // Admin is the server admin; Ivy, Ned and Bob are invited, not admins. Frank
@@ -42,6 +49,9 @@ const { values } = parseArgs({
     data: { type: "string", default: join(tmpdir(), "cromdb-dev-server") },
     backups: { type: "string" },
     fresh: { type: "boolean", default: false },
+    redirect: { type: "string", multiple: true, default: [] },
+    join: { type: "string" },
+    "server-name": { type: "string" },
   },
 });
 const publicUrl = values["public-url"].replace(/\/$/, "");
@@ -57,22 +67,43 @@ const DEV_PEOPLE = [
 ];
 const CLIENT = { clientId: "cromdb", secret: "dev-secret" };
 
-const provider = await fakeProvider(
-  [
-    {
-      name: "dev",
-      clients: [{ ...CLIENT, redirectUris: [`${publicUrl}/auth/callback`], postLogoutRedirectUris: [`${publicUrl}/`] }],
-      users: DEV_PEOPLE,
-    },
-  ],
-  { pickUser: true, port: Number(values["provider-port"]) },
-);
+const joining = values.join?.replace(/\/$/, "");
+const publicUrls = [publicUrl, ...values.redirect.map((url) => url.replace(/\/$/, ""))];
+const provider =
+  joining !== undefined
+    ? undefined
+    : await fakeProvider(
+        [
+          {
+            name: "dev",
+            clients: [{ ...CLIENT, redirectUris: publicUrls.map((url) => `${url}/auth/callback`), postLogoutRedirectUris: publicUrls.map((url) => `${url}/`) }],
+            users: DEV_PEOPLE,
+          },
+        ],
+        { pickUser: true, port: Number(values["provider-port"]) },
+      );
 
 if (values.fresh) {
   rmSync(dataDir, { recursive: true, force: true });
   rmSync(backupsDir, { recursive: true, force: true });
 }
 const made = !existsSync(dataDir);
+if (made && joining !== undefined) {
+  // Started beside the server it joins, which may not answer yet.
+  const until = Date.now() + 60_000;
+  for (;;) {
+    const up = await fetch(`${joining}/api/v0/health`).then(
+      (response) => response.ok,
+      () => false,
+    );
+    if (up) break;
+    if (Date.now() > until) {
+      console.error(`${joining} doesn't answer`);
+      process.exit(1);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
 if (made) {
   // Not spawnSync: setup checks the issuer, which this process serves.
   const child = spawn(
@@ -82,10 +113,9 @@ if (made) {
       "setup",
       "--data",
       dataDir,
-      "--deployment",
-      "new",
+      ...(joining === undefined ? ["--deployment", "new"] : ["--deployment", "join", "--join", joining]),
       "--server-name",
-      "dev-server",
+      values["server-name"] ?? "dev-server",
       "--public-url",
       publicUrl,
       ...(publicUrl.startsWith("https:") ? ["--no-tls"] : []),
@@ -93,18 +123,13 @@ if (made) {
       "no",
       "--listen",
       values.listen,
-      "--issuer",
-      provider.issuer("dev"),
-      "--client-id",
-      CLIENT.clientId,
-      "--admin-email",
-      "ada@example.com",
+      ...(provider === undefined ? [] : ["--issuer", provider.issuer("dev"), "--client-id", CLIENT.clientId, "--admin-email", "ada@example.com"]),
     ],
     { stdio: "inherit", env: { ...process.env, CROMDB_CLIENT_SECRET: CLIENT.secret } },
   );
   const status = await new Promise<number | null>((resolve) => child.on("exit", resolve));
   if (status !== 0) {
-    await provider.close();
+    await provider?.close();
     process.exit(status ?? 1);
   }
 }
@@ -121,7 +146,7 @@ const server = await startServer({
   updateSource: async () => [`server-v${VERSION}`, `server-v${major}.${minor + 1}.0`],
   updateFirstCheckMs: 2_000,
 });
-if (made) {
+if (made && joining === undefined) {
   for (const email of ["ivy@example.com", "ned@example.com", "bob@example.com"]) {
     await server.directory.invite({ email, serverAdmin: false, by: "console", now: new Date() });
   }
@@ -139,14 +164,16 @@ if (made) {
   await server.maintenance.runNow();
   await makeRecoveryData(server, ada.person.personId, new Date());
 }
-console.log(`Dev server: ${server.url}, reached at ${publicUrl}; data in ${dataDir}, backups in ${backupsDir}; login provider ${provider.issuer("dev")}`);
+console.log(
+  `Dev server: ${server.url}, reached at ${publicUrl}; data in ${dataDir}, backups in ${backupsDir}; ${provider === undefined ? `joining ${joining}` : `login provider ${provider.issuer("dev")}`}`,
+);
 
 let stopping = false;
 const stop = async () => {
   if (stopping) return;
   stopping = true;
   await server.close();
-  await provider.close();
+  await provider?.close();
 };
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);

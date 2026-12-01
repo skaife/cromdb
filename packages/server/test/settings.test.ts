@@ -28,6 +28,7 @@ const settings: Settings = {
   maintenanceTimeZone: "Europe/Paris",
   updateCheck: true,
   backupKeep: 14,
+  syncIntervalSeconds: 30,
 };
 
 describe("email addresses", () => {
@@ -91,6 +92,9 @@ describe("settings typed as text", () => {
     expect(parseSettingText("backupKeep", "1")).toEqual({ ok: true, value: 1 });
     expect(parseSettingText("backupKeep", "365")).toEqual({ ok: true, value: 365 });
     for (const bad of ["0", "366", "2.5", "seven"]) expect(parseSettingText("backupKeep", bad).ok, bad).toBe(false);
+    expect(parseSettingText("syncIntervalSeconds", "10")).toEqual({ ok: true, value: 10 });
+    expect(parseSettingText("syncIntervalSeconds", "3600")).toEqual({ ok: true, value: 3600 });
+    for (const bad of ["9", "3601", "1.5", "often"]) expect(parseSettingText("syncIntervalSeconds", bad).ok, bad).toBe(false);
     expect(parseSettingText("maintenanceTimeZone", " America/Los_Angeles ")).toEqual({ ok: true, value: "America/Los_Angeles" });
     expect(parseSettingText("maintenanceTimeZone", "UTC")).toEqual({ ok: true, value: "UTC" });
     expect(parseSettingText("maintenanceTimeZone", "local")).toEqual({ ok: true, value: null });
@@ -123,6 +127,7 @@ describe("stored settings", () => {
       maintenanceTimeZone: _z,
       updateCheck: _u,
       backupKeep: _k,
+      syncIntervalSeconds: _y,
       ...rest
     } = settingsContent(settings);
     expect(readSettings(rest)).toEqual({
@@ -139,6 +144,7 @@ describe("stored settings", () => {
         maintenanceTimeZone: null,
         updateCheck: false,
         backupKeep: 7,
+        syncIntervalSeconds: 60,
       },
     });
   });
@@ -154,6 +160,9 @@ describe("stored settings", () => {
       ["backupKeep", 366],
       ["backupKeep", 2.5],
       ["backupKeep", "7"],
+      ["syncIntervalSeconds", 9],
+      ["syncIntervalSeconds", 3601],
+      ["syncIntervalSeconds", "60"],
     ] as const) {
       expect(readSettings({ ...settingsContent(settings), [key]: value }), `${key} ${value}`).toEqual({ ok: false, problem: expect.stringContaining(key) });
     }

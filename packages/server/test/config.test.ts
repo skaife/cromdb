@@ -58,6 +58,7 @@ describe("config", () => {
       "maintenanceTimeZone = local",
       "updateCheck = false",
       "backupKeep = 7",
+      "syncIntervalSeconds = 60",
       "oidcClientSecret = (set)",
     ]);
   });

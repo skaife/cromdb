@@ -4,9 +4,10 @@
 > CromDB Server. It can be set up and started, people can log in through an
 > OpenID Connect provider, server admins can invite and manage people and
 > make databases, and people can use the databases they have access to,
-> all through the API or the admin UI it serves at `/`. There is no syncing
-> between servers yet, so the admin UI's Servers page lists this server
-> only. Not for production use. Its shapes may change before 1.0.
+> all through the API or the admin UI it serves at `/`. Servers can join a
+> deployment and sync its directory of people with each other; databases
+> don't sync between servers yet, so each server serves its own. Not for
+> production use. Its shapes may change before 1.0.
 
 CromDB Server will serve CromDB databases to people over HTTP, with logins
 through an OpenID Connect provider such as Keycloak. It reaches every
@@ -25,6 +26,10 @@ directly.
   (from certbot, say) are loaded without a restart, once both files make a
   usable pair again. It keeps an idle connection open 65 seconds, longer
   than a proxy's usual 60 (see Docker below).
+- `cromdb-server setup --join URL` sets a server up to join the deployment
+  of the server at URL instead of starting a new one, and `CROMDB_JOIN` does
+  the same for the Docker image. The joining server shows a waiting screen
+  until a server admin of the other approves it (see Servers that sync).
 - `cromdb-server run` is what the Docker image runs: on an empty data
   directory it sets up from `CROMDB_*` variables first, never asking, then
   starts. `cromdb-server health` asks the server on this machine whether it
@@ -62,9 +67,12 @@ directly.
   Status: the versions, whether a newer version is published (when the
   update check is on), the databases the server couldn't open, the last
   backup, the free space where the data and the backups are, and what the
-  last maintenance did to each database; and Servers, which lists this server
-  only until servers sync with each other. Leaving a screen with unsaved
-  changes asks first. See The admin UI below.
+  last maintenance did to each database; and Servers: join requests to
+  approve or refuse after comparing key fingerprints, every server of the
+  deployment with how this one syncs with it, Sync now, links, Remove, and
+  the directory's home (see Servers that sync). A server waiting to join
+  shows a waiting screen instead, with both servers' fingerprints. Leaving
+  a screen with unsaved changes asks first. See The admin UI below.
 - `cromdb-server config list | get KEY | set KEY VALUE` reads and changes the
   settings. Secrets are never shown or taken on the command line.
 - `cromdb-server admin grant EMAIL` makes someone a server admin, inviting
@@ -83,14 +91,101 @@ directly.
   Maintenance).
 - An update check, off unless turned on, that says on the Status page when
   a newer version is published (see Updates).
+- Servers of one deployment sync its directory: the people, their
+  invitations, logins and server admin role, and the servers and links
+  themselves (see Servers that sync).
 
 ## Not yet
 
-Syncing between servers (and with it the rest of
-the Servers page and the Status page's peers), joining an existing
-deployment, an image for arm64 (the Docker image is linux/amd64 only), and
-rate limiting (put a reverse proxy in front
-if you need it).
+Syncing databases between servers (only the directory syncs so far), with
+adding a database to another server, each database's home, and holding
+writes until a server has reached a peer after a start; backing off from a
+server that can't be reached (a link is tried every interval); restoring a
+server that syncs with others; an image for arm64 (the Docker image is
+linux/amd64 only); and rate limiting of the people's routes (put a reverse
+proxy in front if you need it).
+
+## Servers that sync
+
+A deployment is one or more servers that share a directory of people:
+someone invited on one server can log in on every server, with the same
+login, and a server admin is one everywhere. Each server holds a replica
+of the directory and syncs it with the others. Databases don't sync between
+servers yet.
+
+Each server has a key pair (Ed25519), made by setup (or at its first start
+if it was set up before servers synced). Its fingerprint, eight groups of
+four hex digits, is in setup's output, the start log, and the Servers page.
+
+**Joining.** A new server is set up with `cromdb-server setup --join URL`,
+URL being any server of the deployment (`CROMDB_JOIN` in Docker). Setup
+learns the deployment's login provider from that server, so it asks no
+issuer and no first admin, and prints both fingerprints. When it starts,
+the new server asks to join, signed with its key, and until it is approved
+it shows only a waiting screen (no logins), with its own fingerprint and
+the other server's. On that server, the Servers page lists the request; a
+server admin compares the fingerprints with the waiting screen (or the new
+server's log), and approves or refuses it. Once approved, the new server
+makes its replica of the directory, syncs it, and opens for logins.
+
+- A request nobody decides expires after 24 hours; the waiting server then
+  asks again. At most 20 wait at once (a new one makes the oldest expire),
+  and one address may ask 10 times a minute.
+- A refused server stops asking and says so. `cromdb-server join-again`
+  (with the server stopped) asks again, or asks another server with
+  `--join URL`.
+- A request is refused when it uses another login provider, when the
+  server is in the deployment already or was removed from it, or when the
+  directory's database level is one the new server's driver doesn't serve.
+  Servers of different versions sync while their levels match; the Servers
+  page notes a different version.
+
+**Links.** Servers sync over links. A link is run by one server, which
+makes every call (a pull, then a push) to the other, so only the other has
+to be reachable: a server behind NAT runs its links. The join makes the
+first link, from the new server to the one that approved it. Link (on the
+Servers page of the server that will run it) adds another; until then two
+servers sync only through others. Each link has its own token: the running
+server asks for it with a request signed by its key, the other keeps only
+its hash. The token is replaced after 30 days, the old one working 10
+minutes more. Revoke link, on the other server, refuses its next call
+(`PEER_REVOKED`) until a server admin there links again. Each server syncs
+every `syncIntervalSeconds` (60 by default, 10 to 3600, live) with each
+server it runs a link to, and Sync now runs a round at once.
+
+The routes other servers call are under `/api/v0/peer/`. They take no
+cookies and need no Origin; bodies may be up to 32 MB there (1 MB
+elsewhere). Failed token checks are limited to 10 a minute per address.
+Over plain `http://` off the machine, the token and the data cross the
+network unencrypted: the Servers page marks such a link "Not encrypted".
+
+**The directory's home.** One server, the home (the one that started the
+deployment, at first), does the directory's housekeeping after each sync:
+it resolves the directory's conflicts, and merges two invitations of one
+email made on two servers before either saw the other's (the older stays,
+and until then logging in uses the older). The others merge as they read.
+A server admin on the home can move it to another server (Make directory
+home); the home stops at once, and the other takes over when the change
+reaches it.
+
+**Removing a server.** Remove, on the Servers page, is for a server that is
+gone for good, never for one that is only offline. It is permanent: the
+server's links are revoked on every server as the removal reaches each, its
+replica of the directory is retired, so anything it writes afterwards is
+refused everywhere, and its server ID can never join again (a machine set up
+anew joins as a new server). Whatever only that server held is lost unless a
+backup of it survives elsewhere.
+
+When the removed server was the directory's home, the server where it was
+removed offers to take the home over, and any remaining server can (Make
+this the directory home). Changes the old home made but never sent are
+lost. The new home is pending: it does no housekeeping until every other
+remaining server has acknowledged it, so a takeover made at the same time
+elsewhere can't go unseen. If two servers take it over at once, the
+earlier takeover wins on every server (ties by server ID), and the other
+says so and never acts as the home. A server admin can end the wait at once
+(Make it the home now), logged with who, for when a server it waits for
+can't be reached.
 
 ## The data directory
 
@@ -418,7 +513,8 @@ late.
 ## The API
 
 Everything under `/api/v0` is JSON, and needs a session except `health`,
-`openapi.json` and `server/about`. `GET /api/v0/openapi.json` describes every route, its
+`openapi.json`, `server/about`, `server/joining` and the routes other
+servers call, under `peer/`. `GET /api/v0/openapi.json` describes every route, its
 request and each response (OpenAPI 3.1).
 
 - `GET /server/about`: the server's name, for anyone, logged in or not.
@@ -440,6 +536,19 @@ request and each response (OpenAPI 3.1).
   the last backup, and the free space where the data and the backups are),
   and `GET` and `POST /server/backups` (the sets, and Back up now; see
   Backups).
+- Server admins only, the Servers page (see Servers that sync):
+  `GET /server/servers`, `POST /server/join-requests/{requestId}/approve`
+  and `/refuse`, `POST /server/servers/{serverId}/sync`, `/link` and
+  `/remove`, `POST /server/links/{linkId}/revoke`, and
+  `POST /server/directory-home/move`, `/take-over` and `/confirm`.
+- `GET /server/joining`, for anyone, while the server waits to join a
+  deployment: what its waiting screen shows. Every other route answers
+  `503 JOINING` meanwhile.
+- Under `/api/v0/peer/`, for other servers: `GET info` (for anyone),
+  `POST join` and `join/status` (signed by the joining server), `POST
+  token` (signed by a server of the deployment), and, with a link's token,
+  `POST token/rotate`, `GET status`, and `POST
+  sync/{databaseId}/hello`, `export`, `position` and `apply`.
 
 Databases (`{db}` is the database's ID):
 

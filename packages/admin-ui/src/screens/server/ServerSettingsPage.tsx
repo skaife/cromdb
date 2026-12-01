@@ -326,6 +326,18 @@ export function ServerSettingsPage() {
         </fieldset>
 
         <fieldset className="card settings-group">
+          <legend>Other servers</legend>
+          {row(
+            "syncIntervalSeconds",
+            "Sync every (seconds)",
+            text("syncIntervalSeconds", { inputMode: "numeric", className: "number-input" }),
+            <>
+              How often this server syncs with each server it runs a link to. From 10 to 3600; it takes effect after the next round. The links are on the <Link to="/server/servers">Servers</Link> page.
+            </>,
+          )}
+        </fieldset>
+
+        <fieldset className="card settings-group">
           <legend>Updates</legend>
           <label className="radio-label">
             <input type="checkbox" checked={form.updateCheck} aria-describedby={`${id}-updates-note`} onChange={(event) => setForm({ ...form, updateCheck: event.target.checked })} />

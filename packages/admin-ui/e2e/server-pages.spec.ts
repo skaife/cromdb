@@ -280,16 +280,6 @@ test("Status says when the update check found nothing newer, or couldn't reach G
   }
 });
 
-test("Servers lists this server, and says what comes with syncing", async ({ page }, info) => {
-  const watched = await watch(page);
-  await logIn(page, "ada");
-  await openPage(page, "Servers", "Servers");
-  const row = page.getByRole("table", { name: "The servers in this deployment" }).getByRole("row").nth(1);
-  await expect(row).toContainText("dev-server (this server)");
-  await expect(row).toContainText("Running");
-  await checkScreen(page, info, "servers", watched);
-});
-
 test("someone who isn't a server admin can't open the server pages", async ({ page }) => {
   const watched = await watch(page);
   await logIn(page, "bob", "/server/settings");

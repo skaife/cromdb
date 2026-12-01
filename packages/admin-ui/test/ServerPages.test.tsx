@@ -21,6 +21,7 @@ const SAVED = {
   maintenanceTimeZone: null,
   updateCheck: false,
   backupKeep: 7,
+  syncIntervalSeconds: 60,
 };
 const VIEW = {
   saved: SAVED,
@@ -337,10 +338,163 @@ describe("Status and Servers", () => {
     expect(screen.queryByRole("region", { name: "Warnings" })).toBeNull();
   });
 
-  it("lists this server alone until servers sync", async () => {
-    start("/server/servers");
+});
+
+const FP = { a: "3F2A 91C0 7B11 0A0A 1111 2222 3333 4444", b: "9B9B 0C0C 1D1D 2E2E 3F3F 4A4A 5B5B 6C6C", c: "AAAA BBBB CCCC DDDD EEEE FFFF 0000 1111" };
+const link = (runner: string, peer: string, runHere: boolean, sync: Record<string, unknown> | null = null) => ({
+  linkId: `${runner}-${peer}`,
+  runner,
+  peer,
+  status: "active",
+  createdAt: "2026-11-30T10:00:00.000Z",
+  runHere,
+  plainHttp: false,
+  sync,
+  served: runHere ? null : { lastAt: "2026-12-01T10:00:00.000Z", received: 2 },
+});
+const SYNCED = { lastAttemptAt: "2026-12-01T10:00:00.000Z", lastSuccessAt: "2026-12-01T10:00:00.000Z", reachable: true, since: "2026-12-01T09:00:00.000Z", error: null, received: 3, sent: 1, running: false };
+const server = (serverId: string, name: string, extra: Record<string, unknown> = {}) => ({
+  serverId,
+  name,
+  publicUrl: `https://${name}.example.org`,
+  fingerprint: FP[serverId as keyof typeof FP],
+  version: "0.6.0",
+  versionDiffers: false,
+  joinedAt: "2026-11-30T10:00:00.000Z",
+  approvedBy: "p-ada",
+  removed: null,
+  self: false,
+  directoryHome: false,
+  links: [],
+  ...extra,
+});
+const SERVERS = {
+  serverId: "a",
+  fingerprint: FP.a,
+  removed: false,
+  directoryHome: { home: "a", generation: 1, kind: "start", at: "2026-11-30T10:00:00.000Z", state: "home", waitingFor: [], homeRemoved: false },
+  servers: [
+    server("a", "office-1", { self: true, directoryHome: true }),
+    server("b", "office-2", { links: [link("a", "b", true, SYNCED)] }),
+    server("c", "office-3", { version: "0.5.9", versionDiffers: true, links: [link("c", "a", false)] }),
+  ],
+  joinRequests: [
+    {
+      requestId: "r-1",
+      serverId: "d",
+      name: "office-4",
+      publicUrl: "https://office-4.example.org",
+      address: "192.0.2.7",
+      version: "0.6.0",
+      versionDiffers: false,
+      fingerprint: "1234 5678 9ABC DEF0 1234 5678 9ABC DEF0",
+      receivedAt: "2026-12-01T10:00:00.000Z",
+      expiresAt: "2026-12-02T10:00:00.000Z",
+    },
+  ],
+  syncIntervalSeconds: 60,
+};
+
+describe("Servers", () => {
+  it("lists every server with how this one syncs with it, its version and fingerprint", async () => {
+    start("/server/servers", { "GET /api/v0/server/servers": { body: SERVERS } });
     const table = await screen.findByRole("table", { name: "The servers in this deployment" });
-    expect((within(table).getAllByRole("row")[1] as HTMLElement).textContent).toBe("office-1 (this server)https://office-1.example.orgRunning0.2.0");
+    const rows = within(table).getAllByRole("row").slice(1) as HTMLElement[];
+    expect(rows.map((row) => within(row).getByRole("rowheader").textContent)).toEqual(["office-1Directory home", "office-2", "office-3"]);
+    expect(rows[0]?.textContent).toContain("This server");
+    expect(rows[1]?.textContent).toMatch(/Reachable.+3 in, 1 out/);
+    expect(within(rows[1] as HTMLElement).getByRole("button", { name: "Sync now: office-2" })).toBeTruthy();
+    expect(rows[2]?.textContent).toContain("Run by office-3");
+    expect(rows[2]?.textContent).toContain("Runs 0.5.9; this server runs 0.6.0");
+    expect(within(rows[2] as HTMLElement).getByRole("button", { name: "Revoke link: office-3" })).toBeTruthy();
+    expect(rows[2]?.textContent).toMatch(/, by office-3, 2 in/);
+    // office-3 runs the link to this server: no second link the other way.
+    expect(within(rows[2] as HTMLElement).queryByRole("button", { name: "Link: office-3" })).toBeNull();
+    expect(rows[2]?.textContent).toContain(FP.c);
+    expect(screen.getByText(/This server's key fingerprint:/).textContent).toContain(FP.a);
+  });
+
+  it("approves a join only after showing both fingerprints to compare", async () => {
+    const approved = vi.fn(() => ({ body: { ...SERVERS, joinRequests: [] } }));
+    const fake = start("/server/servers", { "GET /api/v0/server/servers": { body: SERVERS }, "POST /api/v0/server/join-requests/r-1/approve": approved });
+    const user = userEvent.setup();
+    const requests = await screen.findByRole("table", { name: "Servers asking to join this deployment" });
+    expect(within(requests).getAllByRole("row")[1]?.textContent).toContain("from 192.0.2.7");
+    await user.click(within(requests).getByRole("button", { name: "Approve office-4" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Let office-4 join?" });
+    expect(dialog.textContent).toContain("1234 5678 9ABC DEF0 1234 5678 9ABC DEF0");
+    expect(dialog.textContent).toContain(FP.a);
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(/Approved office-4\./)).toBeTruthy();
+    expect(fake.sent.some((sent) => sent.method === "POST" && sent.url.endsWith("/join-requests/r-1/approve"))).toBe(true);
+  });
+
+  it("removes a server after saying what that does, and offers to take over the home it had", async () => {
+    const home = { ...SERVERS, servers: [server("a", "office-1", { self: true }), server("b", "office-2", { directoryHome: true, links: [link("a", "b", true, SYNCED)] })], directoryHome: { ...SERVERS.directoryHome, home: "b", state: "elsewhere" } };
+    const fake = start("/server/servers", {
+      "GET /api/v0/server/servers": { body: home },
+      "POST /api/v0/server/servers/b/remove": { body: { server: home.servers[1], directoryHome: true } },
+      "POST /api/v0/server/directory-home/take-over": { body: home },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Remove: office-2" }));
+    const confirm = screen.getByRole("alertdialog", { name: "Remove office-2 for good?" });
+    expect(within(confirm).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Its links are revoked on every server, as the removal reaches each.",
+      "Its copy of the directory is retired: anything it writes from now on is refused everywhere.",
+      "It can never join again. A machine set up anew joins as a new server.",
+      "Whatever only it holds is lost, unless a backup of it survives.",
+      "It is the directory's home: you can make this server the home next.",
+    ]);
+    await user.click(within(confirm).getByRole("button", { name: "Remove" }));
+    const offer = await screen.findByRole("alertdialog", { name: "office-2 was the directory's home" });
+    await user.click(within(offer).getByRole("button", { name: "Make this server the home" }));
+    const take = screen.getByRole("alertdialog", { name: "Make this server the directory's home?" });
+    expect(take.textContent).toContain("never sent to another server are lost");
+    await user.click(within(take).getByRole("button", { name: "Make this the home" }));
+    expect(await screen.findByText(/took over the directory's home/)).toBeTruthy();
+    expect(fake.sent.filter((sent) => sent.method === "POST").map((sent) => sent.url)).toEqual(["/api/v0/server/servers/b/remove", "/api/v0/server/directory-home/take-over"]);
+  });
+
+  it("says what a takeover waits for, and when another server won", async () => {
+    const pending = { ...SERVERS, directoryHome: { ...SERVERS.directoryHome, kind: "takeover", generation: 2, state: "pending", waitingFor: ["c"] } };
+    start("/server/servers", { "GET /api/v0/server/servers": { body: pending } });
+    expect((await screen.findByText(/still waiting for office-3/)).textContent).toMatch(/^This server took over the directory's home\. .+; still waiting for office-3\.$/);
+    expect(screen.getByRole("button", { name: "Make it the home now" })).toBeTruthy();
+    cleanup();
+    start("/server/servers", { "GET /api/v0/server/servers": { body: { ...SERVERS, directoryHome: { ...SERVERS.directoryHome, home: "b", state: "lost" } } } });
+    expect(await screen.findByText("office-2 became the directory's home instead of this server, which took it over at the same time.")).toBeTruthy();
+  });
+});
+
+describe("A server joining a deployment", () => {
+  const JOINING = {
+    state: "waiting",
+    since: "2026-12-01T10:00:00.000Z",
+    server: { name: "office-2", publicUrl: "https://office-2.example.org", fingerprint: FP.b },
+    joining: { address: "https://office-1.example.org", serverId: "a", name: "office-1", publicUrl: "https://office-1.example.org", fingerprint: FP.a },
+    reason: null,
+    lastError: null,
+  };
+  const joiningServer = (body: unknown) => ({
+    "GET /api/v0/me": { status: 503, body: { error: { code: "JOINING", message: "This server is waiting to join a deployment" } } },
+    "GET /api/v0/server/joining": { body },
+  });
+
+  it("shows both servers' fingerprints, without a login", async () => {
+    start("/", joiningServer(JOINING));
+    expect(await screen.findByRole("heading", { name: "office-2 is joining a deployment" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Waiting for a server admin of office-1 to approve it, on that server's Servers page.");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain(FP.a);
+    expect(text).toContain(FP.b);
+    expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
+  });
+
+  it("says when it was refused, and how to ask again", async () => {
+    start("/", joiningServer({ ...JOINING, state: "refused", reason: "Refused by office-1" }));
+    expect((await screen.findByRole("status")).textContent).toBe("office-1 refused to let this server join.");
+    expect(document.body.textContent).toContain('run "cromdb-server join-again"');
   });
 });
 

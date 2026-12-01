@@ -22,14 +22,13 @@ export function page(title: string, body: string): string {
   ].join("\n");
 }
 
-export type LoginOutcome = "invalid" | "unverified" | "not-invited" | "disabled" | "ambiguous" | "unavailable";
+export type LoginOutcome = "invalid" | "unverified" | "not-invited" | "disabled" | "unavailable";
 
 const MESSAGES: Readonly<Record<LoginOutcome, string>> = {
   invalid: "The login expired or was not valid. Please try again.",
   unverified: "Your email address is not verified with the login service, so you can't log in here yet.",
   "not-invited": "You have not been invited to this server. Ask a server admin for an invitation.",
   disabled: "Your account on this server is disabled.",
-  ambiguous: "There is more than one invitation for your email address. Ask a server admin to revoke all but one.",
   unavailable: "The login service can't be reached right now. Please try again later.",
 };
 
@@ -38,7 +37,6 @@ export const OUTCOME_STATUS: Readonly<Record<LoginOutcome, number>> = {
   unverified: 403,
   "not-invited": 403,
   disabled: 403,
-  ambiguous: 403,
   unavailable: 502,
 };
 

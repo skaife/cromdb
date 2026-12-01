@@ -55,6 +55,7 @@ describe("setup from flags", () => {
       maintenanceTimeZone: null,
       updateCheck: false,
       backupKeep: 7,
+      syncIntervalSeconds: 60,
     });
     expect(state.secret).toBe("s3cret");
     expect(state.identity).toMatchObject({ createdAt: "2026-11-19T12:00:00.000Z", directoryDatabaseId: state.databaseId });
@@ -146,11 +147,18 @@ describe("setup from flags", () => {
     expect(io.errors[0]).toContain("The provider's issuer is");
   });
 
-  it("says join isn't available yet", async () => {
+  it("needs the address of a server in the deployment to join, and writes nothing without one", async () => {
     const io = scriptedIo();
     expectExit(await runMain(["setup", "--data", dir.join("data"), "--deployment", "join"], io), 2);
-    expect(io.errors).toEqual(["Joining an existing deployment isn't available yet."]);
+    expect(io.errors[0]).toMatch(/^--join is needed/);
     expect(existsSync(dir.join("data"))).toBe(false);
+    const nobody = scriptedIo();
+    expectExit(await runMain(["setup", "--data", dir.join("data"), "--join", "http://127.0.0.1:9"], nobody), 1);
+    expect(nobody.errors[0]).toMatch(/^--join: 127\.0\.0\.1:9 can't be reached/);
+    expect(existsSync(dir.join("data"))).toBe(false);
+    const both = scriptedIo();
+    expectExit(await runMain(["setup", "--data", dir.join("data"), "--deployment", "new", "--join", "http://127.0.0.1:9"], both), 2);
+    expect(both.errors[0]).toBe("--join goes with --deployment join");
   });
 
   it("removes everything it made when writing fails", async () => {

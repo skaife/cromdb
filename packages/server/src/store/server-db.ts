@@ -20,7 +20,7 @@ const SERVER_ONLY = [SERVER_PRINCIPAL.id];
 export interface Identity {
   /** This server, unique to it. */
   readonly serverId: string;
-  /** The deployment the server belongs to; servers that join it (S5) share it. */
+  /** The deployment the server belongs to; servers that join it share it. */
   readonly deploymentId: string;
   readonly createdAt: string;
   /** The directory's CromDB databaseId. */
@@ -71,7 +71,22 @@ async function opening<T>(open: () => Promise<T>): Promise<T> {
   }
 }
 
-type Kind = "identity" | "settings" | "secrets" | "maintenance" | "backup" | "database";
+type Single = "identity" | "settings" | "secrets" | "maintenance" | "backup" | "join";
+
+/**
+ * Local records kept by key, never replicated: join requests this server
+ * received (by requestId), the links this server runs (peerLink, by linkId,
+ * with the token it sends) and the tokens it accepts (peerToken, by linkId,
+ * the token's hash only).
+ */
+export type RecordKind = "joinRequest" | "peerLink" | "peerToken";
+const RECORD_KINDS: readonly RecordKind[] = ["joinRequest", "peerLink", "peerToken"];
+const RECORD_KEY: Readonly<Record<RecordKind, string>> = { joinRequest: "requestId", peerLink: "linkId", peerToken: "linkId" };
+
+type Kind = Single | RecordKind | "database";
+
+/** The secret that isn't a setting: the server's private key, made by setup or at the first start that lacks one. */
+const SERVER_KEY = "serverPrivateKey";
 
 interface Stored {
   readonly id: string;
@@ -200,7 +215,8 @@ export class ServerDb {
   readonly handle: string;
   /** The server database's own CromDB databaseId. */
   readonly databaseId: string;
-  readonly #single = new Map<Exclude<Kind, "database">, Stored>();
+  readonly #single = new Map<Single, Stored>();
+  readonly #records = new Map<RecordKind, Map<string, Stored>>(RECORD_KINDS.map((kind) => [kind, new Map()]));
   readonly #databases = new Map<string, { readonly stored: Stored; record: DatabaseRecord }>();
   #settings: Settings | undefined;
 
@@ -272,7 +288,14 @@ export class ServerDb {
           throw new ServerDbError(`The server database is damaged: database record ${document.id} is unreadable or repeated`);
         }
         this.#databases.set(record.databaseId, { stored, record });
-      } else if (kind === "identity" || kind === "settings" || kind === "secrets" || kind === "maintenance" || kind === "backup") {
+      } else if (typeof kind === "string" && (RECORD_KINDS as readonly string[]).includes(kind)) {
+        const records = this.#records.get(kind as RecordKind) as Map<string, Stored>;
+        const key = get(document.content, RECORD_KEY[kind as RecordKind]);
+        if (typeof key !== "string" || records.has(key)) {
+          throw new ServerDbError(`The server database is damaged: ${kind} record ${document.id} is unreadable or repeated`);
+        }
+        records.set(key, stored);
+      } else if (kind === "identity" || kind === "settings" || kind === "secrets" || kind === "maintenance" || kind === "backup" || kind === "join") {
         if (this.#single.has(kind)) {
           throw new ServerDbError(`The server database is damaged: it has more than one ${kind} document`);
         }
@@ -280,15 +303,17 @@ export class ServerDb {
       }
     }
     const identity = this.#single.get("identity");
-    if (identity === undefined) {
+    if (identity === undefined && !this.#single.has("join")) {
       throw new ServerDbError("Setup didn't finish: the server database has no identity. Remove the data directory and run setup again.");
     }
-    const format = get(identity.content, "format");
-    if (typeof format !== "number" || format > SERVER_DB_FORMAT) {
-      throw new ServerDbError(`The server database has format ${JSON.stringify(format)}; this server reads format ${SERVER_DB_FORMAT}. Use a newer server.`);
-    }
-    if (readIdentity(identity.content) === undefined) {
-      throw new ServerDbError("The server database is damaged: its identity is unreadable");
+    if (identity !== undefined) {
+      const format = get(identity.content, "format");
+      if (typeof format !== "number" || format > SERVER_DB_FORMAT) {
+        throw new ServerDbError(`The server database has format ${JSON.stringify(format)}; this server reads format ${SERVER_DB_FORMAT}. Use a newer server.`);
+      }
+      if (readIdentity(identity.content) === undefined) {
+        throw new ServerDbError("The server database is damaged: its identity is unreadable");
+      }
     }
     const settings = readSettings(this.#require("settings").content);
     if (!settings.ok) {
@@ -298,7 +323,7 @@ export class ServerDb {
     this.#require("secrets");
   }
 
-  #require(kind: Exclude<Kind, "database">): Stored {
+  #require(kind: Single): Stored {
     const stored = this.#single.get(kind);
     if (stored === undefined) {
       throw new ServerDbError(`The server database is damaged: it has no ${kind} document`);
@@ -316,7 +341,7 @@ export class ServerDb {
       writers: SERVER_ONLY,
     });
     const stored: Stored = { id: document.id, version: document.version, content: document.content };
-    if (kind !== "database") this.#single.set(kind, stored);
+    if (kind !== "database" && !(RECORD_KINDS as readonly string[]).includes(kind)) this.#single.set(kind as Single, stored);
     return stored;
   }
 
@@ -341,6 +366,39 @@ export class ServerDb {
       throw new ServerDbError("The server database already has an identity");
     }
     await this.#create("identity", { format: SERVER_DB_FORMAT, ...identity }, { "/createdAt": "datetime" });
+  }
+
+  /** Whether the server is joining a deployment: set up with a join, and not yet approved. */
+  get joining(): boolean {
+    return !this.#single.has("identity") && this.#single.has("join");
+  }
+
+  /** The join in progress, as stored, or undefined once the server has its identity. */
+  get join(): JsonObject | undefined {
+    return this.joining ? this.#single.get("join")?.content : undefined;
+  }
+
+  /** Writes the join in progress (setup makes it; the joining server updates it). */
+  async saveJoin(fields: JsonObject): Promise<void> {
+    const stored = this.#single.get("join");
+    if (stored === undefined) {
+      await this.#create("join", fields);
+    } else {
+      await this.#save(stored, fields);
+    }
+  }
+
+  /**
+   * Finishes a join: writes the identity, which ends the joining state, then
+   * removes the join document.
+   */
+  async finishJoin(identity: Identity): Promise<void> {
+    await this.writeIdentity(identity);
+    const stored = this.#single.get("join");
+    if (stored !== undefined) {
+      await this.#driver.call("documents.delete", { ...this.#on, id: stored.id, ifVersion: stored.version });
+      this.#single.delete("join");
+    }
   }
 
   get identity(): Identity {
@@ -432,11 +490,61 @@ export class ServerDb {
     return typeof value === "string" ? value : undefined;
   }
 
+  /** The server's private key (PKCS #8 PEM), or undefined if it has none yet. */
+  get serverKey(): string | undefined {
+    const values = get(this.#require("secrets").content, "values");
+    if (typeof values !== "object" || values === null || Array.isArray(values)) {
+      return undefined;
+    }
+    const value = get(values, SERVER_KEY);
+    return typeof value === "string" ? value : undefined;
+  }
+
+  async setServerKey(privateKey: string): Promise<void> {
+    await this.#setSecretValue(SERVER_KEY, privateKey);
+  }
+
   async setSecret(key: SecretKey, value: string): Promise<void> {
+    await this.#setSecretValue(key, value);
+  }
+
+  async #setSecretValue(key: string, value: string): Promise<void> {
     const stored = this.#require("secrets");
     const values = get(stored.content, "values");
     const current = typeof values === "object" && values !== null && !Array.isArray(values) ? values : {};
     await this.#save(stored, { values: { ...current, [key]: value } });
+  }
+
+  /** The local records of a kind, as stored. */
+  records(kind: RecordKind): JsonObject[] {
+    return [...(this.#records.get(kind) as Map<string, Stored>).values()].map((stored) => stored.content);
+  }
+
+  record(kind: RecordKind, key: string): JsonObject | undefined {
+    return (this.#records.get(kind) as Map<string, Stored>).get(key)?.content;
+  }
+
+  /** Writes a local record, made or replaced, keyed by its key field (requestId or linkId). */
+  async putRecord(kind: RecordKind, fields: JsonObject, fieldTypes: Record<string, "datetime"> = {}): Promise<void> {
+    const key = get(fields, RECORD_KEY[kind]);
+    if (typeof key !== "string") {
+      throw new ServerDbError(`A ${kind} record needs a ${RECORD_KEY[kind]}`);
+    }
+    const records = this.#records.get(kind) as Map<string, Stored>;
+    const stored = records.get(key);
+    if (stored === undefined) {
+      records.set(key, await this.#create(kind, fields, fieldTypes));
+    } else {
+      await this.#save(stored, fields, fieldTypes);
+    }
+  }
+
+  async deleteRecord(kind: RecordKind, key: string): Promise<void> {
+    const records = this.#records.get(kind) as Map<string, Stored>;
+    const stored = records.get(key);
+    if (stored === undefined) return;
+    await this.#driver.call("documents.delete", { ...this.#on, id: stored.id, ifVersion: stored.version });
+    records.delete(key);
   }
 
   databases(): DatabaseRecord[] {

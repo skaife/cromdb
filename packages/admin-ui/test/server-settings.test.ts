@@ -19,6 +19,7 @@ const SAVED: ServerSettings = {
   maintenanceTimeZone: null,
   updateCheck: false,
   backupKeep: 7,
+  syncIntervalSeconds: 60,
 };
 
 const settings = fc.record({
@@ -36,6 +37,7 @@ const settings = fc.record({
   maintenanceTimeZone: fc.option(fc.constantFrom("UTC", "Europe/Paris", "America/Los_Angeles"), { nil: null }),
   updateCheck: fc.boolean(),
   backupKeep: fc.integer({ min: 1, max: 365 }),
+  syncIntervalSeconds: fc.integer({ min: 10, max: 3600 }),
 });
 
 describe("the server settings form", () => {

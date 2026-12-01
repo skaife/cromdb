@@ -18,6 +18,7 @@ import { health } from "./health.js";
 import { CommandError, processIo, UsageError, type Io } from "./io.js";
 import { restore } from "./restore.js";
 import { run } from "./run.js";
+import { joinAgain } from "./join-again.js";
 import { setup } from "./setup.js";
 import { start } from "./start.js";
 
@@ -28,13 +29,15 @@ const USAGE = `Usage: cromdb-server COMMAND --data DIR [options]
 Commands:
   setup                  Make a new data directory. Asks each question, or
                          takes it from a flag:
-                           --deployment new|join  --server-name NAME
+                           --deployment new|join  --join URL (a server in
+                                                  the deployment to join)
+                           --server-name NAME
                            --public-url URL       --allow-plain-http
                            --tls-cert FILE --tls-key FILE, or --no-tls
                            --trust-proxy yes|no   --listen HOST:PORT
                            --issuer URL           --client-id ID
                            --client-secret-file FILE (or CROMDB_CLIENT_SECRET)
-                           --admin-email EMAIL
+                           --admin-email EMAIL (a new deployment only)
   start                  Serve. --listen HOST:PORT overrides the setting.
                          --backups DIR (or CROMDB_BACKUPS): where backups go;
                          without one, backups are off.
@@ -59,6 +62,8 @@ Commands:
                          config set tls CERT_FILE KEY_FILE, or config set tls off
                          config set oidcClientSecret --from-file FILE (or piped in)
   admin grant EMAIL      Make someone a server admin, inviting them if unknown.
+  join-again             After a join was refused: ask again when the server
+                         starts. --join URL asks another server instead.
   version                Show the versions of the server, driver and engine.`;
 
 const COMMON: ParseArgsConfig["options"] = { data: { type: "string" }, help: { type: "boolean", short: "h" } };
@@ -79,6 +84,7 @@ const OPTIONS: Record<string, ParseArgsConfig["options"]> = {
     "client-id": { type: "string" },
     "client-secret-file": { type: "string" },
     "admin-email": { type: "string" },
+    join: { type: "string" },
   },
   start: { ...COMMON, listen: { type: "string" }, backups: { type: "string" } },
   run: { ...COMMON, listen: { type: "string" }, backups: { type: "string" } },
@@ -87,6 +93,7 @@ const OPTIONS: Record<string, ParseArgsConfig["options"]> = {
   health: { help: { type: "boolean", short: "h" }, listen: { type: "string" } },
   config: { ...COMMON, "from-file": { type: "string" }, "allow-plain-http": { type: "boolean" } },
   admin: COMMON,
+  "join-again": { ...COMMON, join: { type: "string" } },
   version: COMMON,
 };
 
@@ -161,6 +168,9 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         return await health(io, values["listen"] as string | undefined);
       case "config":
         return await config(io, requireData(values, io.env), positionals, values);
+      case "join-again":
+        if (positionals.length > 0) throw new UsageError(`join-again takes no arguments, only flags`);
+        return await joinAgain(io, requireData(values, io.env), values["join"] as string | undefined);
       default:
         return await admin(io, requireData(values, io.env), positionals);
     }

@@ -8,14 +8,15 @@
 //   - No such person: refused, nothing written. An active person with the
 //     same email is not linked: logins are never linked by email after the
 //     first admission.
-//   - More than one invited person with the email: refused until a server
-//     admin revokes all but one.
+//   - More than one invited person with the email (two servers invited it
+//     before either saw the other's invitation): the older invitation is
+//     used. The directory's home merges them into it after its next sync.
 
-import type { Directory, PersonEntry } from "../directory/directory.js";
+import { olderInvitation, type Directory, type PersonEntry } from "../directory/directory.js";
 import { normalizeEmail } from "../text.js";
 import type { LoginIdentity } from "./id-token.js";
 
-export type Refusal = "disabled" | "not-invited" | "ambiguous";
+export type Refusal = "disabled" | "not-invited";
 
 export type Admission =
   | { readonly ok: true; readonly entry: PersonEntry; readonly admitted: boolean }
@@ -36,14 +37,7 @@ export async function admit(directory: Directory, identity: LoginIdentity, now: 
   // An invited person who already holds this login is admitted like any
   // invitation.
   const invited =
-    known !== undefined ? [known] : directory.index.byEmail(identity.email).filter((entry) => entry.person.status === "invited");
-  if (invited.length > 1) {
-    return {
-      ok: false,
-      refusal: "ambiguous",
-      reason: `more than one invitation has this email (${invited.map((entry) => entry.person.personId).join(", ")})`,
-    };
-  }
+    known !== undefined ? [known] : directory.index.byEmail(identity.email).filter((entry) => entry.person.status === "invited").sort(olderInvitation);
   const [invitation] = invited;
   if (invitation === undefined) {
     return { ok: false, refusal: "not-invited", reason: "no invitation has this email, and no person has this login" };

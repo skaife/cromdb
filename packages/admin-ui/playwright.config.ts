@@ -1,6 +1,8 @@
 // The admin UI in real browsers, against a real cromdb-server serving the
 // built page, with the fake login provider (scripts/dev-server.ts in the
-// server package). Build everything first: npm run build at the root.
+// server package), and a second server that joins the first, logging people
+// in through the same provider. Build everything first: npm run build at the
+// root.
 //
 // Each test runs at desktop width and again at phone width, in Chromium and
 // Firefox. Set CROMDB_SCREENS to a folder to save a screenshot of each
@@ -18,6 +20,8 @@ import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 export const PORT = 5199;
+/** The second server, which asks to join the first. */
+export const SECOND_PORT = 5201;
 const PROVIDER_PORT = 5198;
 const DESKTOP = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 844 };
@@ -43,16 +47,32 @@ export default defineConfig({
     { name: "firefox-desktop", use: { ...devices["Desktop Firefox"], viewport: DESKTOP } },
     { name: "firefox-phone", use: { ...devices["Desktop Firefox"], viewport: PHONE } },
   ],
-  webServer: {
-    command: [
-      "node ../server/scripts/dev-server.ts --fresh",
-      `--public-url http://127.0.0.1:${PORT} --listen 127.0.0.1:${PORT}`,
-      `--provider-port ${PROVIDER_PORT} --data "${join(tmpdir(), "cromdb-admin-ui-e2e")}"`,
-    ].join(" "),
-    url: `http://127.0.0.1:${PORT}/api/v0/health`,
-    reuseExistingServer: false,
-    timeout: 60_000,
-    stdout: "ignore",
-    stderr: "pipe",
-  },
+  webServer: [
+    {
+      command: [
+        "node ../server/scripts/dev-server.ts --fresh",
+        `--public-url http://127.0.0.1:${PORT} --listen 127.0.0.1:${PORT}`,
+        `--provider-port ${PROVIDER_PORT} --data "${join(tmpdir(), "cromdb-admin-ui-e2e")}"`,
+        `--redirect http://127.0.0.1:${SECOND_PORT}`,
+      ].join(" "),
+      url: `http://127.0.0.1:${PORT}/api/v0/health`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+    {
+      command: [
+        "node ../server/scripts/dev-server.ts --fresh",
+        `--join http://127.0.0.1:${PORT} --server-name dev-server-2`,
+        `--public-url http://127.0.0.1:${SECOND_PORT} --listen 127.0.0.1:${SECOND_PORT}`,
+        `--data "${join(tmpdir(), "cromdb-admin-ui-e2e-2")}"`,
+      ].join(" "),
+      url: `http://127.0.0.1:${SECOND_PORT}/api/v0/health`,
+      reuseExistingServer: false,
+      timeout: 90_000,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+  ],
 });

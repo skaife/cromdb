@@ -1,7 +1,8 @@
 # CromDB Server in Docker
 
-> **Status: 0.x, early.** The image runs one CromDB Server: no syncing
-> between servers yet. Not for production use. Settings and the shape of
+> **Status: 0.x, early.** The image runs one CromDB Server. Servers can
+> join one another and share the directory of people; databases don't
+> sync between servers yet. Not for production use. Settings and the shape of
 > the data may change before 1.0. The image is built for linux/amd64 only
 > for now.
 
@@ -19,7 +20,8 @@ Contents: [What you need](#what-you-need) ·
 [Keycloak](#keycloak) · [First start](#first-start) ·
 [After the first start](#after-the-first-start) · [HTTPS](#https) ·
 [Commands](#commands) · [Restart](#restart) · [Backups](#backups) ·
-[Upgrading](#upgrading) · [Behind a proxy](#behind-a-proxy) ·
+[Upgrading](#upgrading) · [Servers that sync](#servers-that-sync) ·
+[Behind a proxy](#behind-a-proxy) ·
 [Without Compose](#without-compose) · [Variables](#variables)
 
 ## What you need
@@ -417,7 +419,10 @@ backup includes it again, its old sets are removed as usual.
 
 This copies the volume `cromdb-data` as it is, and puts it back in place.
 That is right for a server on its own, and for moving one to another
-machine as long as the old one is never started again. Stop the server for
+machine as long as the old one is never started again. Never put such a
+copy back once the server syncs with others: its replica of the directory
+would have gone back, and the other servers would refuse it for good.
+Restoring a server that syncs with others isn't supported yet. Stop the server for
 a moment to copy it to a file in the current folder:
 
 ```sh
@@ -484,6 +489,52 @@ server then asks GitHub about once a day whether a newer version is
 published, and the Status page says so, with these steps. It sends nothing
 about your server beyond that request, and it never upgrades itself.
 
+## Servers that sync
+
+Two or more servers can make one deployment: they share the directory of
+people, so everyone invited on one logs in on every one, with the same
+login. Both servers need version 0.6.0 or later. Databases don't sync
+between servers yet. The server README's
+[Servers that sync](../packages/server/README.md#servers-that-sync) says
+how it works; here is how to add a second server.
+
+1. Register the second server at the login provider: in Keycloak, add its
+   public URL followed by `/auth/callback` to the client's Valid redirect
+   URIs, and its public URL followed by `/` to the post logout ones. The
+   same client serves both servers.
+2. Give the second server its own folder with `compose.yaml` and `.env`,
+   on its own machine or on another port. Its `.env` names the first
+   server instead of a login provider and a first admin:
+
+   ```sh
+   CROMDB_JOIN=https://db1.example.com
+   CROMDB_SERVER_NAME=Second server
+   CROMDB_PUBLIC_URL=https://db2.example.com
+   CROMDB_CLIENT_SECRET=the client secret from Keycloak
+   ```
+
+   The issuer and the client ID come from the first server
+   (`CROMDB_CLIENT_ID` may name another client).
+3. Start it. Its log, and its page in the browser, show its key fingerprint
+   and the first server's, and say it waits for approval. Nobody can log in
+   there yet.
+4. On the first server, open the admin UI's Servers page as a server admin.
+   The second server is listed under Asking to join. Compare both
+   fingerprints with the second server's page, then Approve. A few seconds
+   later the second server opens for logins.
+
+The second server syncs with the first every 60 seconds
+(`syncIntervalSeconds`), making every call itself, so only the first has to
+be reachable from it. Both are listed on each one's Servers page, with how
+the last sync went.
+
+Remove a server from the deployment (Remove, on the Servers page of
+another server) only when it is gone for good: it is permanent, and a
+removed server can't join again. A server that is only offline syncs again
+when it is back. Whatever only a removed server held is lost unless a
+backup of it survives, and backups are kept on the server's own machine, so
+keep important data on a server that stays.
+
 ## Behind a proxy
 
 The server keeps an idle connection open for 65 seconds, longer than the 60
@@ -491,6 +542,33 @@ seconds most proxies and load balancers keep theirs. So the proxy always
 closes an idle connection first, and never sends a request on a connection
 the server is just closing. If your proxy keeps idle connections to the
 server longer than 65 seconds, lower its setting below that.
+
+Servers that sync send each other batches of changes of up to 32 MB, under
+`/api/v0/peer/`. Many proxies refuse request bodies over 1 MB unless told
+otherwise; the Servers page then says the proxy refused a request as too
+large (HTTP 413). Raise the limit for that path. In nginx:
+
+```nginx
+location /api/v0/peer/ {
+    client_max_body_size 33m;
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Caddy sets no limit unless you add one. If you did, keep it at 33 MB or
+more for that path:
+
+```
+db1.example.com {
+    request_body /api/v0/peer/* {
+        max_size 33MB
+    }
+    reverse_proxy 127.0.0.1:8080
+}
+```
 
 ## Without Compose
 
@@ -516,16 +594,17 @@ empty value counts as not set.
 
 | Variable | What | |
 | --- | --- | --- |
+| `CROMDB_JOIN` | The address of a server whose deployment this one joins, instead of starting a new one (see Servers that sync) | |
 | `CROMDB_SERVER_NAME` | The server's name, shown to people | needed |
 | `CROMDB_PUBLIC_URL` | Where people reach the server | needed |
 | `CROMDB_ALLOW_PLAIN_HTTP` | `yes` to allow an `http://` public URL or issuer that isn't on this machine | |
 | `CROMDB_TLS_CERT`, `CROMDB_TLS_KEY` | Certificate and key files for HTTPS in the server: both or neither | |
 | `CROMDB_TRUST_PROXY` | `yes` behind a reverse proxy; `no` if not set | |
-| `CROMDB_ISSUER` | The login provider's issuer URL | needed |
-| `CROMDB_CLIENT_ID` | The client at the provider | needed |
+| `CROMDB_ISSUER` | The login provider's issuer URL | needed, but not with `CROMDB_JOIN` |
+| `CROMDB_CLIENT_ID` | The client at the provider | needed, but not with `CROMDB_JOIN` |
 | `CROMDB_CLIENT_SECRET` | The client's secret | this or the next |
 | `CROMDB_CLIENT_SECRET_FILE` | A file holding the client's secret | |
-| `CROMDB_ADMIN_EMAIL` | The first server admin, invited at setup | needed |
+| `CROMDB_ADMIN_EMAIL` | The first server admin, invited at setup | needed, but not used with `CROMDB_JOIN` |
 | `TZ` | The time zone for the daily maintenance hour; UTC if not set. Read on every start | |
 | `CROMDB_RESTART_ON_EXIT` | `1` in the image: Restart is offered. Read on every start | |
 | `CROMDB_BACKUPS` | The backups folder: `/backups` in `compose.yaml`, where the `cromdb-backups` volume is. Without it, backups are off. Read on every start | |

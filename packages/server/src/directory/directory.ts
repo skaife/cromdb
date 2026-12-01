@@ -4,13 +4,15 @@
 //
 // Reads merge: a person whose document is in conflict is every authorized
 // version merged (merge.ts), not the engine's interim winner. Only the
-// directory's home server will resolve its conflicts (S5); every other
-// server merges as it reads. In S3 there is one server, so it is the home.
+// directory's home server resolves conflicts nobody edits, as housekeeping
+// after a sync (peers.ts); every other server merges as it reads. A change
+// made to a person in conflict, anywhere, is written over the merged
+// person and so resolves it too.
 
 import { randomUUID } from "node:crypto";
 import { DriverError, type DocumentData, type Driver } from "@cromdb/driver";
-import { normalizeEmail } from "../text.js";
-import { mergePeople } from "./merge.js";
+import { compareStrings, compareTimes, normalizeEmail } from "../text.js";
+import { mergePeople, mergeTwo } from "./merge.js";
 import { loginKey, personContent, readPerson, type Person } from "./person.js";
 
 /** The principal the server uses for its own databases and for sync. */
@@ -279,8 +281,7 @@ export class Directory {
             writers: SERVER_ONLY,
           });
         } else {
-          // The merged person resolves the conflict. Only the directory's
-          // home server does this (S5); in S3 every server is.
+          // The changed person, from the merged one, resolves the conflict.
           await this.#driver.call("conflicts.resolveWithContent", {
             ...this.#on,
             id: entry.documentId,
@@ -314,6 +315,73 @@ export class Directory {
       this.index.set(entry);
     }
     return entry;
+  }
+
+  /**
+   * Resolves every person in conflict with the merged person: the directory
+   * home's housekeeping. Returns how many. A person changed meanwhile is left
+   * for the next time.
+   */
+  resolveConflicts(now: Date): Promise<number> {
+    return this.#serial(async () => {
+      let resolved = 0;
+      for (const entry of this.index.all()) {
+        if (entry.conflictVersion === null) continue;
+        const person: Person = { ...entry.person, changedAt: now.toISOString(), changedOn: this.#serverId };
+        try {
+          await this.#driver.call("conflicts.resolveWithContent", {
+            ...this.#on,
+            id: entry.documentId,
+            conflictVersion: entry.conflictVersion,
+            ...personContent(person),
+            readers: SERVER_ONLY,
+            writers: SERVER_ONLY,
+          });
+          resolved++;
+        } catch (error) {
+          if (!(error instanceof DriverError && (error.code === "STALE_DOCUMENT" || error.code === "NOT_FOUND"))) throw error;
+        }
+        await this.#refresh(entry.documentId);
+      }
+      return resolved;
+    });
+  }
+
+  /**
+   * Merges invitations of one email made on two servers before either saw
+   * the other's: the older invitation stays, with the logins and the newest
+   * of each field of the others, and the others are removed. The directory
+   * home's housekeeping. Returns what was merged.
+   */
+  mergeDuplicateInvitations(now: Date): Promise<{ email: string; kept: string; removed: string }[]> {
+    return this.#serial(async () => {
+      const merged: { email: string; kept: string; removed: string }[] = [];
+      const byEmail = new Map<string, PersonEntry[]>();
+      for (const entry of this.index.all()) {
+        if (entry.person.status !== "invited") continue;
+        byEmail.set(entry.person.email, [...(byEmail.get(entry.person.email) ?? []), entry]);
+      }
+      for (const [email, entries] of byEmail) {
+        if (entries.length < 2) continue;
+        const [keep, ...others] = [...entries].sort(olderInvitation);
+        if (keep === undefined) continue;
+        // Each other's fields as if they were versions of the kept person.
+        const person = others.reduce((sum, other) => mergeTwo(sum, { ...other.person, personId: sum.personId, invitedBy: sum.invitedBy, invitedAt: sum.invitedAt }), keep.person);
+        try {
+          if (person !== keep.person) {
+            await this.#update(keep.person.personId, now, () => ({ ...person, invitedBy: keep.person.invitedBy, invitedAt: keep.person.invitedAt }));
+          }
+          for (const other of others) {
+            await this.#driver.call("documents.delete", { ...this.#on, id: other.documentId, ifVersion: other.conflictVersion ?? other.version });
+            this.index.delete(other.person.personId);
+            merged.push({ email, kept: keep.person.personId, removed: other.person.personId });
+          }
+        } catch (error) {
+          if (!(error instanceof DriverError && (error.code === "STALE_DOCUMENT" || error.code === "NOT_FOUND"))) throw error;
+        }
+      }
+      return merged;
+    });
   }
 
   /**
@@ -353,4 +421,9 @@ export class Directory {
     });
     return { entry, invited: false, enabled, changed: entry !== match };
   }
+}
+
+/** The older invitation first: by invitedAt, then by person ID. */
+export function olderInvitation(a: PersonEntry, b: PersonEntry): number {
+  return compareTimes(a.person.invitedAt, b.person.invitedAt) || compareStrings(a.person.personId, b.person.personId);
 }

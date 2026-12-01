@@ -27,6 +27,7 @@ export interface Form {
   readonly maintenanceTimeZone: string;
   readonly serverDbPurgeAfterDays: string;
   readonly backupKeep: string;
+  readonly syncIntervalSeconds: string;
   readonly updateCheck: boolean;
 }
 
@@ -53,6 +54,7 @@ export function formOf(settings: ServerSettings): Form {
     maintenanceTimeZone: settings.maintenanceTimeZone ?? "",
     serverDbPurgeAfterDays: String(settings.serverDbPurgeAfterDays),
     backupKeep: String(settings.backupKeep),
+    syncIntervalSeconds: String(settings.syncIntervalSeconds),
     updateCheck: settings.updateCheck,
   };
 }
@@ -83,6 +85,7 @@ export function settingsOf(form: Form, saved: ServerSettings): ServerSettings {
     serverDbPurgeAfterDays: whole(form.serverDbPurgeAfterDays),
     updateCheck: form.updateCheck,
     backupKeep: whole(form.backupKeep),
+    syncIntervalSeconds: whole(form.syncIntervalSeconds),
   };
 }
 
@@ -97,6 +100,7 @@ export function formProblems(form: Form): ReadonlyMap<FieldName, string> {
   range("sessionMaxDays", form.sessionMaxDays, 1, 365);
   range("serverDbPurgeAfterDays", form.serverDbPurgeAfterDays, 1, 3650);
   range("backupKeep", form.backupKeep, 1, 365);
+  range("syncIntervalSeconds", form.syncIntervalSeconds, 10, 3600);
   if (form.serverName.trim() === "") problems.set("serverName", "Give the server a name.");
   if (form.https === "server") {
     if (form.certFile.trim() === "") problems.set("certFile", "Give the certificate file's path on the server.");
@@ -119,6 +123,7 @@ export function fieldOfPath(path: unknown): FieldName | undefined {
     case "/maintenanceTimeZone":
     case "/serverDbPurgeAfterDays":
     case "/backupKeep":
+    case "/syncIntervalSeconds":
     case "/updateCheck":
       return path.slice(1) as FieldName;
     case "/tls":
@@ -149,6 +154,7 @@ export const FIELD_SETTINGS: Readonly<Record<FieldName, readonly SettingKey[]>> 
   maintenanceTimeZone: ["maintenanceTimeZone"],
   serverDbPurgeAfterDays: ["serverDbPurgeAfterDays"],
   backupKeep: ["backupKeep"],
+  syncIntervalSeconds: ["syncIntervalSeconds"],
   updateCheck: ["updateCheck"],
 };
 

@@ -1,5 +1,5 @@
-// The whole page: who is logged in decides what shows. Logged out: the
-// sign-in screen. Logged in: the menu, the header and the screens. A session
+// The whole page: who is logged in decides what shows. A server waiting to
+// join a deployment: its waiting screen. Logged out: the sign-in screen. Logged in: the menu, the header and the screens. A session
 // that ends while the page is open shows a dialog over it.
 
 import { useCallback, useEffect, useState } from "react";
@@ -15,13 +15,19 @@ import { ServerSettingsPage } from "../screens/server/ServerSettingsPage.tsx";
 import { ServersPage } from "../screens/server/ServersPage.tsx";
 import { StatusPage } from "../screens/server/StatusPage.tsx";
 import { errorMessage } from "./format.ts";
+import { JoiningScreen } from "./Joining.tsx";
 import { NotFoundPage, ServerAdminsOnly } from "./Placeholders.tsx";
 import { SessionEndedDialog } from "./SessionEndedDialog.tsx";
 import { Shell } from "./Shell.tsx";
 import { MeContext, RefreshMeContext, type Me } from "./session.ts";
 import { SignIn } from "./SignIn.tsx";
 
-type State = { readonly kind: "loading" } | { readonly kind: "signedOut" } | { readonly kind: "failed"; readonly message: string } | { readonly kind: "signedIn"; readonly me: Me };
+type State =
+  | { readonly kind: "loading" }
+  | { readonly kind: "signedOut" }
+  | { readonly kind: "joining" }
+  | { readonly kind: "failed"; readonly message: string }
+  | { readonly kind: "signedIn"; readonly me: Me };
 
 export function App() {
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -38,7 +44,13 @@ export function App() {
       },
       (error: unknown) => {
         if (!live) return;
-        setState(error instanceof ApiError && error.code === "UNAUTHENTICATED" ? { kind: "signedOut" } : { kind: "failed", message: errorMessage(error) });
+        setState(
+          error instanceof ApiError && error.code === "UNAUTHENTICATED"
+            ? { kind: "signedOut" }
+            : error instanceof ApiError && error.code === "JOINING"
+              ? { kind: "joining" }
+              : { kind: "failed", message: errorMessage(error) },
+        );
       },
     );
     return () => {
@@ -80,6 +92,8 @@ export function App() {
       );
     case "signedOut":
       return <SignIn />;
+    case "joining":
+      return <JoiningScreen />;
     case "signedIn":
       return (
         <MeContext.Provider value={state.me}>

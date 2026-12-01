@@ -315,6 +315,8 @@ export const ServerSettings: Schema = object({
   updateCheck: boolean,
   /** How many finished backup sets to keep, 1 to 365. */
   backupKeep: integer,
+  /** How often, in seconds, this server syncs over each link it runs with another server, 10 to 3600. */
+  syncIntervalSeconds: integer,
 });
 
 export const ServerSettingsChange: Schema = object(
@@ -591,6 +593,212 @@ export const ServerStatus: Schema = object({
   }),
 });
 
+// ---------------------------------------------------------------------------
+// Other servers: the routes they call (/api/v0/peer/), and the Servers page
+
+/** What the engine makes and reads as it is (a hello, a batch, a ticket): any JSON object, passed on unchanged. */
+export const EngineJson: Schema = { type: "object", description: "the engine's own JSON, passed on unchanged" };
+
+const levels: Schema = object({ min: integer, max: integer });
+const shortText: Schema = { type: "string", minLength: 1, maxLength: 2048 };
+const nonce: Schema = { type: "string", minLength: 16, maxLength: 64 };
+
+/** What anyone may learn of a server before asking to join its deployment. */
+export const PeerInfo: Schema = object({
+  serverId: string,
+  serverName: string,
+  publicUrl: string,
+  /** Its key's fingerprint, to compare with what a server admin sees on it. */
+  fingerprint: string,
+  version: string,
+  /** The database levels its driver serves. */
+  levels,
+  /** The login provider its deployment uses: a joining server uses the same. */
+  issuer: string,
+  clientId: string,
+});
+
+const JoinPayload: Schema = object({
+  serverId: shortText,
+  name: shortText,
+  publicUrl: shortText,
+  /** Ed25519, base64url of the DER (SPKI). */
+  publicKey: shortText,
+  version: shortText,
+  levels,
+  issuer: shortText,
+  at: timestamp,
+  nonce,
+});
+
+/** A join request: the payload signed with the key it carries. */
+export const JoinRequestBody: Schema = object({ payload: JoinPayload, signature: shortText });
+
+export const JoinAccepted: Schema = object({
+  requestId: string,
+  expiresAt: timestamp,
+  /** The server asked: its ID, name, address and key fingerprint, for the joining server's screen. */
+  serverId: string,
+  name: string,
+  publicUrl: string,
+  fingerprint: string,
+});
+
+/** A joining server's question: how its request stands, signed with its key. */
+export const JoinStatusRequest: Schema = object({ payload: object({ requestId: shortText, serverId: shortText, at: timestamp, nonce }), signature: shortText });
+
+export const Approval: Schema = object({
+  deploymentId: string,
+  directoryDatabaseId: string,
+  /** The ticket for the joining server's replica of the directory: single use. */
+  ticket: EngineJson,
+  linkId: string,
+  /** The token for its link to the server that approved it. */
+  token: string,
+  peer: object({ serverId: string, name: string, publicUrl: string, publicKey: string }),
+});
+
+export const JoinStatus: Schema = object({ state: { enum: ["pending", "approved", "refused"] }, reason: string, approval: Approval }, ["state"]);
+
+/** A server's request for a token for a link it runs to the server asked, signed with its key. */
+export const TokenRequest: Schema = object({ payload: object({ serverId: shortText, peer: shortText, at: timestamp, nonce }), signature: shortText });
+
+export const LinkToken: Schema = object({ linkId: string, token: string });
+
+export const PeerStatus: Schema = object({ serverId: string, deploymentId: string, version: string, levels });
+
+export const SyncHello: Schema = object({ hello: EngineJson });
+export const ExportRequest: Schema = object({ since: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 1000 } });
+export const SyncBatch: Schema = object({ batch: EngineJson });
+export const PositionRequest: Schema = object({ sourceInstanceId: shortText });
+export const SyncPosition: Schema = object({ since: integer });
+export const SyncApplied: Schema = object({ applied: integer, skipped: integer, toSeq: integer, hasMore: boolean });
+
+/** How the rounds over a link this server runs went, since it started. */
+export const LinkSync: Schema = object({
+  lastAttemptAt: { type: ["string", "null"], format: "date-time" },
+  lastSuccessAt: { type: ["string", "null"], format: "date-time" },
+  /** Whether the last round reached the other server; null before the first. */
+  reachable: { type: ["boolean", "null"] },
+  /** Since when reachable has been as it is. */
+  since: { type: ["string", "null"], format: "date-time" },
+  /**
+   * Why the last round failed: failure "unreachable", "refused" (code
+   * says why), "revoked" (the other server revoked the link, or this one
+   * was removed), "tooLarge" (a proxy refused a body), "notApi", "engine"
+   * (the database refused: code), or "fault".
+   */
+  error: { oneOf: [{ type: "null" }, object({ failure: string, code: nullableString, message: string })] },
+  /** Changes moved by the last round. */
+  received: integer,
+  sent: integer,
+  running: boolean,
+});
+
+export const ServerLink: Schema = object({
+  linkId: string,
+  /** The server that makes every call, and the server it calls. */
+  runner: string,
+  peer: string,
+  status: { enum: ["active", "revoked"] },
+  createdAt: timestamp,
+  /** This server runs it, so it can be synced from here. */
+  runHere: boolean,
+  /** The address this server calls is plain http:// off this machine: not encrypted. Only when runHere. */
+  plainHttp: boolean,
+  /** Only when runHere: null before the first round since this server started. */
+  sync: { oneOf: [{ type: "null" }, LinkSync] },
+  /**
+   * Only when the other server runs it: when it last called this server
+   * over it since this server started, and how many changes this server
+   * applied from it in that round; null before the first call.
+   */
+  served: { oneOf: [{ type: "null" }, object({ lastAt: timestamp, received: integer })] },
+});
+
+const Removal: Schema = object({ at: timestamp, by: string, on: string });
+
+export const ServerEntry: Schema = object({
+  serverId: string,
+  name: string,
+  publicUrl: string,
+  fingerprint: string,
+  version: string,
+  /** Its version isn't this server's: an upgrade is due somewhere. */
+  versionDiffers: boolean,
+  joinedAt: timestamp,
+  approvedBy: string,
+  removed: { oneOf: [{ type: "null" }, Removal] },
+  self: boolean,
+  /** It is the directory's home (or claims it, while a takeover is pending). */
+  directoryHome: boolean,
+  /** The links between this server and that one, either way. */
+  links: { type: "array", items: ServerLink },
+});
+
+export const PendingJoin: Schema = object({
+  requestId: string,
+  serverId: string,
+  name: string,
+  publicUrl: string,
+  /** Where the request came from. */
+  address: string,
+  version: string,
+  versionDiffers: boolean,
+  fingerprint: string,
+  receivedAt: timestamp,
+  expiresAt: timestamp,
+});
+
+export const DirectoryHome: Schema = object({
+  /** The home's serverId, as the merged record says. */
+  home: string,
+  generation: integer,
+  kind: { enum: ["start", "move", "takeover", "confirm"] },
+  at: timestamp,
+  /**
+   * Where this server stands: "home"; "pending" (it took the home over and
+   * waits for every other server to acknowledge it, see waitingFor);
+   * "elsewhere"; "lost" (its takeover lost to another server's).
+   */
+  state: { enum: ["home", "pending", "elsewhere", "lost"] },
+  /** While pending: the servers that haven't acknowledged the takeover yet. */
+  waitingFor: { type: "array", items: string },
+  /** The home's server was removed: another server may take the home over. */
+  homeRemoved: boolean,
+});
+
+export const ServersView: Schema = object({
+  serverId: string,
+  fingerprint: string,
+  /** This server was removed from the deployment: it no longer syncs. */
+  removed: boolean,
+  /** null only before the directory has its deployment record. */
+  directoryHome: { oneOf: [{ type: "null" }, DirectoryHome] },
+  servers: { type: "array", items: ServerEntry },
+  joinRequests: { type: "array", items: PendingJoin },
+  syncIntervalSeconds: integer,
+});
+
+export const LinkRequest: Schema = object({ address: { type: "string", minLength: 1, maxLength: 2048 } }, []);
+export const ServerRemoved: Schema = object({
+  server: ServerEntry,
+  /** It was the directory's home: offer to take that over here. */
+  directoryHome: boolean,
+});
+export const HomeMove: Schema = object({ serverId: shortText });
+
+/** What a server waiting to join a deployment shows, to anyone. */
+export const Joining: Schema = object({
+  /** asking: sending its request; waiting: for a server admin there; refused; approved: finishing. */
+  state: { enum: ["asking", "waiting", "refused", "approved"] },
+  since: timestamp,
+  server: object({ name: string, publicUrl: string, fingerprint: string }),
+  joining: object({ address: string, serverId: nullableString, name: nullableString, publicUrl: nullableString, fingerprint: nullableString }),
+  reason: nullableString,
+  lastError: nullableString,
+});
+
 /** Names for openapi.json's components.schemas. */
 export const NAMED_SCHEMAS: Readonly<Record<string, Schema>> = {
   Error: ErrorBody,
@@ -651,10 +859,35 @@ export const NAMED_SCHEMAS: Readonly<Record<string, Schema>> = {
   SkippedDatabase,
   BackupList,
   ServerStatus,
+  PeerInfo,
+  JoinRequestBody,
+  JoinAccepted,
+  JoinStatusRequest,
+  Approval,
+  JoinStatus,
+  TokenRequest,
+  LinkToken,
+  PeerStatus,
+  SyncHello,
+  ExportRequest,
+  SyncBatch,
+  PositionRequest,
+  SyncPosition,
+  SyncApplied,
+  LinkSync,
+  ServerLink,
+  ServerEntry,
+  PendingJoin,
+  DirectoryHome,
+  ServersView,
+  LinkRequest,
+  ServerRemoved,
+  HomeMove,
+  Joining,
 };
 
 /** Schemas open on purpose: user data, which any JSON object fits. */
-export const OPEN_SCHEMAS: readonly Schema[] = [Content, FieldTypes, (FindFilter["properties"] as Readonly<Record<string, Schema>>)["where"] as Schema];
+export const OPEN_SCHEMAS: readonly Schema[] = [EngineJson, Content, FieldTypes, (FindFilter["properties"] as Readonly<Record<string, Schema>>)["where"] as Schema];
 
 /** Query parameters: each one optional, as text. */
 export const peopleQuery: Record<string, Schema> = {
@@ -696,8 +929,22 @@ export const ERROR_STATUS = {
   IF_MATCH_REQUIRED: 428,
   INTERNAL: 500,
   DATABASE_RESTORING: 503,
+  JOINING: 503,
+  PEER_UNAUTHENTICATED: 401,
+  PEER_REVOKED: 401,
+  RATE_LIMITED: 429,
+  JOIN_REFUSED: 409,
+  SYNC_REFUSED: 409,
+  NOT_RUNNER: 409,
+  NOT_HOME: 409,
+  HOME_NOT_REMOVED: 409,
+  SERVER_REMOVED: 409,
+  NOT_ALLOWED: 409,
+  LINK_EXISTS: 409,
+  PEER_UNREACHABLE: 502,
+  PEER_FAILED: 502,
 } as const;
 
 /** The seconds a client is asked to wait before trying again (Retry-After), by code. */
-export const RETRY_AFTER: Partial<Record<ErrorCode, number>> = { DATABASE_RESTORING: 1 };
+export const RETRY_AFTER: Partial<Record<ErrorCode, number>> = { DATABASE_RESTORING: 1, JOINING: 5 };
 export type ErrorCode = keyof typeof ERROR_STATUS;
