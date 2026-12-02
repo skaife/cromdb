@@ -90,3 +90,63 @@ test("a second server joins once a server admin approves it, comparing fingerpri
   await checkScreen(page, info, "servers", watched);
   await second.context().close();
 });
+
+test("a database of the first server is added to the second, whose copy follows its home", async ({ page, browser }, info) => {
+  // A database of its own, so the other tests' counts of the first server's databases stay as they are.
+  const NAME = "Shared notes";
+  await logIn(page, "ada");
+  await page.evaluate(async (name) => {
+    const list = (await (await fetch("/api/v0/databases")).json()) as { databases: { name: string }[] };
+    if (!list.databases.some((database) => database.name === name)) {
+      await fetch("/api/v0/databases", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) });
+    }
+  }, NAME);
+  const second = await secondPage(browser);
+  const watched = await watch(second);
+  await logInSecond(second);
+  // The second server syncs now, so its catalog has the new database.
+  await second.evaluate(async () => {
+    const servers = (await (await fetch("/api/v0/server/servers")).json()) as { servers: { serverId: string; self: boolean }[] };
+    const first = servers.servers.find((server) => !server.self);
+    if (first !== undefined) await fetch(`/api/v0/server/servers/${first.serverId}/sync`, { method: "POST" });
+  });
+  await second.reload();
+  const table = second.getByRole("table");
+  const row = table.getByRole("row").filter({ has: second.getByText(NAME, { exact: true }) });
+  await expect(row).toBeVisible();
+  const add = row.getByRole("button", { name: `Add to this server: ${NAME}` });
+  if (await add.isVisible()) {
+    await expect(row).toContainText("Elsewhere: dev-server");
+    await checkScreen(second, info, "databases-elsewhere", watched);
+    await add.click();
+    const dialog = second.getByRole("alertdialog", { name: `Add "${NAME}" to this server?` });
+    await dialog.getByRole("button", { name: "Add" }).click();
+    await expect(second.getByRole("status").filter({ hasText: `Added "${NAME}" to this server.` })).toBeVisible();
+  }
+  await expect(row).toContainText("Here");
+  await checkScreen(second, info, "databases-here", watched);
+  await row.getByRole("link", { name: NAME }).click();
+  await second.getByRole("link", { name: "Replicas" }).click();
+  await expect(second.getByText(/^Home: dev-server/)).toBeVisible();
+  await expect(second.getByRole("heading", { name: "Servers", level: 3 })).toBeVisible();
+  // Each replica named after the server that holds it.
+  await expect(second.getByRole("table", { name: "The replicas" }).getByRole("row").filter({ hasText: "on dev-server" })).toHaveCount(1);
+  // The home keeps its copy: no Remove for it, and no raw Retire for a copy another server holds.
+  await expect(second.getByText("The home: to remove it from dev-server, move the home to another server first.")).toBeVisible();
+  await expect(second.getByRole("button", { name: "Remove from dev-server…" })).toHaveCount(0);
+  const homeCopy = second.getByRole("table", { name: "The replicas" }).getByRole("row").filter({ hasText: "on dev-server" });
+  await expect(homeCopy).toContainText("dev-server's copy, the home's");
+  await expect(homeCopy.getByRole("button")).toHaveCount(0);
+  await checkScreen(second, info, "replicas-second", watched);
+  await second.getByRole("link", { name: "Access" }).click();
+  await expect(second.getByText(/Access lists are changed only on the database's home server/)).toBeVisible();
+  // Read-only: nothing to tick, add, save or discard.
+  const grid = second.getByRole("table", { name: /who may do what/i });
+  await expect(grid.getByRole("checkbox").first()).toBeDisabled();
+  for (const box of await grid.getByRole("checkbox").all()) await expect(box).toBeDisabled();
+  await expect(second.getByRole("button", { name: "Save access" })).toHaveCount(0);
+  await expect(second.getByRole("button", { name: "Discard changes" })).toHaveCount(0);
+  await expect(second.getByText(/^Add person:/)).toHaveCount(0);
+  await checkScreen(second, info, "access-second", watched);
+  await second.context().close();
+});

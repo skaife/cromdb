@@ -4,13 +4,13 @@
 // server that is joining, which anyone may see.
 
 import { fingerprint } from "../peers/keys.js";
-import type { JoinRequest } from "../peers/peers.js";
-import type { LinkRecord, ServerRecord } from "../directory/servers.js";
+import type { JoinRequest, LinkStatus } from "../peers/peers.js";
+import type { CatalogRecord, LinkRecord, ServerRecord } from "../directory/servers.js";
 import { isPlainHttpOffMachine } from "../settings.js";
 import { ApiError } from "./errors.js";
 import { peerErrors } from "./peer-routes.js";
 import type { Context, ResponseDoc, Route } from "./route.js";
-import { ErrorBody, HomeMove, Joining, LinkRequest, LinkSync, ServerRemoved, ServersView } from "./schemas.js";
+import { AddDatabase, CatalogEntry, CatalogList, DatabaseAdded, ErrorBody, HomeMove, Joining, LinkRequest, LinkSync, ServerRemoved, ServersView } from "./schemas.js";
 
 const json = (description: string, schema: ResponseDoc["json"]): ResponseDoc => ({ description, json: schema });
 
@@ -20,7 +20,7 @@ function actor(context: Context): string {
 }
 
 function linkJson(context: Context, link: LinkRecord) {
-  const { peers } = context.services;
+  const { peers, deployment } = context.services;
   const run = link.runner === peers.serverId ? peers.runLinks().find((entry) => entry.linkId === link.linkId) : undefined;
   const sync = run === undefined ? undefined : peers.linkStatus(link.linkId);
   const served = link.peer === peers.serverId ? peers.servedStatus(link.linkId) : undefined;
@@ -44,6 +44,7 @@ function linkJson(context: Context, link: LinkRecord) {
             received: sync.received,
             sent: sync.sent,
             running: sync.running,
+            databases: sync.databases.map((entry) => ({ ...entry, name: deployment.catalogEntry(entry.databaseId)?.name ?? entry.databaseId })),
           },
     served: served === undefined ? null : { lastAt: served.lastAt, received: served.received },
   };
@@ -114,7 +115,33 @@ async function serversView(context: Context) {
   };
 }
 
+function syncJson(context: Context, status: LinkStatus) {
+  const { linkId: _l, peer: _p, databases, ...sync } = status;
+  return { ...sync, databases: databases.map((entry) => ({ ...entry, name: context.services.deployment.catalogEntry(entry.databaseId)?.name ?? entry.databaseId })) };
+}
+
+function catalogJson(context: Context, entry: CatalogRecord) {
+  const { peers, deployment } = context.services;
+  return {
+    databaseId: entry.databaseId,
+    name: entry.name,
+    createdAt: entry.createdAt,
+    createdBy: entry.createdBy,
+    here: context.services.databases.get(entry.databaseId)?.status === "open",
+    home: peers.homeView(entry.databaseId),
+    holders: deployment.holders(entry.databaseId).map((server) => ({ serverId: server.serverId, name: server.name, publicUrl: server.publicUrl, instanceId: server.holds[entry.databaseId] as string })),
+  };
+}
+
+function catalogEntry(context: Context): CatalogRecord {
+  const id = context.params["catalogId"] ?? "";
+  const entry = context.services.deployment.catalogEntry(id);
+  if (entry === undefined) throw new ApiError("NOT_FOUND", `There is no database ${id} in the deployment`);
+  return entry;
+}
+
 const notFound = (what: string) => json(`NOT_FOUND: no such ${what}.`, ErrorBody);
+const catalogId = { catalogId: "The database's ID" };
 const serverId = { serverId: "The server's ID" };
 
 export const SERVERS_ROUTES: readonly Route[] = [
@@ -192,8 +219,7 @@ export const SERVERS_ROUTES: readonly Route[] = [
     handler: (context) =>
       peerErrors(async () => {
         const status = await context.services.peers.syncNow(context.params["serverId"] ?? "");
-        const { linkId: _l, peer: _p, ...sync } = status;
-        return { status: 200, json: sync };
+        return { status: 200, json: syncJson(context, status) };
       }),
   },
   {
@@ -216,8 +242,7 @@ export const SERVERS_ROUTES: readonly Route[] = [
       peerErrors(async () => {
         const address = (context.body as { address?: string }).address;
         const status = await context.services.peers.linkTo(context.params["serverId"] ?? "", address?.trim().replace(/\/+$/, ""), actor(context));
-        const { linkId: _l, peer: _p, ...sync } = status;
-        return { status: 200, json: sync };
+        return { status: 200, json: syncJson(context, status) };
       }),
   },
   {
@@ -251,8 +276,8 @@ export const SERVERS_ROUTES: readonly Route[] = [
     },
     handler: (context) =>
       peerErrors(async () => {
-        const { server, directoryHome } = await context.services.peers.removeServer(context.params["serverId"] ?? "", actor(context));
-        return { status: 200, json: { server: serverJson(context, server), directoryHome } };
+        const { server, directoryHome, databases } = await context.services.peers.removeServer(context.params["serverId"] ?? "", actor(context));
+        return { status: 200, json: { server: serverJson(context, server), directoryHome, databases: databases.map((entry) => ({ ...entry, holders: [...entry.holders] })) } };
       }),
   },
   {
@@ -308,6 +333,153 @@ export const SERVERS_ROUTES: readonly Route[] = [
       peerErrors(async () => {
         await context.services.peers.confirmDirectoryHomeNow(actor(context));
         return { status: 200, json: await serversView(context) };
+      }),
+  },
+  {
+    method: "get",
+    path: "/api/v0/server/databases",
+    operationId: "listCatalog",
+    summary: "Every database of the deployment, from the catalog: whether this server holds it, its home, and the servers that hold it.",
+    tag: "administration",
+    auth: "serverAdmin",
+    responses: { 200: json("The catalog, by name.", CatalogList) },
+    handler: (context) => ({
+      status: 200,
+      json: {
+        databases: context.services.deployment
+          .catalog()
+          .filter((entry) => context.services.peers.homeView(entry.databaseId) !== undefined)
+          .sort((a, b) => a.name.localeCompare(b.name) || (a.databaseId < b.databaseId ? -1 : 1))
+          .map((entry) => catalogJson(context, entry)),
+      },
+    }),
+  },
+  {
+    method: "post",
+    path: "/api/v0/server/databases/{catalogId}/add",
+    operationId: "addDatabaseToServer",
+    summary:
+      "Adds a database this server holds to another server: a ticket for its replica, sent at once over a link this server runs to it, or kept until that server's next round over its link to this one. LINK_NEEDED when neither runs a link to the other.",
+    tag: "administration",
+    auth: "serverAdmin",
+    pathParams: catalogId,
+    body: AddDatabase,
+    responses: {
+      200: json("Added: delivered, or waiting for that server to collect it.", DatabaseAdded),
+      404: notFound("database held here, or server"),
+      409: json("LINK_NEEDED: no link between the two servers (details.serverId); link them, then add. ALREADY_HELD: it holds the database already. SERVER_REMOVED: it was removed.", ErrorBody),
+      502: json("PEER_UNREACHABLE or PEER_FAILED: the ticket couldn't be delivered.", ErrorBody),
+    },
+    handler: (context) =>
+      peerErrors(async () => {
+        const entry = catalogEntry(context);
+        const delivery = await context.services.peers.addToServer(entry.databaseId, (context.body as { serverId: string }).serverId, actor(context));
+        return { status: 200, json: { delivery } };
+      }),
+  },
+  {
+    method: "post",
+    path: "/api/v0/server/databases/{catalogId}/add-here",
+    operationId: "addDatabaseHere",
+    summary: "Adds a database other servers hold to this one: asks a holder this server runs a link to for a ticket, makes the replica, and syncs it.",
+    tag: "administration",
+    auth: "serverAdmin",
+    pathParams: catalogId,
+    responses: {
+      200: json("Added; the database as the catalog shows it.", CatalogEntry),
+      404: notFound("database in the deployment"),
+      409: json("LINK_NEEDED: this server runs no link to a server that holds it (details.serverId: one that does). ALREADY_HELD: it is here already.", ErrorBody),
+      502: json("PEER_UNREACHABLE or PEER_FAILED: the holder couldn't be asked.", ErrorBody),
+    },
+    handler: (context) =>
+      peerErrors(async () => {
+        const entry = catalogEntry(context);
+        await context.services.peers.addHere(entry.databaseId, actor(context));
+        return { status: 200, json: catalogJson(context, entry) };
+      }),
+  },
+  {
+    method: "post",
+    path: "/api/v0/server/databases/{catalogId}/remove",
+    operationId: "removeDatabaseFromServer",
+    summary:
+      "Removes a database from another server that holds it: its replica is retired here, and that server takes the database off (its file kept 30 days) once the retirement reaches it. A server's own copy is removed from another holder.",
+    tag: "administration",
+    auth: "serverAdmin",
+    pathParams: catalogId,
+    body: AddDatabase,
+    responses: {
+      200: json("Removed; the database as the catalog shows it.", CatalogEntry),
+      404: notFound("database held here, or server holding it"),
+      409: json("NOT_ALLOWED: it is this server (remove it from another holder), it is the database's home (details.home; move the home first), or the database refused (details.code).", ErrorBody),
+    },
+    handler: (context) =>
+      peerErrors(async () => {
+        const entry = catalogEntry(context);
+        await context.services.peers.removeFromServer(entry.databaseId, (context.body as { serverId: string }).serverId, actor(context));
+        return { status: 200, json: catalogJson(context, entry) };
+      }),
+  },
+  {
+    method: "post",
+    path: "/api/v0/server/databases/{catalogId}/home/move",
+    operationId: "moveDatabaseHome",
+    summary: "Moves a database's home to another server that holds it. Only on the home, which stops changing its access lists and name at once.",
+    tag: "administration",
+    auth: "serverAdmin",
+    pathParams: catalogId,
+    body: HomeMove,
+    responses: {
+      200: json("Moved; the database as the catalog shows it.", CatalogEntry),
+      404: notFound("database or server"),
+      409: json("NOT_HOME: this server isn't its home. NOT_ALLOWED: that server doesn't hold it, or is this one. SERVER_REMOVED: it was removed.", ErrorBody),
+    },
+    handler: (context) =>
+      peerErrors(async () => {
+        const entry = catalogEntry(context);
+        await context.services.peers.moveHome(entry.databaseId, (context.body as { serverId: string }).serverId, actor(context));
+        return { status: 200, json: catalogJson(context, entry) };
+      }),
+  },
+  {
+    method: "post",
+    path: "/api/v0/server/databases/{catalogId}/home/take-over",
+    operationId: "takeOverDatabaseHome",
+    summary:
+      "Makes this server a database's home, only after its home's server was removed, and only on a server that holds it. Pending until every other server that holds it acknowledges it; of two takeovers at once, the earlier wins on every server.",
+    tag: "administration",
+    auth: "serverAdmin",
+    pathParams: catalogId,
+    responses: {
+      200: json("Taken over, pending; the database as the catalog shows it.", CatalogEntry),
+      404: notFound("database"),
+      409: json("HOME_NOT_REMOVED: its home's server wasn't removed. NOT_ALLOWED: this server is its home already, or doesn't hold it. SERVER_REMOVED: this server was removed.", ErrorBody),
+    },
+    handler: (context) =>
+      peerErrors(async () => {
+        const entry = catalogEntry(context);
+        await context.services.peers.takeOverHome(entry.databaseId, actor(context));
+        return { status: 200, json: catalogJson(context, entry) };
+      }),
+  },
+  {
+    method: "post",
+    path: "/api/v0/server/databases/{catalogId}/home/confirm",
+    operationId: "confirmDatabaseHome",
+    summary: "Ends a pending takeover of a database's home at once, without the servers it still waits for: a server admin's override, logged.",
+    tag: "administration",
+    auth: "serverAdmin",
+    pathParams: catalogId,
+    responses: {
+      200: json("This server is the home; the database as the catalog shows it.", CatalogEntry),
+      404: notFound("database"),
+      409: json("NOT_ALLOWED: this server isn't waiting to become its home.", ErrorBody),
+    },
+    handler: (context) =>
+      peerErrors(async () => {
+        const entry = catalogEntry(context);
+        await context.services.peers.confirmHomeNow(entry.databaseId, actor(context));
+        return { status: 200, json: catalogJson(context, entry) };
       }),
   },
 ];

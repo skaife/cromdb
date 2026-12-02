@@ -74,6 +74,7 @@ export interface Schemas {
     createdBy: string;
     access: Schemas["Access"];
     state: "ok" | "stale" | "backup" | "rewound" | "retired";
+    home: null | Schemas["DatabaseHome"];
   };
   UnavailableDatabase: {
     databaseId: string;
@@ -115,6 +116,10 @@ export interface Schemas {
     knownThrough?: number;
     status: "active" | "retired";
     introducedBy?: string;
+    heldBy?: {
+      serverId: string;
+      name: string;
+    };
   };
   ReplicaList: {
     replicas: Schemas["Replica"][];
@@ -622,6 +627,17 @@ export interface Schemas {
     received: number;
     sent: number;
     running: boolean;
+    databases: ({
+      databaseId: string;
+      name: string;
+      error: null | {
+        failure: string;
+        code: string | null;
+        message: string;
+      };
+      received: number;
+      sent: number;
+    })[];
   };
   ServerLink: {
     linkId: string;
@@ -691,6 +707,68 @@ export interface Schemas {
   ServerRemoved: {
     server: Schemas["ServerEntry"];
     directoryHome: boolean;
+    databases: ({
+      databaseId: string;
+      name: string;
+      heldHere: boolean;
+      holders: string[];
+    })[];
+  };
+  CatalogEntry: {
+    databaseId: string;
+    name: string;
+    createdAt: string;
+    createdBy: string;
+    here: boolean;
+    home: Schemas["DatabaseHome"];
+    holders: ({
+      serverId: string;
+      name: string;
+      publicUrl: string;
+      instanceId: string;
+    })[];
+  };
+  CatalogList: {
+    databases: Schemas["CatalogEntry"][];
+  };
+  AddDatabase: {
+    serverId: string;
+  };
+  DatabaseAdded: {
+    delivery: "delivered" | "collect";
+  };
+  TicketDelivery: {
+    databaseId: string;
+    ticket: {
+      [key: string]: unknown;
+    };
+  };
+  TicketRequest: {
+    databaseId: string;
+  };
+  TicketAnswer: {
+    ticket: {
+      [key: string]: unknown;
+    };
+  };
+  TicketList: {
+    tickets: ({
+      databaseId: string;
+      ticket: {
+        [key: string]: unknown;
+      };
+    })[];
+  };
+  DatabaseHome: {
+    serverId: string;
+    name: string;
+    publicUrl: string | null;
+    here: boolean;
+    state: "home" | "pending" | "elsewhere" | "lost";
+    kind: "start" | "move" | "takeover" | "confirm";
+    generation: number;
+    removed: boolean;
+    waitingFor: string[];
   };
   HomeMove: {
     serverId: string;
@@ -751,6 +829,13 @@ export const OPERATIONS = {
   moveDirectoryHome: { method: "POST", path: "/api/v0/server/directory-home/move", ifMatch: false },
   takeOverDirectoryHome: { method: "POST", path: "/api/v0/server/directory-home/take-over", ifMatch: false },
   confirmDirectoryHome: { method: "POST", path: "/api/v0/server/directory-home/confirm", ifMatch: false },
+  listCatalog: { method: "GET", path: "/api/v0/server/databases", ifMatch: false },
+  addDatabaseToServer: { method: "POST", path: "/api/v0/server/databases/{catalogId}/add", ifMatch: false },
+  addDatabaseHere: { method: "POST", path: "/api/v0/server/databases/{catalogId}/add-here", ifMatch: false },
+  removeDatabaseFromServer: { method: "POST", path: "/api/v0/server/databases/{catalogId}/remove", ifMatch: false },
+  moveDatabaseHome: { method: "POST", path: "/api/v0/server/databases/{catalogId}/home/move", ifMatch: false },
+  takeOverDatabaseHome: { method: "POST", path: "/api/v0/server/databases/{catalogId}/home/take-over", ifMatch: false },
+  confirmDatabaseHome: { method: "POST", path: "/api/v0/server/databases/{catalogId}/home/confirm", ifMatch: false },
   listDatabases: { method: "GET", path: "/api/v0/databases", ifMatch: false },
   createDatabase: { method: "POST", path: "/api/v0/databases", ifMatch: false },
   getDatabase: { method: "GET", path: "/api/v0/databases/{databaseId}", ifMatch: false },
@@ -785,6 +870,9 @@ export const OPERATIONS = {
   peerExport: { method: "POST", path: "/api/v0/peer/sync/{databaseId}/export", ifMatch: false },
   peerPosition: { method: "POST", path: "/api/v0/peer/sync/{databaseId}/position", ifMatch: false },
   peerApply: { method: "POST", path: "/api/v0/peer/sync/{databaseId}/apply", ifMatch: false },
+  peerDeliverTicket: { method: "POST", path: "/api/v0/peer/tickets/deliver", ifMatch: false },
+  peerTickets: { method: "GET", path: "/api/v0/peer/tickets", ifMatch: false },
+  peerRequestTicket: { method: "POST", path: "/api/v0/peer/tickets/request", ifMatch: false },
 } as const;
 
 export interface Operations {
@@ -1313,6 +1401,126 @@ export interface Operations {
       200: Schemas["ServersView"];
       401: Schemas["Error"];
       403: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  listCatalog: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["CatalogList"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  addDatabaseToServer: {
+    params: { catalogId: string; };
+    query: Record<string, never>;
+    body: Schemas["AddDatabase"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["DatabaseAdded"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      502: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  addDatabaseHere: {
+    params: { catalogId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["CatalogEntry"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      502: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  removeDatabaseFromServer: {
+    params: { catalogId: string; };
+    query: Record<string, never>;
+    body: Schemas["AddDatabase"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["CatalogEntry"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  moveDatabaseHome: {
+    params: { catalogId: string; };
+    query: Record<string, never>;
+    body: Schemas["HomeMove"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["CatalogEntry"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  takeOverDatabaseHome: {
+    params: { catalogId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["CatalogEntry"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  confirmDatabaseHome: {
+    params: { catalogId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["CatalogEntry"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
       409: Schemas["Error"];
       413: Schemas["Error"];
       415: Schemas["Error"];
@@ -1862,6 +2070,55 @@ export interface Operations {
     ifMatch: false;
     responses: {
       200: Schemas["SyncApplied"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      429: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerDeliverTicket: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: Schemas["TicketDelivery"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["TicketRequest"];
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      429: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerTickets: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["TicketList"];
+      401: Schemas["Error"];
+      429: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  peerRequestTicket: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: Schemas["TicketRequest"];
+    ifMatch: false;
+    responses: {
+      200: Schemas["TicketAnswer"];
       400: Schemas["Error"];
       401: Schemas["Error"];
       404: Schemas["Error"];

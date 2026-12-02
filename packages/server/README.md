@@ -5,9 +5,9 @@
 > OpenID Connect provider, server admins can invite and manage people and
 > make databases, and people can use the databases they have access to,
 > all through the API or the admin UI it serves at `/`. Servers can join a
-> deployment and sync its directory of people with each other; databases
-> don't sync between servers yet, so each server serves its own. Not for
-> production use. Its shapes may change before 1.0.
+> deployment, sync its directory of people, and hold copies of the same
+> databases, synced with each other. Not for production use. Its shapes
+> may change before 1.0.
 
 CromDB Server will serve CromDB databases to people over HTTP, with logins
 through an OpenID Connect provider such as Keycloak. It reaches every
@@ -97,11 +97,10 @@ directly.
 
 ## Not yet
 
-Syncing databases between servers (only the directory syncs so far), with
-adding a database to another server, each database's home, and holding
-writes until a server has reached a peer after a start; backing off from a
-server that can't be reached (a link is tried every interval); restoring a
-server that syncs with others; an image for arm64 (the Docker image is
+Holding writes until a server has reached a peer after a start; backing off
+from a server that can't be reached (a link is tried every interval);
+getting a new copy of a database whose copy here went stale or back;
+restoring a server that syncs with others; an image for arm64 (the Docker image is
 linux/amd64 only); and rate limiting of the people's routes (put a reverse
 proxy in front if you need it).
 
@@ -110,8 +109,8 @@ proxy in front if you need it).
 A deployment is one or more servers that share a directory of people:
 someone invited on one server can log in on every server, with the same
 login, and a server admin is one everywhere. Each server holds a replica
-of the directory and syncs it with the others. Databases don't sync between
-servers yet.
+of the directory and syncs it with the others, and holds the databases it
+was given a copy of (see Databases on several servers).
 
 Each server has a key pair (Ed25519), made by setup (or at its first start
 if it was set up before servers synced). Its fingerprint, eight groups of
@@ -168,17 +167,42 @@ A server admin on the home can move it to another server (Make directory
 home); the home stops at once, and the other takes over when the change
 reaches it.
 
+**Databases on several servers.** The directory keeps a catalog of every
+database of the deployment: its name, its home, and the servers that hold
+it. A database is made on one server, its first home. Add to server (on its
+Replicas tab, server admins, on a server that holds it) gives another server
+a copy: the holder makes a ticket for it, sent at once when the holder runs a
+link to that server, or kept until that server's next round over its link to
+the holder. When neither runs a link to the other, the page offers to link
+them first. Add to this server, on the Databases page's Elsewhere rows, asks a
+holder this server runs a link to. Each round syncs the directory, then every
+database both servers hold; a database the other side refuses is shown on
+the Servers page, and the others go on. Remove from a server (on another
+holder) retires that server's copy; it takes the database off when it
+learns, keeping the file in `databases/removed` for 30 days.
+
+A database's home is the one server that may change its access lists and
+its name; elsewhere those answer `409 NOT_HOME`, and the Access and Settings
+tabs say where to change them. How long deletions are kept may change on
+any server. The home moves as the directory's does: Make it the home (on the
+home, to another holder), or, once the home's server was removed, Make this
+the home on a server that holds it, pending until the other holders
+acknowledge it, the earlier of two takeovers winning. Meanwhile its access
+lists and name are frozen, and its page says so.
+
 **Removing a server.** Remove, on the Servers page, is for a server that is
 gone for good, never for one that is only offline. It is permanent: the
 server's links are revoked on every server as the removal reaches each, its
-replica of the directory is retired, so anything it writes afterwards is
-refused everywhere, and its server ID can never join again (a machine set up
+replica of the directory and its copies of databases are retired, so
+anything it writes afterwards is refused everywhere, and its server ID can
+never join again (a machine set up
 anew joins as a new server). Whatever only that server held is lost unless a
 backup of it survives elsewhere.
 
-When the removed server was the directory's home, the server where it was
-removed offers to take the home over, and any remaining server can (Make
-this the directory home). Changes the old home made but never sent are
+When the removed server was the home of the directory or of databases, the
+server where it was removed offers to take over every one it holds, listing
+the others with the servers that hold them; any remaining server that holds
+one can (Make this the home). Changes the old home made but never sent are
 lost. The new home is pending: it does no housekeeping until every other
 remaining server has acknowledged it, so a takeover made at the same time
 elsewhere can't go unseen. If two servers take it over at once, the
@@ -541,14 +565,20 @@ request and each response (OpenAPI 3.1).
   and `/refuse`, `POST /server/servers/{serverId}/sync`, `/link` and
   `/remove`, `POST /server/links/{linkId}/revoke`, and
   `POST /server/directory-home/move`, `/take-over` and `/confirm`.
+- Server admins only, databases across servers: `GET /server/databases`
+  (the catalog), and `POST /server/databases/{databaseId}/add`, `/add-here`,
+  `/remove`, `/home/move`, `/home/take-over` and `/home/confirm`. Each
+  database's own routes give its `home`, and `PUT .../acl` and a new name in
+  `PUT .../settings` answer `409 NOT_HOME` on a server that isn't its home.
 - `GET /server/joining`, for anyone, while the server waits to join a
   deployment: what its waiting screen shows. Every other route answers
   `503 JOINING` meanwhile.
 - Under `/api/v0/peer/`, for other servers: `GET info` (for anyone),
   `POST join` and `join/status` (signed by the joining server), `POST
   token` (signed by a server of the deployment), and, with a link's token,
-  `POST token/rotate`, `GET status`, and `POST
-  sync/{databaseId}/hello`, `export`, `position` and `apply`.
+  `POST token/rotate`, `GET status`, `POST
+  sync/{databaseId}/hello`, `export`, `position` and `apply`, and the
+  tickets: `GET tickets`, `POST tickets/deliver` and `tickets/request`.
 
 Databases (`{db}` is the database's ID):
 

@@ -1123,3 +1123,32 @@ td.actions-cell {
 .joining-steps {
   margin: 12px 0 0;
 }
+
+/* A database's servers, on its Replicas tab */
+
+.database-servers {
+  margin: 12px 0 16px;
+}
+
+.holder-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.holder-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.add-to-server {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}

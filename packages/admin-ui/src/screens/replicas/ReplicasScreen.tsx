@@ -1,9 +1,10 @@
-// The Replicas tab: every copy of the database that this server's copy
-// knows of. Until servers sync with each other it shows only what the
-// engine keeps: each replica's name and created date, whether it is active
-// or retired, whether this copy has anything from it yet, and whether this
-// copy is stale. The database's admins can retire any copy but this one.
-// Which server holds a copy, sync times and how far behind come later.
+// The Replicas tab: the database's home, every copy of it that this
+// server's copy knows of (each replica's name, which is the server it was
+// made for, created date, active or retired, whether this copy has anything
+// from it yet, and whether this copy is stale), and, for server admins, the
+// servers that hold it, with Add to server, Remove from, and moving the
+// home. The database's admins can retire a copy that is neither this one nor
+// another server's of the deployment (that one is removed from its server).
 
 import { useCallback, useEffect, useState } from "react";
 import { shortId } from "../../api/names.ts";
@@ -12,7 +13,9 @@ import type { Schemas } from "../../api/schema.ts";
 import { errorMessage, formatDay } from "../../app/format.ts";
 import { usePageTitle } from "../../app/title.ts";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
+import { useMe } from "../../app/session.ts";
 import { useReadOnly } from "../database/read-only.tsx";
+import { DatabaseServers } from "./DatabaseServers.tsx";
 
 type List = Schemas["ReplicaList"];
 type Replica = List["replicas"][number];
@@ -23,7 +26,8 @@ export function replicaName(replica: { readonly name?: string; readonly instance
   return replica.name === undefined || replica.name === "" ? shortId(replica.instanceId) : replica.name;
 }
 
-export function ReplicasScreen({ database }: { database: Schemas["Database"] }) {
+export function ReplicasScreen({ database, onChanged = () => {} }: { database: Schemas["Database"]; onChanged?: () => void }) {
+  const me = useMe();
   usePageTitle(`${database.name}: Replicas`);
   const { databaseId } = database;
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -40,10 +44,36 @@ export function ReplicasScreen({ database }: { database: Schemas["Database"] }) 
   }, [databaseId]);
   useEffect(load, [load]);
 
+  // For server admins: which server holds each replica, by instance ID.
+  const [servers, setServers] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    if (!me.serverAdmin) return;
+    let live = true;
+    api("listCatalog", {}).then(
+      ({ data }) => {
+        const entry = data.databases.find((item) => item.databaseId === databaseId);
+        if (live) setServers(new Map((entry?.holders ?? []).map((holder) => [holder.instanceId, holder.name])));
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [me.serverAdmin, databaseId, state]);
+
   return (
     <div className="tab-body">
       <h2>Replicas</h2>
       <p className="muted small">Every copy of this database that this server&apos;s copy knows of. A copy learns of the others when it syncs.</p>
+      {database.home === null ? null : (
+        <p>
+          Home: <span className="strong">{database.home.name}</span>
+          {database.home.here ? <span className="muted"> (this server)</span> : null}
+          {database.home.removed ? <span className="badge red">Removed</span> : null}
+          <span className="muted small"> Its access lists and name are changed there.</span>
+        </p>
+      )}
+      {me.serverAdmin ? <DatabaseServers database={database} onChanged={() => { load(); onChanged(); }} /> : null}
       {state.kind === "loading" ? (
         <p className="muted" aria-busy="true">
           Loading…
@@ -53,17 +83,15 @@ export function ReplicasScreen({ database }: { database: Schemas["Database"] }) 
           {state.message}
         </p>
       ) : (
-        <Replicas list={state.list} database={database} onRetired={load} />
+        <Replicas list={state.list} database={database} onRetired={load} servers={servers} />
       )}
-      <p className="muted small">
-        Which server holds each copy, when it last synced, and how far behind it is come when servers sync with each other. Adding a copy on another server will be done
-        from the Servers page.
-      </p>
+
     </div>
   );
 }
 
-function Replicas({ list, database, onRetired }: { list: List; database: Schemas["Database"]; onRetired: () => void }) {
+function Replicas({ list, database, onRetired, servers }: { list: List; database: Schemas["Database"]; onRetired: () => void; servers: ReadonlyMap<string, string> }) {
+  const me = useMe();
   const readOnly = useReadOnly();
   const [asking, setAsking] = useState<Replica | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -118,6 +146,9 @@ function Replicas({ list, database, onRetired }: { list: List; database: Schemas
                 <th scope="row" className="who">
                   <span title={replica.instanceId}>{replicaName(replica)}</span>
                   {replica.thisCopy ? <span className="muted small"> (this copy)</span> : null}
+                  {servers.has(replica.instanceId) && servers.get(replica.instanceId) !== replicaName(replica) ? (
+                    <span className="muted small"> on {servers.get(replica.instanceId)}</span>
+                  ) : null}
                 </th>
                 <td>
                   {replica.status === "retired" ? (
@@ -132,7 +163,16 @@ function Replicas({ list, database, onRetired }: { list: List; database: Schemas
                 <td>{formatDay(replica.createdAt)}</td>
                 {database.access.admin ? (
                   <td>
-                    {replica.thisCopy || replica.status === "retired" ? null : (
+                    {replica.thisCopy || replica.status === "retired" ? null : replica.heldBy !== undefined ? (
+                      <span className="muted small">
+                        {replica.heldBy.name}&apos;s copy
+                        {replica.heldBy.serverId === database.home?.serverId
+                          ? ", the home's"
+                          : me.serverAdmin
+                            ? ": remove the database from that server above"
+                            : ": a server admin can remove the database from that server"}
+                      </span>
+                    ) : (
                       <button
                         type="button"
                         className="button small-button danger"

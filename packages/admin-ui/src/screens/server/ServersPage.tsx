@@ -25,7 +25,7 @@ type Message = { readonly kind: "notice" | "error"; readonly text: string };
 type Asking =
   | { readonly kind: "approve" | "refuse"; readonly request: PendingJoin }
   | { readonly kind: "remove" | "move" | "revoke" | "link"; readonly server: ServerEntry }
-  | { readonly kind: "offer"; readonly name: string }
+  | { readonly kind: "offer"; readonly name: string; readonly directory: boolean; readonly databases: Schemas["ServerRemoved"]["databases"] }
   | { readonly kind: "takeOver" | "confirm" };
 
 export function ServersPage() {
@@ -182,7 +182,7 @@ export function ServersPage() {
             onConfirm={() =>
               void act(async () => {
                 const { data } = await api("removeServer", { params: { serverId: asking.server.serverId } });
-                if (data.directoryHome) setAsking({ kind: "offer", name: asking.server.name });
+                if (data.directoryHome || data.databases.length > 0) setAsking({ kind: "offer", name: asking.server.name, directory: data.directoryHome, databases: data.databases });
                 return `Removed ${asking.server.name}.`;
               })
             }
@@ -197,12 +197,40 @@ export function ServersPage() {
             <p>Remove a server only when it is gone for good. One that is only offline syncs again when it is back.</p>
           </ConfirmDialog>
         );
-      case "offer":
+      case "offer": {
+        const here = asking.databases.filter((database) => database.heldHere);
+        const there = asking.databases.filter((database) => !database.heldHere);
+        const homes = [...(asking.directory ? ["the directory"] : []), ...(asking.databases.length > 0 ? [`${asking.databases.length} ${asking.databases.length === 1 ? "database" : "databases"}`] : [])].join(" and ");
         return (
-          <ConfirmDialog title={`${asking.name} was the directory's home`} confirmLabel="Make this server the home" busy={busy} onCancel={cancel} onConfirm={() => setAsking({ kind: "takeOver" })}>
-            <p>Make this server the directory's home now? Until a server is, the directory's conflicts aren't resolved and two invitations of one email aren't merged.</p>
+          <ConfirmDialog
+            title={`${asking.name} was the home of ${homes}`}
+            confirmLabel="Make this server their home"
+            busy={busy}
+            onCancel={cancel}
+            onConfirm={() =>
+              void act(async () => {
+                if (asking.directory) await api("takeOverDirectoryHome", {});
+                for (const database of here) await api("takeOverDatabaseHome", { params: { catalogId: database.databaseId } });
+                return `This server took over ${[...(asking.directory ? ["the directory's home"] : []), ...here.map((database) => `"${database.name}"`)].join(", ")}. It waits for the other servers to acknowledge it.`;
+              })
+            }
+          >
+            <p>Make this server their home now? Until a server is, their access lists and names are frozen{asking.directory ? ", and the directory's housekeeping waits" : ""}.</p>
+            <ul className="warning-list">
+              {asking.directory ? <li>The directory</li> : null}
+              {here.map((database) => (
+                <li key={database.databaseId}>{database.name}</li>
+              ))}
+              {there.map((database) => (
+                <li key={database.databaseId}>
+                  {database.name}: held by {database.holders.map((id) => nameOf(view, id)).join(", ") || "no server left"}; take it over there
+                </li>
+              ))}
+            </ul>
+            <p>Each waits until the other servers that hold it acknowledge the takeover.</p>
           </ConfirmDialog>
         );
+      }
       case "takeOver":
         return (
           <ConfirmDialog
@@ -338,7 +366,7 @@ export function ServersPage() {
       {view.joinRequests.length > 0 ? (
         <>
           <h2 className="small-heading">Asking to join</h2>
-          <div className="table-box">
+          <div className="table-box" tabIndex={0} role="region" aria-label="Servers asking to join, scrollable">
             <table>
               <caption className="visually-hidden">Servers asking to join this deployment</caption>
               <thead>
@@ -389,7 +417,7 @@ export function ServersPage() {
       ) : null}
 
       <h2 className="small-heading">In this deployment</h2>
-      <div className="table-box">
+      <div className="table-box" tabIndex={0} role="region" aria-label="The servers, scrollable">
         <table>
           <caption className="visually-hidden">The servers in this deployment</caption>
           <thead>

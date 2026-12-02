@@ -8,7 +8,7 @@ import { Routed } from "./routed.tsx";
 const ADA = { personId: "p-ada", displayName: "Ada Admin", email: "ada@example.com", serverAdmin: true, serverName: "office-1" };
 const full = { visible: true, read: true, write: true, create: true, admin: true };
 const readOnly = { visible: true, read: true, write: false, create: false, admin: false };
-const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok" };
+const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } };
 const BASE = "/api/v0/databases/d-1";
 const ACL = {
   admins: ["p-ada", "cromdb-server"],
@@ -196,7 +196,7 @@ describe("the Replicas tab", () => {
     // Retire for every copy but this one and one already retired.
     expect(rows.map((row) => within(row).queryByRole("button")?.textContent ?? null)).toEqual([null, "Retire…", null]);
     expect((within(rows[2] as HTMLElement).getByRole("rowheader")).textContent).toMatch("i-012345…");
-    expect(screen.getByText(/come when servers sync with each other/)).toBeTruthy();
+    expect(screen.getByText(/Its access lists and name are changed there\./).parentElement?.textContent).toMatch(/^Home: office-1 \(this server\)/);
   });
 
   it("says when this copy is stale, and which copy found it", async () => {
@@ -294,5 +294,70 @@ describe("the databases list's counts", () => {
     expect(await screen.findByRole("link", { name: "1000+ documents in conflict: show them" })).toBeTruthy();
     const row = screen.getByRole("link", { name: "Sales tickets" }).closest("tr") as HTMLElement;
     expect(within(row).getAllByRole("cell").map((cell) => cell.textContent)).toContain("3");
+  });
+});
+
+describe("a database whose home is another server", () => {
+  const AWAY = { serverId: "s-2", name: "office-2", publicUrl: "https://office-2.example.org", here: false, state: "elsewhere", kind: "start", generation: 1, removed: false, waitingFor: [] };
+
+  it("keeps the access lists and the name read-only here, saying where they change", async () => {
+    start("/databases/d-1/settings", { "GET /api/v0/databases/d-1": { body: { ...DB, home: AWAY } } });
+    const name = await screen.findByRole("textbox", { name: "Name" });
+    expect(name).toHaveProperty("readOnly", true);
+    expect(screen.getByText("Changed only on the home server, office-2.")).toBeTruthy();
+  });
+
+  it("shows the Access tab read-only: where to change it first, nothing to tick, add, save or discard", async () => {
+    start("/databases/d-1/access", { "GET /api/v0/databases/d-1": { body: { ...DB, home: AWAY } } });
+    const table = await screen.findByRole("table", { name: /who may do what/i });
+    await within(table).findByText("Bob Baker");
+    const note = screen.getByText(/^Access lists are changed only on the database's home server/);
+    expect(note.textContent).toBe("Access lists are changed only on the database's home server: change them on office-2.");
+    expect(within(note).getByRole("link", { name: "office-2" }).getAttribute("href")).toBe("https://office-2.example.org");
+    // At the top: before the grid.
+    expect(note.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const boxes = within(table).getAllByRole("checkbox");
+    expect(boxes.length).toBeGreaterThan(0);
+    expect(boxes.every((item) => (item as HTMLInputElement).disabled)).toBe(true);
+    for (const name of ["Save access", "Discard changes", "Add"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByText(/^Add person:/)).toBeNull();
+  });
+
+  it("offers neither Remove for the home's server nor Retire for a copy another server holds", async () => {
+    const server = (serverId: string, name: string, self: boolean) => ({ serverId, name, publicUrl: `https://${name}.example.org`, fingerprint: "f", version: "0.5.0", versionDiffers: false, joinedAt: "2026-11-12T10:00:00Z", approvedBy: "p-ada", removed: null, self, directoryHome: self, links: [] });
+    start("/databases/d-1/replicas", {
+      "GET /api/v0/databases/d-1": { body: { ...DB, home: AWAY } },
+      [`GET ${BASE}/replicas`]: {
+        body: {
+          replicas: [
+            { instanceId: "i-1", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisCopy: true, status: "active", heldBy: { serverId: "s-1", name: "office-1" } },
+            { instanceId: "i-2", name: "office-2", createdAt: "2026-11-12T10:00:00Z", thisCopy: false, knownThrough: 4, status: "active", heldBy: { serverId: "s-2", name: "office-2" } },
+            { instanceId: "i-3", name: "laptop", createdAt: "2026-11-13T10:00:00Z", thisCopy: false, knownThrough: 0, status: "active" },
+            { instanceId: "i-4", name: "office-3", createdAt: "2026-11-14T10:00:00Z", thisCopy: false, knownThrough: 0, status: "active", heldBy: { serverId: "s-3", name: "office-3" } },
+          ],
+          stale: false,
+          purgedThrough: 0,
+        },
+      },
+      "GET /api/v0/server/databases": {
+        body: { databases: [{ databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", here: true, home: { ...AWAY }, holders: [{ serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", instanceId: "i-1" }, { serverId: "s-2", name: "office-2", publicUrl: "https://office-2.example.org", instanceId: "i-2" }] }] },
+      },
+      "GET /api/v0/server/servers": { body: { servers: [server("s-1", "office-1", true), server("s-2", "office-2", false)], joinRequests: [], syncIntervalSeconds: 60 } },
+    });
+    expect(await screen.findByText("The home: to remove it from office-2, move the home to another server first.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Remove from/ })).toBeNull();
+    const table = screen.getByRole("table", { name: "The replicas" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((row) => within(row).queryByRole("button")?.textContent ?? null)).toEqual([null, null, "Retire…", null]);
+    expect(rows[3]?.textContent).toMatch("office-3's copy: remove the database from that server above");
+    expect(rows[1]?.textContent).toMatch("office-2's copy, the home's");
+  });
+
+  it("is frozen when its home server was removed, and offers server admins to make this the home", async () => {
+    start("/databases/d-1/documents", { "GET /api/v0/databases/d-1": { body: { ...DB, home: { ...AWAY, removed: true } } } });
+    expect((await screen.findByText(/^The home server office-2 was removed\./)).textContent).toBe(
+      "The home server office-2 was removed. Changes to access lists and the name are frozen until another server becomes the home.",
+    );
+    expect(screen.getByRole("button", { name: "Make this the home" })).toBeTruthy();
   });
 });

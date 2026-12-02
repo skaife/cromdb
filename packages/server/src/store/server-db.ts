@@ -79,9 +79,9 @@ type Single = "identity" | "settings" | "secrets" | "maintenance" | "backup" | "
  * with the token it sends) and the tokens it accepts (peerToken, by linkId,
  * the token's hash only).
  */
-export type RecordKind = "joinRequest" | "peerLink" | "peerToken";
-const RECORD_KINDS: readonly RecordKind[] = ["joinRequest", "peerLink", "peerToken"];
-const RECORD_KEY: Readonly<Record<RecordKind, string>> = { joinRequest: "requestId", peerLink: "linkId", peerToken: "linkId" };
+export type RecordKind = "joinRequest" | "peerLink" | "peerToken" | "outgoingTicket";
+const RECORD_KINDS: readonly RecordKind[] = ["joinRequest", "peerLink", "peerToken", "outgoingTicket"];
+const RECORD_KEY: Readonly<Record<RecordKind, string>> = { joinRequest: "requestId", peerLink: "linkId", peerToken: "linkId", outgoingTicket: "ticketId" };
 
 type Kind = Single | RecordKind | "database";
 
@@ -569,6 +569,14 @@ export class ServerDb {
     await this.#save(entry.stored, { ...record }, { "/createdAt": "datetime" });
     entry.record = record;
     return record;
+  }
+
+  /** Takes a database out of the registry. */
+  async removeDatabase(databaseId: string): Promise<void> {
+    const entry = this.#databases.get(databaseId);
+    if (entry === undefined) return;
+    await this.#driver.call("documents.delete", { ...this.#on, id: entry.stored.id, ifVersion: entry.stored.version });
+    this.#databases.delete(databaseId);
   }
 
   async close(): Promise<void> {

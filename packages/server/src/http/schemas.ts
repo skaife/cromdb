@@ -123,6 +123,26 @@ export const Access: Schema = object({
   admin: boolean,
 });
 
+/**
+ * A database's home: the one server that may change its access lists and
+ * name. state is this server's: "home"; "pending" (it took the home over and
+ * waits for the other servers that hold it, waitingFor); "elsewhere"; or
+ * "lost" (its takeover lost to another server's). removed: the home's server
+ * was removed, so the access lists and name are frozen until another holder
+ * becomes the home.
+ */
+export const DatabaseHome: Schema = object({
+  serverId: string,
+  name: string,
+  publicUrl: nullableString,
+  here: boolean,
+  state: { enum: ["home", "pending", "elsewhere", "lost"] },
+  kind: { enum: ["start", "move", "takeover", "confirm"] },
+  generation: { type: "integer" },
+  removed: boolean,
+  waitingFor: { type: "array", items: string },
+});
+
 export const Database: Schema = object({
   databaseId: string,
   name: string,
@@ -137,6 +157,8 @@ export const Database: Schema = object({
    * retired): read-only for good.
    */
   state: { enum: ["ok", "stale", "backup", "rewound", "retired"] },
+  /** Its home; null before it is in the deployment's catalog. */
+  home: { oneOf: [{ type: "null" }, DatabaseHome] },
 });
 
 /** A registered database the server couldn't open. Only server admins see these. */
@@ -189,6 +211,8 @@ export const Replica: Schema = object(
     status: { enum: ["active", "retired"] },
     /** The replica that introduced it, when it was made from a ticket. */
     introducedBy: string,
+    /** The server of the deployment whose own copy it is: removed from that server, not retired. */
+    heldBy: object({ serverId: string, name: string }),
   },
   ["instanceId", "createdAt", "thisCopy", "status"],
 );
@@ -693,6 +717,11 @@ export const LinkSync: Schema = object({
   received: integer,
   sent: integer,
   running: boolean,
+  /** Each database both servers hold, as the last round left it; error as above, code the engine's when it refused. */
+  databases: {
+    type: "array",
+    items: object({ databaseId: string, name: string, error: { oneOf: [{ type: "null" }, object({ failure: string, code: nullableString, message: string })] }, received: integer, sent: integer }),
+  },
 });
 
 export const ServerLink: Schema = object({
@@ -785,7 +814,31 @@ export const ServerRemoved: Schema = object({
   server: ServerEntry,
   /** It was the directory's home: offer to take that over here. */
   directoryHome: boolean,
+  /** The databases it was the home of: those held here can be taken over here, the others on a server that holds them. */
+  databases: { type: "array", items: object({ databaseId: string, name: string, heldHere: boolean, holders: { type: "array", items: string } }) },
 });
+
+/** A database of the deployment, as the catalog and the servers' records say: for server admins. */
+export const CatalogEntry: Schema = object({
+  databaseId: string,
+  name: string,
+  createdAt: timestamp,
+  createdBy: string,
+  /** This server holds it. */
+  here: boolean,
+  home: DatabaseHome,
+  /** The servers that hold it, with their replica's instance ID. */
+  holders: { type: "array", items: object({ serverId: string, name: string, publicUrl: string, instanceId: string }) },
+});
+
+export const CatalogList: Schema = object({ databases: { type: "array", items: CatalogEntry } });
+export const AddDatabase: Schema = object({ serverId: shortText });
+/** "delivered": sent to it now; "collect": kept here until its next round with this server. */
+export const DatabaseAdded: Schema = object({ delivery: { enum: ["delivered", "collect"] } });
+export const TicketDelivery: Schema = object({ databaseId: shortText, ticket: EngineJson });
+export const TicketRequest: Schema = object({ databaseId: shortText });
+export const TicketAnswer: Schema = object({ ticket: EngineJson });
+export const TicketList: Schema = object({ tickets: { type: "array", items: object({ databaseId: string, ticket: EngineJson }) } });
 export const HomeMove: Schema = object({ serverId: shortText });
 
 /** What a server waiting to join a deployment shows, to anyone. */
@@ -882,6 +935,15 @@ export const NAMED_SCHEMAS: Readonly<Record<string, Schema>> = {
   ServersView,
   LinkRequest,
   ServerRemoved,
+  CatalogEntry,
+  CatalogList,
+  AddDatabase,
+  DatabaseAdded,
+  TicketDelivery,
+  TicketRequest,
+  TicketAnswer,
+  TicketList,
+  DatabaseHome,
   HomeMove,
   Joining,
 };
@@ -941,6 +1003,8 @@ export const ERROR_STATUS = {
   SERVER_REMOVED: 409,
   NOT_ALLOWED: 409,
   LINK_EXISTS: 409,
+  LINK_NEEDED: 409,
+  ALREADY_HELD: 409,
   PEER_UNREACHABLE: 502,
   PEER_FAILED: 502,
 } as const;

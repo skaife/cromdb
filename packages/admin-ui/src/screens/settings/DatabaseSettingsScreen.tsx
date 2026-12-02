@@ -9,6 +9,7 @@ import type { Schemas } from "../../api/schema.ts";
 import { errorMessage, formatBytes, formatMoment } from "../../app/format.ts";
 import { usePageTitle } from "../../app/title.ts";
 import { useUnsavedChanges } from "../../app/useUnsavedChanges.tsx";
+import { notHomeReason } from "../database/home.tsx";
 import { useReadOnly } from "../database/read-only.tsx";
 
 type Settings = Schemas["DatabaseSettings"];
@@ -30,6 +31,7 @@ export function DatabaseSettingsScreen({ database, onRenamed }: { database: Sche
   const { databaseId } = database;
   const admin = database.access.admin;
   const readOnly = useReadOnly();
+  const notHome = notHomeReason(database.home);
   const [state, setState] = useState<State>({ kind: "loading" });
   const [name, setName] = useState("");
   const [days, setDays] = useState("");
@@ -141,7 +143,8 @@ export function DatabaseSettingsScreen({ database, onRenamed }: { database: Sche
           type="text"
           value={name}
           maxLength={200}
-          readOnly={!admin}
+          readOnly={!admin || notHome !== undefined}
+          title={notHome}
           disabled={busy || stale}
           aria-invalid={nameProblem !== undefined}
           aria-describedby={`${id}-name-help${nameProblem === undefined ? "" : ` ${id}-name-problem`}`}
@@ -151,7 +154,7 @@ export function DatabaseSettingsScreen({ database, onRenamed }: { database: Sche
           }}
         />
         <div id={`${id}-name-help`} className="muted small">
-          The name on this server only.
+          {notHome === undefined ? "The name every server that holds this database shows." : `${notHome}.`}
         </div>
         {nameProblem === undefined || !admin ? null : (
           <div id={`${id}-name-problem`} className="field-error">

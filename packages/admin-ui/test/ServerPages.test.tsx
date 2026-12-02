@@ -352,7 +352,7 @@ const link = (runner: string, peer: string, runHere: boolean, sync: Record<strin
   sync,
   served: runHere ? null : { lastAt: "2026-12-01T10:00:00.000Z", received: 2 },
 });
-const SYNCED = { lastAttemptAt: "2026-12-01T10:00:00.000Z", lastSuccessAt: "2026-12-01T10:00:00.000Z", reachable: true, since: "2026-12-01T09:00:00.000Z", error: null, received: 3, sent: 1, running: false };
+const SYNCED = { lastAttemptAt: "2026-12-01T10:00:00.000Z", lastSuccessAt: "2026-12-01T10:00:00.000Z", reachable: true, since: "2026-12-01T09:00:00.000Z", error: null, received: 3, sent: 1, running: false, databases: [] };
 const server = (serverId: string, name: string, extra: Record<string, unknown> = {}) => ({
   serverId,
   name,
@@ -433,7 +433,8 @@ describe("Servers", () => {
     const home = { ...SERVERS, servers: [server("a", "office-1", { self: true }), server("b", "office-2", { directoryHome: true, links: [link("a", "b", true, SYNCED)] })], directoryHome: { ...SERVERS.directoryHome, home: "b", state: "elsewhere" } };
     const fake = start("/server/servers", {
       "GET /api/v0/server/servers": { body: home },
-      "POST /api/v0/server/servers/b/remove": { body: { server: home.servers[1], directoryHome: true } },
+      "POST /api/v0/server/servers/b/remove": { body: { server: home.servers[1], directoryHome: true, databases: [{ databaseId: "d-1", name: "Sales tickets", heldHere: true, holders: ["a"] }, { databaseId: "d-2", name: "Paging", heldHere: false, holders: [] }] } },
+      "POST /api/v0/server/databases/d-1/home/take-over": { body: {} },
       "POST /api/v0/server/directory-home/take-over": { body: home },
     });
     const user = userEvent.setup();
@@ -447,13 +448,16 @@ describe("Servers", () => {
       "It is the directory's home: you can make this server the home next.",
     ]);
     await user.click(within(confirm).getByRole("button", { name: "Remove" }));
-    const offer = await screen.findByRole("alertdialog", { name: "office-2 was the directory's home" });
-    await user.click(within(offer).getByRole("button", { name: "Make this server the home" }));
-    const take = screen.getByRole("alertdialog", { name: "Make this server the directory's home?" });
-    expect(take.textContent).toContain("never sent to another server are lost");
-    await user.click(within(take).getByRole("button", { name: "Make this the home" }));
-    expect(await screen.findByText(/took over the directory's home/)).toBeTruthy();
-    expect(fake.sent.filter((sent) => sent.method === "POST").map((sent) => sent.url)).toEqual(["/api/v0/server/servers/b/remove", "/api/v0/server/directory-home/take-over"]);
+    // Step 1b: everything it was the home of, taken over here where this server holds it.
+    const offer = await screen.findByRole("alertdialog", { name: "office-2 was the home of the directory and 2 databases" });
+    expect(within(offer).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["The directory", "Sales tickets", "Paging: held by no server left; take it over there"]);
+    await user.click(within(offer).getByRole("button", { name: "Make this server their home" }));
+    expect(await screen.findByText(/took over the directory's home, "Sales tickets"\./)).toBeTruthy();
+    expect(fake.sent.filter((sent) => sent.method === "POST").map((sent) => sent.url)).toEqual([
+      "/api/v0/server/servers/b/remove",
+      "/api/v0/server/directory-home/take-over",
+      "/api/v0/server/databases/d-1/home/take-over",
+    ]);
   });
 
   it("says what a takeover waits for, and when another server won", async () => {

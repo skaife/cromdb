@@ -31,7 +31,7 @@ const run = (sync: Record<string, unknown> | null) => ({ linkId: "l", runner: "a
 
 describe("what the Servers page says", () => {
   it("of a server this one syncs with: reachable, not reachable since, refused, or failed", () => {
-    const ok = { lastAttemptAt: "2026-12-01T11:00:00.000Z", lastSuccessAt: "2026-12-01T11:00:00.000Z", reachable: true, since: "2026-12-01T10:00:00.000Z", error: null, received: 0, sent: 0, running: false };
+    const ok = { lastAttemptAt: "2026-12-01T11:00:00.000Z", lastSuccessAt: "2026-12-01T11:00:00.000Z", reachable: true, since: "2026-12-01T10:00:00.000Z", error: null, received: 0, sent: 0, running: false, databases: [] };
     expect(serverStatus(view([]), entry({ links: [run(ok)] }), NOW)).toEqual({ label: "Reachable", tone: "green" });
     expect(lastSyncText(entry({ links: [run(ok)] }), NOW)).toMatch(/^Today, /);
     const down = { ...ok, reachable: false, error: { failure: "unreachable", code: null, message: "office-2 can't be reached" } };

@@ -277,6 +277,8 @@ describe("databases", () => {
       createdBy: adminId,
       access: { visible: true, read: true, write: true, create: true, admin: true },
       state: "ok",
+      // In the deployment's catalog, with this server its home.
+      home: expect.objectContaining({ serverId: t.server.serverDb.identity.serverId, here: true, state: "home", kind: "start", generation: 1, removed: false }),
     });
     expect(response.headers.get("location")).toBe(base(id));
     const acl = await ok(admin.api("GET", `${base(id)}/acl`));
@@ -300,8 +302,8 @@ describe("databases", () => {
     const second = await newDatabase("Archive");
     expect((await ok(admin.api("GET", "/api/v0/databases"))).body).toEqual({
       databases: [
-        { databaseId: second, name: "Archive", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok" },
-        { databaseId: db, name: "Notes", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok" },
+        { databaseId: second, name: "Archive", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }) },
+        { databaseId: db, name: "Notes", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }) },
       ],
       unavailable: [],
     });
@@ -882,7 +884,7 @@ describe("database settings", () => {
 describe("replicas", () => {
   it("are listed, this copy marked, with how far this copy holds each other one's changes", async () => {
     const one = await ok(admin.api("GET", `${base(db)}/replicas`));
-    expect(one.body).toEqual({ replicas: [{ instanceId: expect.any(String), createdAt: expect.any(String), thisCopy: true, status: "active" }], stale: false, purgedThrough: 0 });
+    expect(one.body).toEqual({ replicas: [{ instanceId: expect.any(String), createdAt: expect.any(String), thisCopy: true, status: "active", heldBy: { serverId: expect.any(String), name: "Test <Server>" } }], stale: false, purgedThrough: 0 });
     await conflictOn(doc);
     const two = await ok(admin.api("GET", `${base(db)}/replicas`));
     expect(two.body.replicas).toHaveLength(2);

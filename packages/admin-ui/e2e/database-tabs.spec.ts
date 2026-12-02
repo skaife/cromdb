@@ -41,13 +41,15 @@ test("the list counts each database's replicas and the conflicts you can read", 
   const watched = await watch(page);
   await logIn(page, "ada");
   const row = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Sales tickets", exact: true }) });
-  // One copy made for its sample conflict; the chairs conflict is never resolved by the tests.
-  await expect(row.getByRole("cell").nth(2)).toHaveText("2");
+  // Cells: name, where, access, replicas, conflicts. One copy made for its
+  // sample conflict; the chairs conflict is never resolved by the tests.
+  await expect(row.getByRole("cell").nth(1)).toHaveText("Here (home)");
+  await expect(row.getByRole("cell").nth(3)).toHaveText("2");
   const link = row.getByRole("link", { name: "1 document in conflict: show them" });
   await expect(link).toBeVisible();
   const paging = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Paging", exact: true }) });
-  await expect(paging.getByRole("cell").nth(2)).toHaveText("1");
-  await expect(paging.getByRole("cell").nth(3)).toHaveText("0");
+  await expect(paging.getByRole("cell").nth(3)).toHaveText("1");
+  await expect(paging.getByRole("cell").nth(4)).toHaveText("0");
   await checkScreen(page, info, "databases-counts", watched);
   await link.click();
   await page.waitForURL(/\/documents\?conflict=1$/);

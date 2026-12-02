@@ -20,9 +20,10 @@ import { randomUUID } from "node:crypto";
 import { DriverError, type Driver, type JsonObject } from "@cromdb/driver";
 import type { Fetch } from "../auth/oidc.js";
 import type { Sessions } from "../auth/sessions.js";
+import type { Databases, OpenDatabase } from "../databases.js";
 import { Deployment, DeploymentError, newLinkId } from "../directory/deployment.js";
 import { SERVER_PRINCIPAL, type Directory } from "../directory/directory.js";
-import { DIRECTORY_HOME, type ServerRecord } from "../directory/servers.js";
+import { DIRECTORY_HOME, type CatalogRecord, type ServerRecord } from "../directory/servers.js";
 import type { ErrorCode } from "../http/schemas.js";
 import type { Settings } from "../settings.js";
 import type { Identity, ServerDb } from "../store/server-db.js";
@@ -133,7 +134,29 @@ export interface LinkStatus {
   readonly received: number;
   readonly sent: number;
   readonly running: boolean;
+  /** Each database both servers hold, as the last round left it. */
+  readonly databases: readonly DatabaseRound[];
 }
+
+/** How the last round went for one database. */
+export interface DatabaseRound {
+  readonly databaseId: string;
+  readonly error: { readonly failure: string; readonly code: string | null; readonly message: string } | null;
+  readonly received: number;
+  readonly sent: number;
+}
+
+/** A ticket this server made for another server, kept until that server collects it. */
+interface OutgoingTicket {
+  readonly ticketId: string;
+  readonly databaseId: string;
+  readonly target: string;
+  readonly ticket: JsonObject;
+  readonly createdAt: string;
+}
+
+/** How a ticket reached the server it was for. */
+export type Delivery = "delivered" | "collect";
 
 export interface PeersOptions {
   readonly driver: Driver;
@@ -142,6 +165,8 @@ export interface PeersOptions {
   readonly directory: Directory;
   readonly deployment: Deployment;
   readonly directoryHandle: string;
+  /** The databases this server holds. */
+  readonly databases: Databases;
   readonly sessions: Sessions;
   /** The settings in effect, read each time. */
   readonly settings: () => Settings;
@@ -231,6 +256,15 @@ class Nonces {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** A database a removed server was the home of. */
+export interface HomeOffer {
+  readonly databaseId: string;
+  readonly name: string;
+  readonly heldHere: boolean;
+  /** The remaining servers that hold it. */
+  readonly holders: readonly string[];
 }
 
 export class Peers {
@@ -355,11 +389,14 @@ export class Peers {
 
   /** The handle of a database a peer may sync with this server. Only the directory in this release. */
   #syncable(databaseId: string): string {
-    if (databaseId !== this.#options.identity.directoryDatabaseId) {
-      throw new PeerError("NOT_FOUND", `This server doesn't sync database ${databaseId} with other servers`);
+    if (databaseId === this.#options.identity.directoryDatabaseId) return this.#options.directoryHandle;
+    const state = this.#options.databases.get(databaseId);
+    if (state === undefined || state.status !== "open") {
+      throw new PeerError("NOT_FOUND", `This server doesn't hold database ${databaseId}`);
     }
-    return this.#options.directoryHandle;
+    return state.handle;
   }
+
 
   async #engine<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -609,6 +646,8 @@ export class Peers {
       directoryInstanceId: instanceId,
       removed: null,
       homes: {},
+      holds: {},
+      holdsAt: at,
       changedAt: at,
       changedOn: this.serverId,
     }));
@@ -707,11 +746,15 @@ export class Peers {
     const attempt = this.#now().toISOString();
     this.#status.set(linkId, { ...(before ?? this.#emptyStatus(link)), running: true });
     let result: RoundResult | undefined;
+    let databases: DatabaseRound[] = before?.databases === undefined ? [] : [...before.databases];
     let failure: LinkStatus["error"] = null;
     const started = Date.now();
     try {
       link = await this.#rotateIfDue(link);
       result = await syncRound(this.#driver, this.#options.directoryHandle, this.#peerSync(link, this.#options.identity.directoryDatabaseId, link));
+      if (result.received > 0) await this.afterChange();
+      await this.#collectTickets(link);
+      databases = await this.#databaseRounds(link);
     } catch (error) {
       if (error instanceof PeerCallError) {
         failure = { failure: error.failure, code: error.code ?? null, message: error.message };
@@ -731,27 +774,63 @@ export class Peers {
       reachable: reached,
       since: before?.reachable === reached ? (before.since ?? attempt) : attempt,
       error: failure,
-      received: result?.received ?? 0,
-      sent: result?.sent ?? 0,
+      received: (result?.received ?? 0) + databases.reduce((sum, entry) => sum + entry.received, 0),
+      sent: (result?.sent ?? 0) + databases.reduce((sum, entry) => sum + entry.sent, 0),
       running: false,
+      databases,
     };
     this.#status.set(linkId, status);
+    for (const entry of databases) {
+      const old = before?.databases.find((item) => item.databaseId === entry.databaseId);
+      if (entry.error !== null && entry.error.message !== old?.error?.message) {
+        this.#log(`Sync of database ${JSON.stringify(this.#deployment.catalogEntry(entry.databaseId)?.name ?? entry.databaseId)} with ${peerName} failed: ${entry.error.message}`);
+      }
+    }
     if (before?.reachable !== reached && before?.reachable !== undefined && before.reachable !== null) {
       this.#log(reached ? `${peerName} can be reached again` : `${peerName} can't be reached: ${failure?.message ?? ""}`);
     }
     if (failure !== null && (failure.failure !== "unreachable" || before === undefined) && failure.message !== before?.error?.message) {
       this.#log(`Sync with ${peerName} failed: ${failure.message}`);
     }
-    if (result !== undefined && (result.received > 0 || result.sent > 0)) {
+    if (result !== undefined && (status.received > 0 || status.sent > 0)) {
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
-      this.#log(`Synced with ${peerName}: the directory, ${result.received} ${result.received === 1 ? "change" : "changes"} in, ${result.sent} out, ${seconds} s`);
+      const what = databases.length === 0 ? "the directory" : `the directory and ${databases.length} ${databases.length === 1 ? "database" : "databases"}`;
+      this.#log(`Synced with ${peerName}: ${what}, ${status.received} ${status.received === 1 ? "change" : "changes"} in, ${status.sent} out, ${seconds} s`);
     }
-    if (result !== undefined && result.received > 0) await this.afterChange();
+    if (databases.some((entry) => entry.received > 0)) await this.afterChange();
     return status;
   }
 
+  /** The databases this server and a peer both hold, open here. */
+  #shared(peer: string): OpenDatabase[] {
+    const holds = this.#deployment.server(peer)?.holds ?? {};
+    return this.#options.databases.list().flatMap((state) => (state.status === "open" && Object.hasOwn(holds, state.record.databaseId) ? [state] : []));
+  }
+
+  /** A round of each database both hold. A database's failure stops only that database. */
+  async #databaseRounds(link: RunLink): Promise<DatabaseRound[]> {
+    const results: DatabaseRound[] = [];
+    for (const state of this.#shared(link.peer)) {
+      const { databaseId } = state.record;
+      try {
+        const round = await syncRound(this.#driver, state.handle, this.#peerSync(link, databaseId, link));
+        results.push({ databaseId, error: null, received: round.received, sent: round.sent });
+      } catch (error) {
+        if (error instanceof PeerCallError && (error.failure === "unreachable" || error.failure === "revoked" || error.failure === "tooLarge")) throw error;
+        const failure =
+          error instanceof PeerCallError
+            ? { failure: error.failure, code: (error.details?.["code"] as string | undefined) ?? error.code ?? null, message: error.message }
+            : error instanceof DriverError
+              ? { failure: "engine", code: error.code, message: error.message }
+              : { failure: "fault", code: null, message: errorText(error) };
+        results.push({ databaseId, error: failure, received: 0, sent: 0 });
+      }
+    }
+    return results;
+  }
+
   #emptyStatus(link: RunLink): LinkStatus {
-    return { linkId: link.linkId, peer: link.peer, lastAttemptAt: null, lastSuccessAt: null, reachable: null, since: null, error: null, received: 0, sent: 0, running: false };
+    return { linkId: link.linkId, peer: link.peer, lastAttemptAt: null, lastSuccessAt: null, reachable: null, since: null, error: null, received: 0, sent: 0, running: false, databases: [] };
   }
 
   /** Runs a round now with a server this server runs a link to. */
@@ -836,13 +915,13 @@ export class Peers {
    * replica of the directory is retired, and it can never join again.
    * Returns what it was the home of, for the offer to take those over.
    */
-  async removeServer(serverId: string, by: string): Promise<{ server: ServerRecord; directoryHome: boolean }> {
+  async removeServer(serverId: string, by: string): Promise<{ server: ServerRecord; directoryHome: boolean; databases: HomeOffer[] }> {
     const target = this.#deployment.server(serverId);
     if (target === undefined) throw new PeerError("NOT_FOUND", `There is no server ${serverId}`);
     if (serverId === this.serverId) throw new PeerError("NOT_ALLOWED", "A server can't remove itself: remove it from another server");
     if (this.#deployment.self?.removed !== null) throw new PeerError("SERVER_REMOVED", "This server was removed from its deployment");
     if (target.removed !== null) {
-      return { server: target, directoryHome: this.#deployment.deployment?.home.home === serverId };
+      return { server: target, directoryHome: this.#deployment.deployment?.home.home === serverId, databases: this.#homesOf(serverId) };
     }
     try {
       await this.#driver.call("replicas.retire", { ...this.#on, instanceId: target.directoryInstanceId });
@@ -855,8 +934,52 @@ export class Peers {
       current === undefined || current.removed !== null ? current : { ...current, removed: { at, by, on: this.serverId }, changedAt: at, changedOn: this.serverId },
     );
     await this.#dropRemoved();
-    this.#log(`${target.name} (${serverId}) removed from the deployment by ${by}: its links are revoked and its replica of the directory retired`);
-    return { server: removed ?? target, directoryHome: this.#deployment.deployment?.home.home === serverId };
+    const retired = await this.#retireRemoved();
+    this.#log(
+      `${target.name} (${serverId}) removed from the deployment by ${by}: its links are revoked and its replica of the directory retired${retired > 0 ? `, and its replicas of ${retired} ${retired === 1 ? "database" : "databases"} held here` : ""}`,
+    );
+    return { server: removed ?? target, directoryHome: this.#deployment.deployment?.home.home === serverId, databases: this.#homesOf(serverId) };
+  }
+
+  /** The databases a server is the home of, for the offer to take them over. */
+  #homesOf(serverId: string): HomeOffer[] {
+    return this.#deployment
+      .catalog()
+      .filter((entry) => entry.home.home === serverId)
+      .map((entry) => ({
+        databaseId: entry.databaseId,
+        name: entry.name,
+        heldHere: this.#options.databases.get(entry.databaseId)?.status === "open",
+        holders: this.#deployment.holders(entry.databaseId).map((server) => server.serverId),
+      }));
+  }
+
+  /** Retires the replicas removed servers hold of the databases held here. Returns how many databases it retired one in. */
+  async #retireRemoved(): Promise<number> {
+    let count = 0;
+    const removed = this.#deployment.servers().filter((server) => server.removed !== null);
+    for (const state of this.#options.databases.list()) {
+      if (state.status !== "open") continue;
+      const on = { handle: state.handle, principal: SERVER_PRINCIPAL };
+      let replicas;
+      try {
+        ({ replicas } = await this.#driver.call("replicas.list", on));
+      } catch {
+        continue;
+      }
+      for (const server of removed) {
+        const instanceId = server.holds[state.record.databaseId];
+        const replica = replicas.find((entry) => entry.instanceId === instanceId);
+        if (instanceId === undefined || replica === undefined || replica.status === "retired") continue;
+        try {
+          await this.#driver.call("replicas.retire", { ...on, instanceId });
+          count++;
+        } catch (error) {
+          this.#log(`Retiring ${server.name}'s replica of database ${JSON.stringify(state.record.name)} failed: ${errorText(error)}`);
+        }
+      }
+    }
+    return count;
   }
 
   /** Forgets the tokens and links of servers that were removed. */
@@ -918,13 +1041,17 @@ export class Peers {
       return;
     }
     await this.keepSelfUpToDate();
+    await this.#reconcileDatabases();
+    await this.#retireRemoved();
     const now = this.#now();
     await this.#deployment.acknowledgeHomes(now);
-    const state = this.#deployment.directoryHome();
-    const record = this.#deployment.deployment?.home;
-    if (state?.kind === "pending" && state.waitingFor.length === 0 && record !== undefined) {
-      const confirmed = await this.#deployment.confirmDirectoryHome(record.by, now, false);
-      this.#log(`This server is the directory's home now: every other server acknowledged the takeover (generation ${confirmed.generation})`);
+    for (const key of [DIRECTORY_HOME, ...Object.keys(this.#deployment.self?.holds ?? {})]) {
+      const state = this.#deployment.homeOf(key);
+      const record = this.#deployment.homeRecord(key);
+      if (state?.kind === "pending" && state.waitingFor.length === 0 && record !== undefined) {
+        const confirmed = await this.#deployment.confirmHome(key, record.by, now, false);
+        this.#log(`This server is ${this.#homeName(key)} now: every other server acknowledged the takeover (generation ${confirmed.generation})`);
+      }
     }
     if (this.#deployment.isDirectoryHome) await this.housekeeping();
   }
@@ -966,24 +1093,309 @@ export class Peers {
   // -------------------------------------------------------------------------
   // The directory's home
 
-  async moveDirectoryHome(to: string, by: string): Promise<void> {
-    const record = await this.#wrap(() => this.#deployment.moveDirectoryHome(to, by, this.#now()));
-    this.#log(`The directory's home moved to ${this.#deployment.server(to)?.name ?? to} by ${by} (generation ${record.generation}); this server stops its housekeeping`);
+  #what(key: string): string {
+    return key === DIRECTORY_HOME ? "the directory" : `database ${JSON.stringify(this.#deployment.catalogEntry(key)?.name ?? key)}`;
   }
 
-  async takeOverDirectoryHome(by: string): Promise<void> {
-    const before = this.#deployment.deployment?.home.home;
-    const record = await this.#wrap(() => this.#deployment.takeOverDirectoryHome(by, this.#now()));
-    this.#log(`Took over the directory's home from removed server ${(before === undefined ? undefined : this.#deployment.server(before)?.name) ?? before} by ${by} (generation ${record.generation}): pending until every other server acknowledges it`);
+  /** "the directory's home", or "the home of database "Notes"". */
+  #homeName(key: string): string {
+    return key === DIRECTORY_HOME ? "the directory's home" : `the home of ${this.#what(key)}`;
+  }
+
+  async moveHome(key: string, to: string, by: string): Promise<void> {
+    const record = await this.#wrap(() => this.#deployment.moveHome(key, to, by, this.#now()));
+    this.#log(`${this.#homeName(key).replace(/^t/, "T")} moved to ${this.#deployment.server(to)?.name ?? to} by ${by} (generation ${record.generation}); this server stops acting as its home`);
+  }
+
+  async takeOverHome(key: string, by: string): Promise<void> {
+    const before = this.#deployment.homeRecord(key)?.home;
+    const record = await this.#wrap(() => this.#deployment.takeOverHome(key, by, this.#now()));
+    this.#log(
+      `Took over ${this.#homeName(key)} from removed server ${(before === undefined ? undefined : this.#deployment.server(before)?.name) ?? before} by ${by} (generation ${record.generation}): pending until every other server acknowledges it`,
+    );
     await this.afterChange();
   }
 
-  async confirmDirectoryHomeNow(by: string): Promise<void> {
-    const state = this.#deployment.directoryHome();
-    const record = await this.#wrap(() => this.#deployment.confirmDirectoryHome(by, this.#now(), true));
+  async confirmHomeNow(key: string, by: string): Promise<void> {
+    const state = this.#deployment.homeOf(key);
+    const record = await this.#wrap(() => this.#deployment.confirmHome(key, by, this.#now(), true));
     const waiting = state?.kind === "pending" ? state.waitingFor.map((server) => this.#deployment.server(server)?.name ?? server) : [];
-    this.#log(`${by} made this server the directory's home without waiting (generation ${record.generation})${waiting.length > 0 ? `; it had not been acknowledged by ${waiting.join(", ")}` : ""}`);
+    this.#log(`${by} made this server ${this.#homeName(key)} without waiting (generation ${record.generation})${waiting.length > 0 ? `; it had not been acknowledged by ${waiting.join(", ")}` : ""}`);
     await this.afterChange();
+  }
+
+  moveDirectoryHome(to: string, by: string): Promise<void> {
+    return this.moveHome(DIRECTORY_HOME, to, by);
+  }
+
+  takeOverDirectoryHome(by: string): Promise<void> {
+    return this.takeOverHome(DIRECTORY_HOME, by);
+  }
+
+  confirmDirectoryHomeNow(by: string): Promise<void> {
+    return this.confirmHomeNow(DIRECTORY_HOME, by);
+  }
+
+  // -------------------------------------------------------------------------
+  // Databases across servers
+
+  /** Every open database here has its catalog record and is in this server's holds; names follow the catalog; replicas retired by another server leave. */
+  async #reconcileDatabases(): Promise<void> {
+    const now = this.#now();
+    const at = now.toISOString();
+    for (const state of this.#options.databases.list()) {
+      if (state.status !== "open") continue;
+      const { record } = state;
+      const catalog = this.#deployment.catalogEntry(record.databaseId);
+      if (catalog === undefined && record.home === this.serverId) {
+        // A database made before servers shared a catalog.
+        await this.#deployment.changeCatalog(record.databaseId, (current) =>
+          current !== undefined
+            ? current
+            : {
+                databaseId: record.databaseId,
+                name: record.name,
+                nameAt: record.createdAt,
+                createdAt: record.createdAt,
+                createdBy: record.createdBy,
+                createdOn: this.serverId,
+                home: { generation: 1, home: this.serverId, kind: "start", at: record.createdAt, by: record.createdBy, on: this.serverId },
+                retired: {},
+              },
+        );
+      } else if (catalog !== undefined && catalog.name !== record.name) {
+        await this.#options.databases.rename(record.databaseId, catalog.name);
+      }
+    }
+    // A replica another server removed: it leaves this server.
+    for (const state of this.#options.databases.list()) {
+      if (state.status !== "open") continue;
+      const catalog = this.#deployment.catalogEntry(state.record.databaseId);
+      if (catalog === undefined) continue;
+      const { instanceId } = await this.#driver.call("database.info", { handle: state.handle });
+      if (!Object.hasOwn(catalog.retired, instanceId)) continue;
+      const kept = await this.#options.databases.drop(state.record.databaseId, now);
+      this.#log(`Database ${JSON.stringify(state.record.name)} (${state.record.databaseId}) was removed from this server by another; its file is kept as ${kept ?? "nothing"} for 30 days`);
+    }
+    const holds: Record<string, string> = {};
+    for (const state of this.#options.databases.list()) {
+      if (state.status !== "open") continue;
+      const { instanceId } = await this.#driver.call("database.info", { handle: state.handle });
+      holds[state.record.databaseId] = instanceId;
+    }
+    await this.#deployment.changeHolds(now, () => holds);
+    void at;
+  }
+
+  /** A database made here: its catalog record (this server its home) and this server's holds. */
+  async databaseCreated(state: OpenDatabase): Promise<void> {
+    const { record } = state;
+    await this.#deployment.changeCatalog(record.databaseId, (current) =>
+      current !== undefined
+        ? current
+        : {
+            databaseId: record.databaseId,
+            name: record.name,
+            nameAt: record.createdAt,
+            createdAt: record.createdAt,
+            createdBy: record.createdBy,
+            createdOn: this.serverId,
+            home: { generation: 1, home: this.serverId, kind: "start", at: record.createdAt, by: record.createdBy, on: this.serverId },
+            retired: {},
+          },
+    );
+    await this.#reconcileDatabases();
+  }
+
+  /** The server of the deployment whose own copy of a database this replica is, if any. */
+  holderOf(databaseId: string, instanceId: string): { serverId: string; name: string } | undefined {
+    const holder = this.#deployment.holders(databaseId).find((server) => server.holds[databaseId] === instanceId);
+    return holder === undefined ? undefined : { serverId: holder.serverId, name: holder.name };
+  }
+
+  /** Where this server stands with a database's home, and who that is. */
+  homeView(databaseId: string) {
+    const record = this.#deployment.homeRecord(databaseId);
+    const state = this.#deployment.homeOf(databaseId);
+    if (record === undefined || state === undefined) return undefined;
+    const home = this.#deployment.server(record.home);
+    return {
+      serverId: record.home,
+      name: home?.name ?? record.home,
+      publicUrl: home?.publicUrl ?? null,
+      here: state.kind === "home",
+      state: state.kind,
+      kind: record.kind,
+      generation: record.generation,
+      removed: home?.removed != null,
+      waitingFor: state.kind === "pending" ? [...state.waitingFor] : [],
+    };
+  }
+
+  /** Refuses a change only the home may make, unless this server is the database's home. */
+  requireHome(databaseId: string, what: string): void {
+    const view = this.homeView(databaseId);
+    if (view === undefined || view.here) return;
+    const where = view.removed ? `its home, ${view.name}, was removed: another server holding it must become its home first` : `change it on its home, ${view.name}`;
+    throw new PeerError("NOT_HOME", `Only the database's home may change ${what}: ${where}`, { home: view.serverId, homeName: view.name, homeUrl: view.publicUrl, state: view.state, homeRemoved: view.removed });
+  }
+
+  /** Renames a database, on its home: the catalog, and this server's registry. */
+  async renameDatabase(databaseId: string, name: string): Promise<void> {
+    this.requireHome(databaseId, "its name");
+    const at = this.#now().toISOString();
+    await this.#deployment.changeCatalog(databaseId, (current) => (current === undefined || current.name === name ? current : { ...current, name, nameAt: at }));
+    await this.#options.databases.rename(databaseId, name);
+  }
+
+  #register(state: OpenDatabase, target: ServerRecord): Promise<{ ticket: JsonObject }> {
+    return this.#driver.call("replicas.register", { handle: state.handle, principal: SERVER_PRINCIPAL, name: target.name });
+  }
+
+  #heldHere(databaseId: string): OpenDatabase {
+    const state = this.#options.databases.get(databaseId);
+    if (state === undefined || state.status !== "open") throw new PeerError("NOT_FOUND", `This server doesn't hold database ${databaseId}`);
+    return state;
+  }
+
+  /**
+   * Adds a database held here to another server: a ticket, made here, sent
+   * at once if this server runs a link to it, else kept for it to collect in
+   * its next round over its link to this server. LINK_NEEDED when neither
+   * runs a link to the other.
+   */
+  async addToServer(databaseId: string, serverId: string, by: string): Promise<Delivery> {
+    const state = this.#heldHere(databaseId);
+    const target = this.#deployment.server(serverId);
+    if (target === undefined) throw new PeerError("NOT_FOUND", `There is no server ${serverId}`);
+    if (target.removed !== null) throw new PeerError("SERVER_REMOVED", `${target.name} was removed from the deployment`);
+    if (Object.hasOwn(target.holds, databaseId) || serverId === this.serverId) throw new PeerError("ALREADY_HELD", `${target.name} holds this database already`);
+    const run = this.runLinks().find((link) => link.peer === serverId);
+    const theirs = this.#deployment.links().some((link) => link.runner === serverId && link.peer === this.serverId && link.status === "active");
+    if (run === undefined && !theirs) {
+      throw new PeerError("LINK_NEEDED", `There is no link between this server and ${target.name} yet: link them first`, { serverId });
+    }
+    const { ticket } = await this.#register(state, target);
+    const name = JSON.stringify(state.record.name);
+    if (run !== undefined) {
+      // The catalog record reaches it first, so it knows the database the ticket is for.
+      await this.runRound(run.linkId);
+      try {
+        await callPeer(this.#options.fetch, run.peerUrl, "/tickets/deliver", { body: { databaseId, ticket }, token: run.token });
+      } catch (error) {
+        throw this.#asPeerError(error, target.name);
+      }
+      this.#log(`Database ${name} added to ${target.name} by ${by}: the ticket was delivered`);
+      void this.runRound(run.linkId).catch(() => undefined);
+      return "delivered";
+    }
+    await this.#serverDb.putRecord("outgoingTicket", { ticketId: randomUUID(), databaseId, target: serverId, ticket, createdAt: this.#now().toISOString() });
+    this.#log(`Database ${name} added to ${target.name} by ${by}: the ticket waits for its next round with this server`);
+    return "collect";
+  }
+
+  /** Adds a database another server holds to this one: asks a holder this server runs a link to for a ticket. */
+  async addHere(databaseId: string, by: string): Promise<void> {
+    if (this.#options.databases.get(databaseId) !== undefined) throw new PeerError("ALREADY_HELD", "This server holds this database already");
+    const catalog = this.#deployment.catalogEntry(databaseId);
+    if (catalog === undefined) throw new PeerError("NOT_FOUND", `There is no database ${databaseId} in the deployment`);
+    const holders = this.#deployment.holders(databaseId);
+    const run = this.runLinks().find((link) => holders.some((server) => server.serverId === link.peer));
+    if (run === undefined) {
+      throw new PeerError("LINK_NEEDED", "This server runs no link to a server that holds this database: link to one first", { serverId: holders[0]?.serverId ?? null });
+    }
+    let answer: { ticket: JsonObject };
+    try {
+      answer = await callPeer(this.#options.fetch, run.peerUrl, "/tickets/request", { body: { databaseId }, token: run.token });
+    } catch (error) {
+      throw this.#asPeerError(error, this.#deployment.server(run.peer)?.name ?? run.peer);
+    }
+    await this.#takeTicket(databaseId, answer.ticket, catalog);
+    this.#log(`Database ${JSON.stringify(catalog.name)} added to this server by ${by}, from ${this.#deployment.server(run.peer)?.name ?? run.peer}`);
+    await this.runRound(run.linkId);
+  }
+
+  async #takeTicket(databaseId: string, ticket: JsonObject, catalog: CatalogRecord): Promise<void> {
+    await this.#options.databases.addFromTicket({ ticket, databaseId, name: catalog.name, createdAt: catalog.createdAt, createdBy: catalog.createdBy, home: catalog.home.home });
+    await this.#reconcileDatabases();
+  }
+
+  /** As the server called: takes a ticket another server delivers. */
+  async receiveTicket(caller: PeerCaller, databaseId: string, ticket: JsonObject): Promise<void> {
+    if (this.#options.databases.get(databaseId) !== undefined) throw new PeerError("ALREADY_HELD", "This server holds that database already");
+    let catalog = this.#deployment.catalogEntry(databaseId);
+    if (catalog === undefined) {
+      await this.#deployment.reload();
+      catalog = this.#deployment.catalogEntry(databaseId);
+    }
+    if (catalog === undefined) throw new PeerError("NOT_FOUND", "This server doesn't know that database yet: sync the directory first");
+    await this.#takeTicket(databaseId, ticket, catalog);
+    this.#log(`Database ${JSON.stringify(catalog.name)} added to this server, from ${this.#deployment.server(caller.serverId)?.name ?? caller.serverId}`);
+  }
+
+  /** As the server called: the tickets kept for the caller, handed over once. */
+  async ticketsFor(caller: PeerCaller): Promise<{ databaseId: string; ticket: JsonObject }[]> {
+    const tickets = this.#serverDb.records("outgoingTicket") as unknown as OutgoingTicket[];
+    const mine = tickets.filter((entry) => entry.target === caller.serverId);
+    for (const entry of mine) await this.#serverDb.deleteRecord("outgoingTicket", entry.ticketId);
+    return mine.map((entry) => ({ databaseId: entry.databaseId, ticket: entry.ticket }));
+  }
+
+  /** As the server called: a ticket for the caller, for a database held here. */
+  async requestTicket(caller: PeerCaller, databaseId: string): Promise<JsonObject> {
+    const state = this.#heldHere(databaseId);
+    const target = this.#deployment.server(caller.serverId);
+    if (target === undefined) throw new PeerError("NOT_FOUND", "This server doesn't know the asking server yet");
+    if (Object.hasOwn(target.holds, databaseId)) throw new PeerError("ALREADY_HELD", `${target.name} holds this database already`);
+    const { ticket } = await this.#register(state, target);
+    this.#log(`Gave ${target.name} a ticket for database ${JSON.stringify(state.record.name)}`);
+    return ticket;
+  }
+
+  /** In a round this server runs: collects the tickets the peer kept for it, and makes those replicas. */
+  async #collectTickets(link: RunLink): Promise<void> {
+    const { tickets } = await callPeer<{ tickets: { databaseId: string; ticket: JsonObject }[] }>(this.#options.fetch, link.peerUrl, "/tickets", { token: link.token });
+    for (const { databaseId, ticket } of tickets) {
+      const catalog = this.#deployment.catalogEntry(databaseId);
+      if (catalog === undefined || this.#options.databases.get(databaseId) !== undefined) {
+        this.#log(`A ticket from ${this.#deployment.server(link.peer)?.name ?? link.peer} for database ${databaseId} was dropped: ${catalog === undefined ? "the database isn't in the catalog here" : "it is here already"}`);
+        continue;
+      }
+      try {
+        await this.#takeTicket(databaseId, ticket, catalog);
+        this.#log(`Database ${JSON.stringify(catalog.name)} added to this server, from ${this.#deployment.server(link.peer)?.name ?? link.peer}`);
+      } catch (error) {
+        this.#log(`Making database ${JSON.stringify(catalog.name)} from ${this.#deployment.server(link.peer)?.name ?? link.peer}'s ticket failed: ${errorText(error)}`);
+      }
+    }
+  }
+
+  /**
+   * Removes a database from another server: retires its replica, here. That
+   * server takes the database off once the retirement reaches it.
+   */
+  async removeFromServer(databaseId: string, serverId: string, by: string): Promise<void> {
+    const state = this.#heldHere(databaseId);
+    if (serverId === this.serverId) throw new PeerError("NOT_ALLOWED", "A server can't remove its own copy: remove it from another server that holds the database");
+    const target = this.#deployment.server(serverId);
+    const instanceId = target?.holds[databaseId];
+    if (target === undefined || instanceId === undefined) throw new PeerError("NOT_FOUND", "That server doesn't hold this database");
+    // The home must keep holding the database: without it nobody could
+    // change its access lists, and no other server could take it over.
+    if (this.#deployment.homeRecord(databaseId)?.home === serverId) {
+      throw new PeerError("NOT_ALLOWED", `${target.name} is this database's home: move the home to another server that holds it first`, { home: serverId });
+    }
+    try {
+      await this.#driver.call("replicas.retire", { handle: state.handle, principal: SERVER_PRINCIPAL, instanceId });
+    } catch (error) {
+      if (error instanceof DriverError) throw new PeerError("NOT_ALLOWED", error.message, { code: error.code });
+      throw error;
+    }
+    const at = this.#now().toISOString();
+    await this.#deployment.changeCatalog(databaseId, (current) =>
+      current === undefined || Object.hasOwn(current.retired, instanceId) ? current : { ...current, retired: { ...current.retired, [instanceId]: { at, by, on: this.serverId } } },
+    );
+    this.#log(`Database ${JSON.stringify(state.record.name)} removed from ${target.name} by ${by}: its replica is retired, and it leaves that server once that reaches it`);
   }
 
   async #wrap<T>(work: () => Promise<T>): Promise<T> {

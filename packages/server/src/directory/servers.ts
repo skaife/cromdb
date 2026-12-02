@@ -46,10 +46,33 @@ export interface ServerRecord {
   /** The instance ID of its replica of the directory. */
   readonly directoryInstanceId: string;
   readonly removed: Removal | null;
-  /** Its marks of each home it knows: "directory", later database IDs. */
+  /** Its marks of each home it knows: "directory", and database IDs. */
   readonly homes: Readonly<Record<string, HomeMark>>;
+  /** The databases it holds a replica of, by databaseId: the replica's instance ID. Written by the server itself. */
+  readonly holds: Readonly<Record<string, string>>;
+  readonly holdsAt: string;
   readonly changedAt: string;
   readonly changedOn: string;
+}
+
+/** A database of the deployment, in the catalog: which servers hold it is in their own records. */
+export interface CatalogRecord {
+  readonly databaseId: string;
+  readonly name: string;
+  readonly nameAt: string;
+  readonly createdAt: string;
+  /** A person ID. */
+  readonly createdBy: string;
+  /** The serverId it was created on. */
+  readonly createdOn: string;
+  /** Its home: the one server that may change its access lists and name. */
+  readonly home: HomeRecord;
+  /**
+   * Replicas another server removed (retired), by instance ID. The engine
+   * refuses a retired replica's sync, so it learns of its removal here: its
+   * server takes the database off.
+   */
+  readonly retired: Readonly<Record<string, Removal>>;
 }
 
 export const LINK_STATUSES = ["active", "revoked"] as const;
@@ -114,6 +137,15 @@ export function readServer(content: JsonObject): ServerRecord | undefined {
     isObject(levelsValue) && typeof has(levelsValue, "min") === "number" && typeof has(levelsValue, "max") === "number"
       ? { min: has(levelsValue, "min") as number, max: has(levelsValue, "max") as number }
       : undefined;
+  const holdsValue = has(content, "holds");
+  const holds: Record<string, string> = {};
+  if (isObject(holdsValue)) {
+    for (const key of Object.keys(holdsValue)) {
+      const instance = holdsValue[key];
+      if (typeof instance === "string") holds[key] = instance;
+    }
+  }
+  const holdsAtValue = has(content, "holdsAt");
   const homesValue = has(content, "homes");
   const homes: Record<string, HomeMark> = {};
   if (isObject(homesValue)) {
@@ -135,6 +167,9 @@ export function readServer(content: JsonObject): ServerRecord | undefined {
     directoryInstanceId: text("directoryInstanceId"),
     removed: readRemoval(has(content, "removed")),
     homes,
+    holds,
+    // Records written before servers held databases of each other have none.
+    holdsAt: isIsoTime(holdsAtValue) ? holdsAtValue : time("joinedAt"),
     changedAt: time("changedAt"),
     changedOn: text("changedOn"),
   };
@@ -167,11 +202,13 @@ export function serverContent(record: ServerRecord): { content: JsonObject; fiel
     directoryInstanceId: record.directoryInstanceId,
     removed: record.removed === null ? null : { at: record.removed.at, by: record.removed.by, on: record.removed.on },
     homes,
+    holds: { ...record.holds },
+    holdsAt: record.holdsAt,
     changedAt: record.changedAt,
     changedOn: record.changedOn,
   };
   const fieldTypes: Record<string, "datetime"> = {};
-  for (const key of ["nameAt", "publicUrlAt", "versionAt", "joinedAt", "changedAt"]) fieldTypes[`/${key}`] = "datetime";
+  for (const key of ["nameAt", "publicUrlAt", "versionAt", "joinedAt", "holdsAt", "changedAt"]) fieldTypes[`/${key}`] = "datetime";
   if (record.removed !== null) fieldTypes["/removed/at"] = "datetime";
   return { content, fieldTypes };
 }
@@ -210,8 +247,9 @@ export function mergeServerTwo(a: ServerRecord, b: ServerRecord): ServerRecord {
     const y = Object.hasOwn(b.homes, key) ? b.homes[key] : undefined;
     homes[key] = x === undefined ? (y as HomeMark) : y === undefined ? x : mergeMarks(x, y);
   }
+  const holds = newer({ holds: a.holds, holdsAt: a.holdsAt }, { holds: b.holds, holdsAt: b.holdsAt }, (f) => f.holdsAt);
   const changed = newer({ changedAt: a.changedAt, changedOn: a.changedOn }, { changedAt: b.changedAt, changedOn: b.changedOn }, (f) => f.changedAt);
-  return { serverId: a.serverId, ...name, ...url, ...version, ...joined, removed, homes, ...changed };
+  return { serverId: a.serverId, ...name, ...url, ...version, ...joined, removed, homes, ...holds, ...changed };
 }
 
 export function mergeServers(versions: readonly ServerRecord[]): ServerRecord {
@@ -307,4 +345,77 @@ export function mergeDeployments(versions: readonly DeploymentRecord[]): Deploym
     const home = mergeHomeTwo(a.home, b.home);
     return { deploymentId: compareStrings(a.deploymentId, b.deploymentId) <= 0 ? a.deploymentId : b.deploymentId, home };
   }, first);
+}
+
+export function readCatalog(content: JsonObject): CatalogRecord | undefined {
+  if (has(content, "type") !== "database" || has(content, "schema") !== SERVER_SCHEMA) return undefined;
+  const text = (key: string) => {
+    const value = has(content, key);
+    return typeof value === "string" ? value : undefined;
+  };
+  const time = (key: string) => {
+    const value = has(content, key);
+    return isIsoTime(value) ? value : undefined;
+  };
+  const record = {
+    databaseId: text("databaseId"),
+    name: text("name"),
+    nameAt: time("nameAt"),
+    createdAt: time("createdAt"),
+    createdBy: text("createdBy"),
+    createdOn: text("createdOn"),
+    home: readHomeRecord(has(content, "home")),
+    retired: readRetired(has(content, "retired")),
+  };
+  return Object.values(record).some((value) => value === undefined) ? undefined : (record as CatalogRecord);
+}
+
+export function catalogContent(record: CatalogRecord): { content: JsonObject; fieldTypes: FieldTypes } {
+  const { home } = record;
+  return {
+    content: {
+      type: "database",
+      schema: SERVER_SCHEMA,
+      databaseId: record.databaseId,
+      name: record.name,
+      nameAt: record.nameAt,
+      createdAt: record.createdAt,
+      createdBy: record.createdBy,
+      createdOn: record.createdOn,
+      home: { generation: home.generation, home: home.home, kind: home.kind, at: home.at, by: home.by, on: home.on },
+      retired: Object.fromEntries(Object.entries(record.retired).map(([instanceId, removal]) => [instanceId, { at: removal.at, by: removal.by, on: removal.on }])),
+    },
+    fieldTypes: {
+      "/nameAt": "datetime",
+      "/createdAt": "datetime",
+      "/home/at": "datetime",
+      ...Object.fromEntries(Object.keys(record.retired).map((instanceId) => [`/retired/${instanceId.replaceAll("~", "~0").replaceAll("/", "~1")}/at`, "datetime" as const])),
+    },
+  };
+}
+
+/** Versions of one database's catalog record merged: the newest name, the home by the home rule. */
+export function mergeCatalog(versions: readonly CatalogRecord[]): CatalogRecord {
+  const [first, ...rest] = versions;
+  if (first === undefined) throw new Error("No versions to merge");
+  return rest.reduce((a, b) => {
+    const name = newer({ name: a.name, nameAt: a.nameAt }, { name: b.name, nameAt: b.nameAt }, (f) => f.nameAt);
+    const created = compareTimes(a.createdAt, b.createdAt) <= 0 ? a : b;
+    const retired: Record<string, Removal> = { ...b.retired };
+    for (const [instanceId, removal] of Object.entries(a.retired)) {
+      const other = retired[instanceId];
+      retired[instanceId] = other === undefined || compareTimes(removal.at, other.at) < 0 || (removal.at === other.at && compareStrings(canonicalJson(removal), canonicalJson(other)) < 0) ? removal : other;
+    }
+    return { ...a, ...name, createdAt: created.createdAt, createdBy: created.createdBy, createdOn: created.createdOn, home: mergeHomeTwo(a.home, b.home), retired };
+  }, first);
+}
+
+function readRetired(value: JsonValue | undefined): Record<string, Removal> {
+  const retired: Record<string, Removal> = {};
+  if (value === undefined || !isObject(value)) return retired;
+  for (const instanceId of Object.keys(value)) {
+    const removal = readRemoval(value[instanceId]);
+    if (removal !== undefined && removal !== null) retired[instanceId] = removal;
+  }
+  return retired;
 }

@@ -22,6 +22,10 @@ import {
   SyncBatch,
   SyncHello,
   SyncPosition,
+  TicketAnswer,
+  TicketDelivery,
+  TicketList,
+  TicketRequest,
   TokenRequest,
 } from "./schemas.js";
 
@@ -202,5 +206,51 @@ export const PEER_ROUTES: readonly Route[] = [
     responses: { 200: json("What was applied.", SyncApplied), 404: unknownDatabase, 409: syncRefused },
     handler: (context) =>
       peerErrors(async () => ({ status: 200, json: await context.services.peers.apply(caller(context), context.params["databaseId"] ?? "", (context.body as { batch: JsonObject }).batch) })),
+  },
+  {
+    method: "post",
+    path: "/api/v0/peer/tickets/deliver",
+    operationId: "peerDeliverTicket",
+    summary: "The caller adds a database it holds to this server: this server makes its replica from the ticket.",
+    tag: "server",
+    auth: "peer",
+    body: TicketDelivery,
+    responses: {
+      200: json("Made: this server holds the database now.", TicketRequest),
+      404: json("NOT_FOUND: the database isn't in this server's catalog yet.", ErrorBody),
+      409: json("ALREADY_HELD: this server holds it already.", ErrorBody),
+    },
+    handler: (context) =>
+      peerErrors(async () => {
+        const { databaseId, ticket } = context.body as { databaseId: string; ticket: JsonObject };
+        await context.services.peers.receiveTicket(caller(context), databaseId, ticket);
+        return { status: 200, json: { databaseId } };
+      }),
+  },
+  {
+    method: "get",
+    path: "/api/v0/peer/tickets",
+    operationId: "peerTickets",
+    summary: "The tickets this server keeps for the caller, for databases added to it here: handed over once.",
+    tag: "server",
+    auth: "peer",
+    responses: { 200: json("The tickets.", TicketList) },
+    handler: (context) => peerErrors(async () => ({ status: 200, json: { tickets: await context.services.peers.ticketsFor(caller(context)) } })),
+  },
+  {
+    method: "post",
+    path: "/api/v0/peer/tickets/request",
+    operationId: "peerRequestTicket",
+    summary: "The caller asks for a ticket for a database this server holds, to add it to itself.",
+    tag: "server",
+    auth: "peer",
+    body: TicketRequest,
+    responses: {
+      200: json("The ticket: single use.", TicketAnswer),
+      404: json("NOT_FOUND: this server doesn't hold it, or doesn't know the caller yet.", ErrorBody),
+      409: json("ALREADY_HELD: the caller holds it already.", ErrorBody),
+    },
+    handler: (context) =>
+      peerErrors(async () => ({ status: 200, json: { ticket: await context.services.peers.requestTicket(caller(context), (context.body as { databaseId: string }).databaseId) } })),
   },
 ];

@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { DriverError, type AclData, type AclLists, type DocumentData, type Input, type OperationName, type Output } from "@cromdb/driver";
 import type { OpenDatabase } from "../databases.js";
 import { SERVER_PRINCIPAL } from "../directory/directory.js";
+import { PeerError } from "../peers/peers.js";
 import { stateOf } from "../states.js";
 import { compareStrings } from "../text.js";
 import { ApiError } from "./errors.js";
@@ -53,7 +54,23 @@ function accessJson(access: Access) {
 async function databaseJson(context: Context, database: OpenDatabase, access: Access) {
   const { record } = database;
   const state = stateOf(await call(context, database, "sync.state", {}));
-  return { databaseId: record.databaseId, name: record.name, createdAt: record.createdAt, createdBy: record.createdBy, access: accessJson(access), state };
+  return { databaseId: record.databaseId, name: record.name, createdAt: record.createdAt, createdBy: record.createdBy, access: accessJson(access), state, home: context.services.peers.homeView(record.databaseId) ?? null };
+}
+
+/** Refuses a change only the database's home may make, here 409 NOT_HOME. */
+function requireHome(context: Context, databaseId: string, what: string): void {
+  try {
+    context.services.peers.requireHome(databaseId, what);
+  } catch (error) {
+    if (error instanceof PeerError) throw new ApiError(error.code, error.message, error.details);
+    throw error;
+  }
+}
+
+/** The server of the deployment whose copy a replica is, as a field. */
+function heldBy(context: Context, databaseId: string, instanceId: string): { heldBy?: { serverId: string; name: string } } {
+  const holder = context.services.peers.holderOf(databaseId, instanceId);
+  return holder === undefined ? {} : { heldBy: holder };
 }
 
 function aclJson(acl: AclData) {
@@ -348,6 +365,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
         throw new ApiError("INVALID_INPUT", "name must not be blank", { path: "/name" });
       }
       const db = await context.services.databases.create({ name, personId: personId(context), now: context.services.now() });
+      await context.services.peers.databaseCreated(db);
       return { status: 201, json: await databaseJson(context, db, await mine(context, db)), location: `/api/v0/databases/${db.record.databaseId}` };
     },
   },
@@ -404,7 +422,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
     path: "/api/v0/databases/{databaseId}/settings",
     operationId: "saveDatabaseSettings",
     summary:
-      "Renames the database on this server and sets how long deletions are kept. For its admins. The name is this server's only; purgeAfterDays is shared by every replica, and when two admins change it before their replicas sync, the larger value wins.",
+      "Renames the database and sets how long deletions are kept. For its admins. The name is shared by every server that holds it, and is changed only on the database's home; purgeAfterDays is shared by every replica, may be changed on any, and when two admins change it before their replicas sync, the larger value wins.",
     tag: "databases",
     auth: "person",
     ifMatch: true,
@@ -414,6 +432,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       200: json("The settings saved; ETag is their new version.", DatabaseSettings, { etag: true }),
       403: error("ACCESS_DENIED: you aren't an admin of this database."),
       404: notFound,
+      409: error("NOT_HOME: a new name, on a server that isn't the database's home (details.home, homeName, homeUrl). READ_ONLY: this server's copy takes no changes now."),
     },
     handler: async (context) => {
       const { db, access } = await visibleDatabase(context);
@@ -429,10 +448,12 @@ export const DATABASE_ROUTES: readonly Route[] = [
       if (context.ifMatch !== current.etag) {
         throw new ApiError("STALE_VERSION", "The settings have changed since you read them; read them again");
       }
+      if (name !== db.record.name) requireHome(context, db.record.databaseId, "its name");
       if (body.purgeAfterDays !== current.json.purgeAfterDays) {
         await run(context, db, "settings.save", { settings: { purgeAfterDays: body.purgeAfterDays } });
       }
-      const saved = name === db.record.name ? db : await context.services.databases.rename(db.record.databaseId, name);
+      if (name !== db.record.name) await context.services.peers.renameDatabase(db.record.databaseId, name);
+      const saved = context.services.databases.get(db.record.databaseId) as OpenDatabase;
       const { json: reply, etag } = await settingsJson(context, saved);
       return { status: 200, json: reply, etag };
     },
@@ -462,6 +483,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
             ...(replica.knownThrough === undefined || replica.instanceId === instanceId ? {} : { knownThrough: replica.knownThrough }),
             status: replica.status,
             ...(replica.introducedBy === undefined ? {} : { introducedBy: replica.introducedBy }),
+            ...heldBy(context, db.record.databaseId, replica.instanceId),
           })),
           stale: state.stale,
           ...(state.staleSource === undefined ? {} : { staleSource: state.staleSource }),
@@ -483,7 +505,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       204: { description: "Retired." },
       403: error("ACCESS_DENIED: you aren't an admin of this database."),
       404: error(`NOT_FOUND: ${NO_DATABASE} Or the database knows no replica with this instance ID.`),
-      409: error("READ_ONLY: this copy takes no changes now. RETIRE_REFUSED: it is this server's own copy."),
+      409: error("READ_ONLY: this copy takes no changes now. RETIRE_REFUSED: it is this server's own copy, or another server's copy (details.serverId), which is removed from that server instead."),
     },
     handler: async (context) => {
       const { db, access } = await visibleDatabase(context);
@@ -497,6 +519,12 @@ export const DATABASE_ROUTES: readonly Route[] = [
       }
       if ((await info(context, db)).instanceId === instanceId) {
         throw new ApiError("RETIRE_REFUSED", "This is the server's own copy; a replica can't retire itself");
+      }
+      // Another server's copy is removed from that server, so that it learns
+      // of it; retired here alone, it would stay read-only there for good.
+      const holder = context.services.peers.holderOf(db.record.databaseId, instanceId);
+      if (holder !== undefined) {
+        throw new ApiError("RETIRE_REFUSED", `This is ${holder.name}'s copy: remove the database from ${holder.name} instead`, { serverId: holder.serverId, serverName: holder.name });
       }
       await run(context, db, "replicas.retire", { instanceId });
       context.services.log(`Replica ${instanceId} of database ${db.record.databaseId} (${JSON.stringify(db.record.name)}) retired by ${personId(context)}`);
@@ -536,6 +564,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       200: json("The access lists; ETag is their new version.", Acl, { etag: true }),
       403: error("ACCESS_DENIED: you aren't an admin of this database, or you would lock yourself out."),
       404: notFound,
+      409: error("NOT_HOME: this server isn't the database's home, where its access lists are changed (details.home, homeName, homeUrl). READ_ONLY: this server's copy takes no changes now."),
     },
     handler: async (context) => {
       const db = database(context);
@@ -543,6 +572,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
         throw noDatabase(db.record.databaseId);
       }
       const lists = context.body as AclLists;
+      requireHome(context, db.record.databaseId, "its access lists");
       const problem = aclProblem(lists);
       if (problem !== undefined) {
         throw new ApiError("INVALID_INPUT", `The body at "${problem.path}" ${problem.problem}`, { path: problem.path });

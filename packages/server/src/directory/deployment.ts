@@ -9,10 +9,14 @@
 import { randomUUID } from "node:crypto";
 import { DriverError, type DocumentData, type Driver, type FieldTypes, type JsonObject } from "@cromdb/driver";
 import { SERVER_PRINCIPAL, type Log } from "./directory.js";
-import { ackFor, confirmRecord, homeState, moveRecord, takeoverRecord, type HomeMark, type HomeRecord, type HomeState } from "./home.js";
+import { ackFor, confirmRecord, homeState, moveRecord, takeoverRecord, type HomeAck, type HomeMark, type HomeRecord, type HomeState } from "./home.js";
 import {
+  catalogContent,
   deploymentContent,
   DIRECTORY_HOME,
+  mergeCatalog,
+  readCatalog,
+  type CatalogRecord,
   linkContent,
   mergeDeployments,
   mergeLinks,
@@ -58,6 +62,7 @@ interface Kind<T> {
 const SERVER: Kind<ServerRecord> = { type: "server", read: readServer, merge: mergeServers, content: serverContent };
 const LINK: Kind<LinkRecord> = { type: "link", read: readLink, merge: mergeLinks, content: linkContent };
 const DEPLOYMENT: Kind<DeploymentRecord> = { type: "deployment", read: readDeployment, merge: mergeDeployments, content: deploymentContent };
+const CATALOG: Kind<CatalogRecord> = { type: "database", read: readCatalog, merge: mergeCatalog, content: catalogContent };
 
 export interface DeploymentOptions {
   readonly driver: Driver;
@@ -80,6 +85,7 @@ export class Deployment {
   #servers = new Map<string, Entry<ServerRecord>>();
   #links = new Map<string, Entry<LinkRecord>>();
   #deployment: Entry<DeploymentRecord> | undefined;
+  #catalog = new Map<string, Entry<CatalogRecord>>();
   #queue: Promise<void> = Promise.resolve();
 
   private constructor(options: DeploymentOptions) {
@@ -178,9 +184,15 @@ export class Deployment {
     for (const entry of await this.#readAll(DEPLOYMENT)) {
       deployment = deployment === undefined ? entry : { ...deployment, value: mergeDeployments([deployment.value, entry.value]) };
     }
+    const catalog = new Map<string, Entry<CatalogRecord>>();
+    for (const entry of await this.#readAll(CATALOG)) {
+      const other = catalog.get(entry.value.databaseId);
+      catalog.set(entry.value.databaseId, other === undefined ? entry : { ...other, value: mergeCatalog([other.value, entry.value]) });
+    }
     this.#servers = servers;
     this.#links = links;
     this.#deployment = deployment;
+    this.#catalog = catalog;
   }
 
   // -------------------------------------------------------------------------
@@ -225,7 +237,7 @@ export class Deployment {
 
   /** How many of the documents read are in conflict. */
   get conflicts(): number {
-    return [...this.#servers.values(), ...this.#links.values(), ...(this.#deployment === undefined ? [] : [this.#deployment])].filter((entry) => entry.conflictVersion !== null).length;
+    return [...this.#servers.values(), ...this.#links.values(), ...this.#catalog.values(), ...(this.#deployment === undefined ? [] : [this.#deployment])].filter((entry) => entry.conflictVersion !== null).length;
   }
 
   /** Each server's mark of a home, by serverId. */
@@ -238,11 +250,40 @@ export class Deployment {
     return marks;
   }
 
+  /** The catalog: every database of the deployment. */
+  catalog(): CatalogRecord[] {
+    return [...this.#catalog.values()].map((entry) => entry.value);
+  }
+
+  catalogEntry(databaseId: string): CatalogRecord | undefined {
+    return this.#catalog.get(databaseId)?.value;
+  }
+
+  /** The servers that hold a database, by their own records, removed ones left out. */
+  holders(databaseId: string): ServerRecord[] {
+    return this.remaining().filter((server) => Object.hasOwn(server.holds, databaseId));
+  }
+
+  /** A home's record: the directory's (key DIRECTORY_HOME) or a database's. */
+  homeRecord(key: string): HomeRecord | undefined {
+    return key === DIRECTORY_HOME ? this.deployment?.home : this.catalogEntry(key)?.home;
+  }
+
+  /** The servers that count for a home: every remaining server for the directory, the remaining holders for a database. */
+  homeServers(key: string): string[] {
+    return (key === DIRECTORY_HOME ? this.remaining() : this.holders(key)).map((server) => server.serverId);
+  }
+
+  /** Where this server stands with a home; undefined when there is no record. */
+  homeOf(key: string): HomeState | undefined {
+    const record = this.homeRecord(key);
+    if (record === undefined) return undefined;
+    return homeState({ record, self: this.serverId, remaining: this.homeServers(key), marks: this.marks(key) });
+  }
+
   /** Where this server stands with the directory's home; undefined before the deployment record exists. */
   directoryHome(): HomeState | undefined {
-    const record = this.deployment?.home;
-    if (record === undefined) return undefined;
-    return homeState({ record, self: this.serverId, remaining: this.remaining().map((server) => server.serverId), marks: this.marks(DIRECTORY_HOME) });
+    return this.homeOf(DIRECTORY_HOME);
   }
 
   /** Whether this server may do the directory's housekeeping now. */
@@ -321,63 +362,95 @@ export class Deployment {
     );
   }
 
-  /** Brings this server's own ack of the directory's home up to date. Returns whether it wrote. */
+  #what(key: string): string {
+    return key === DIRECTORY_HOME ? "the directory" : `database ${JSON.stringify(this.catalogEntry(key)?.name ?? key)}`;
+  }
+
+  /** Writes a home's record: the deployment record for the directory, the catalog record for a database. */
+  async #setHome(key: string, record: HomeRecord): Promise<void> {
+    if (key === DIRECTORY_HOME) {
+      await this.#changeDeployment((deployment) => (deployment === undefined ? undefined : { ...deployment, home: record }));
+    } else {
+      await this.#change(CATALOG, () => this.#catalog.get(key), (entry) => (entry === undefined ? undefined : { ...entry, home: record }));
+    }
+  }
+
+  /**
+   * Brings this server's acks up to date: of the directory's home, and of
+   * the home of every database it holds. Returns whether it wrote.
+   */
   async acknowledgeHomes(now: Date): Promise<boolean> {
-    const record = this.deployment?.home;
-    if (record === undefined || this.self === undefined) return false;
-    const current = this.self.homes[DIRECTORY_HOME]?.ack;
-    const ack = ackFor(record, current);
-    if (ack === undefined) return false;
+    const self = this.self;
+    if (self === undefined) return false;
+    const keys = [DIRECTORY_HOME, ...Object.keys(self.holds)];
+    const acks = new Map<string, HomeAck>();
+    for (const key of keys) {
+      const record = this.homeRecord(key);
+      if (record === undefined) continue;
+      const ack = ackFor(record, self.homes[key]?.ack);
+      if (ack !== undefined) acks.set(key, ack);
+    }
+    if (acks.size === 0) return false;
     await this.changeServer(this.serverId, (server) => {
       if (server === undefined) return undefined;
-      const mark = server.homes[DIRECTORY_HOME] ?? {};
-      if (ackFor(record, mark.ack) === undefined) return server;
-      return { ...server, homes: { ...server.homes, [DIRECTORY_HOME]: { ...mark, ack } }, changedAt: now.toISOString(), changedOn: this.serverId };
+      const homes = { ...server.homes };
+      for (const [key, ack] of acks) {
+        const record = this.homeRecord(key);
+        if (record === undefined || ackFor(record, homes[key]?.ack) === undefined) continue;
+        homes[key] = { ...homes[key], ack };
+      }
+      return { ...server, homes, changedAt: now.toISOString(), changedOn: this.serverId };
     });
     return true;
   }
 
-  /** Moves the directory's home to another remaining server: only by the home. */
-  moveDirectoryHome(to: string, by: string, now: Date): Promise<HomeRecord> {
+  /** Moves a home to another server that counts for it: only by the home. */
+  moveHome(key: string, to: string, by: string, now: Date): Promise<HomeRecord> {
     return this.#serial(async () => {
-      const state = this.directoryHome();
-      if (state?.kind !== "home") throw new DeploymentError("NOT_HOME", "Only the directory's home can move it");
+      const what = this.#what(key);
+      const state = this.homeOf(key);
+      if (state?.kind !== "home") throw new DeploymentError("NOT_HOME", `Only the home of ${what} can move it`);
       const target = this.server(to);
       if (target === undefined) throw new DeploymentError("NOT_FOUND", `There is no server ${to}`);
       if (target.removed !== null) throw new DeploymentError("SERVER_REMOVED", `${target.name} was removed`);
       if (to === this.serverId) throw new DeploymentError("NOT_ALLOWED", "This server is the home already");
-      const written = await this.#changeDeployment((current) => (current === undefined ? undefined : { ...current, home: moveRecord(current.home, to, by, this.serverId, now.toISOString()) }));
-      return (written as DeploymentRecord).home;
+      if (!this.homeServers(key).includes(to)) throw new DeploymentError("NOT_ALLOWED", `${target.name} doesn't hold ${what}`);
+      const current = this.homeRecord(key) as HomeRecord;
+      const record = moveRecord(current, to, by, this.serverId, now.toISOString());
+      await this.#setHome(key, record);
+      return record;
     });
   }
 
   /**
-   * Takes the directory's home over, after its server was removed: writes
-   * the takeover, and this server's own ack and mark of it. The home is
-   * pending until every other remaining server acknowledges it.
+   * Takes a home over, after its server was removed: writes the takeover,
+   * and this server's own ack and mark of it. The home is pending until
+   * every other server that counts for it acknowledges it.
    */
-  takeOverDirectoryHome(by: string, now: Date): Promise<HomeRecord> {
+  takeOverHome(key: string, by: string, now: Date): Promise<HomeRecord> {
     return this.#serial(async () => {
-      const current = this.deployment;
-      if (current === undefined) throw new DeploymentError("NOT_FOUND", "The directory has no deployment record");
-      const home = this.server(current.home.home);
-      if (current.home.home === this.serverId) throw new DeploymentError("NOT_ALLOWED", "This server is the directory's home already");
+      const what = this.#what(key);
+      const current = this.homeRecord(key);
+      if (current === undefined) throw new DeploymentError("NOT_FOUND", `There is no record of ${what}'s home`);
+      if (current.home === this.serverId) throw new DeploymentError("NOT_ALLOWED", `This server is the home of ${what} already`);
+      const home = this.server(current.home);
       if (home !== undefined && home.removed === null) {
-        throw new DeploymentError("HOME_NOT_REMOVED", `The directory's home, ${home.name}, wasn't removed. Remove it first, or ask it to move the home.`);
+        throw new DeploymentError("HOME_NOT_REMOVED", `The home of ${what}, ${home.name}, wasn't removed. Remove it first, or ask it to move the home.`);
       }
       if (this.self?.removed !== null) throw new DeploymentError("SERVER_REMOVED", "This server was removed");
-      const record = takeoverRecord(current.home, this.serverId, by, now.toISOString());
+      if (!this.homeServers(key).includes(this.serverId)) throw new DeploymentError("NOT_ALLOWED", `This server doesn't hold ${what}: take it over on a server that does`);
+      const record = takeoverRecord(current, this.serverId, by, now.toISOString());
       await this.#change(SERVER, () => this.#servers.get(this.serverId), (server) =>
         server === undefined
           ? undefined
           : {
               ...server,
-              homes: { ...server.homes, [DIRECTORY_HOME]: { ack: { generation: record.generation, home: this.serverId }, tookOver: record.generation } },
+              homes: { ...server.homes, [key]: { ack: { generation: record.generation, home: this.serverId }, tookOver: record.generation } },
               changedAt: now.toISOString(),
               changedOn: this.serverId,
             },
       );
-      await this.#changeDeployment((deployment) => (deployment === undefined ? undefined : { ...deployment, home: record }));
+      await this.#setHome(key, record);
       return record;
     });
   }
@@ -387,20 +460,49 @@ export class Deployment {
    * or at once when a server admin overrides the wait. Writes this server's
    * own ack of the confirmed generation too.
    */
-  confirmDirectoryHome(by: string, now: Date, override: boolean): Promise<HomeRecord> {
+  confirmHome(key: string, by: string, now: Date, override: boolean): Promise<HomeRecord> {
     return this.#serial(async () => {
-      const state = this.directoryHome();
-      const current = this.deployment;
-      if (current === undefined || state?.kind !== "pending") throw new DeploymentError("NOT_ALLOWED", "This server isn't waiting to become the directory's home");
+      const state = this.homeOf(key);
+      const current = this.homeRecord(key);
+      if (current === undefined || state?.kind !== "pending") throw new DeploymentError("NOT_ALLOWED", `This server isn't waiting to become the home of ${this.#what(key)}`);
       if (!override && state.waitingFor.length > 0) throw new DeploymentError("NOT_ALLOWED", "Not every server has acknowledged the takeover yet");
-      const record = confirmRecord(current.home, this.serverId, by, now.toISOString());
+      const record = confirmRecord(current, this.serverId, by, now.toISOString());
       await this.#change(SERVER, () => this.#servers.get(this.serverId), (server) =>
         server === undefined
           ? undefined
-          : { ...server, homes: { ...server.homes, [DIRECTORY_HOME]: { ...server.homes[DIRECTORY_HOME], ack: { generation: record.generation, home: this.serverId } } }, changedAt: now.toISOString(), changedOn: this.serverId },
+          : { ...server, homes: { ...server.homes, [key]: { ...server.homes[key], ack: { generation: record.generation, home: this.serverId } } }, changedAt: now.toISOString(), changedOn: this.serverId },
       );
-      await this.#changeDeployment((deployment) => (deployment === undefined ? undefined : { ...deployment, home: record }));
+      await this.#setHome(key, record);
       return record;
+    });
+  }
+
+  moveDirectoryHome(to: string, by: string, now: Date): Promise<HomeRecord> {
+    return this.moveHome(DIRECTORY_HOME, to, by, now);
+  }
+
+  takeOverDirectoryHome(by: string, now: Date): Promise<HomeRecord> {
+    return this.takeOverHome(DIRECTORY_HOME, by, now);
+  }
+
+  confirmDirectoryHome(by: string, now: Date, override: boolean): Promise<HomeRecord> {
+    return this.confirmHome(DIRECTORY_HOME, by, now, override);
+  }
+
+  /** Writes a database's catalog record: change gets it as read now (undefined if there is none). */
+  changeCatalog(databaseId: string, change: (current: CatalogRecord | undefined) => CatalogRecord | undefined): Promise<CatalogRecord | undefined> {
+    return this.#serial(() => this.#change(CATALOG, () => this.#catalog.get(databaseId), change));
+  }
+
+  /** Writes which databases this server holds: change gets them as they are, by databaseId. */
+  changeHolds(now: Date, change: (holds: Record<string, string>) => Record<string, string>): Promise<ServerRecord | undefined> {
+    return this.changeServer(this.serverId, (server) => {
+      if (server === undefined) return undefined;
+      const holds = change({ ...server.holds });
+      const same = Object.keys(holds).length === Object.keys(server.holds).length && Object.entries(holds).every(([id, instance]) => server.holds[id] === instance);
+      if (same) return server;
+      const at = now.toISOString();
+      return { ...server, holds, holdsAt: at, changedAt: at, changedOn: this.serverId };
     });
   }
 
@@ -425,6 +527,7 @@ export class Deployment {
         ...[...this.#servers.values()].map((entry) => [SERVER, entry] as [Kind<never>, Entry<unknown>]),
         ...[...this.#links.values()].map((entry) => [LINK, entry] as [Kind<never>, Entry<unknown>]),
         ...(this.#deployment === undefined ? [] : [[DEPLOYMENT, this.#deployment] as [Kind<never>, Entry<unknown>]]),
+        ...[...this.#catalog.values()].map((entry) => [CATALOG, entry] as [Kind<never>, Entry<unknown>]),
       ];
       for (const [kind, entry] of all) {
         if (entry.conflictVersion === null) continue;

@@ -14,6 +14,7 @@ import { DatabaseBackupsScreen } from "../backups/DatabaseBackupsScreen.tsx";
 import { DocumentsScreen } from "../documents/DocumentsScreen.tsx";
 import { ReplicasScreen } from "../replicas/ReplicasScreen.tsx";
 import { DatabaseSettingsScreen } from "../settings/DatabaseSettingsScreen.tsx";
+import { HomeBanner } from "./home.tsx";
 import { readOnlyReason, ReadOnlyContext, StateBanner } from "./read-only.tsx";
 
 type State =
@@ -69,6 +70,7 @@ export function DatabasePage() {
       </nav>
       <h1 id="database-title">{database.name}</h1>
       <StateBanner database={database} onAdopted={() => setReloads(reloads + 1)} />
+      <HomeBanner database={database} onChanged={() => setReloads(reloads + 1)} />
       <nav aria-label="Database" className="tabs">
         <NavLink to={`${base}/documents`} className={tab}>
           Documents
@@ -104,7 +106,7 @@ export function DatabasePage() {
           path="access"
           element={database.access.admin ? <AccessScreen database={database} /> : <p className="muted">Only the database&apos;s admins can see who has access to it.</p>}
         />
-        <Route path="replicas" element={<ReplicasScreen database={database} />} />
+        <Route path="replicas" element={<ReplicasScreen database={database} onChanged={() => setReloads(reloads + 1)} />} />
         <Route
           path="backups"
           element={

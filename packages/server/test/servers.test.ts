@@ -3,6 +3,8 @@
 // directory's home. Each server has its own data directory and port; they
 // share the fake login provider, so the same people log in on each.
 
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { main } from "../src/cli/main.js";
 import { fingerprint } from "../src/peers/keys.js";
@@ -616,7 +618,14 @@ describe("what the new routes refuse", () => {
       case "linkServer":
         return {};
       case "moveDirectoryHome":
+      case "addDatabaseToServer":
+      case "removeDatabaseFromServer":
+      case "moveDatabaseHome":
         return { serverId: "x" };
+      case "peerDeliverTicket":
+        return { databaseId: "x", ticket: {} };
+      case "peerRequestTicket":
+        return { databaseId: "x" };
       case "peerHello":
         return { hello: {} };
       case "peerExport":
@@ -839,5 +848,305 @@ describe("one link per pair of servers", () => {
     expect(beta.links).toEqual([expect.objectContaining({ runHere: false, sync: null, served: { lastAt: expect.any(String), received: expect.any(Number) } })]);
     expect(beta.links[0].served.received).toBeGreaterThan(0);
     void a;
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Databases across servers
+
+async function newDatabase(browser: TestBrowser, name: string): Promise<string> {
+  const made = await browser.api("POST", "/api/v0/databases", { name });
+  expect(made.status).toBe(201);
+  return made.body.databaseId;
+}
+
+async function writeDocument(browser: TestBrowser, databaseId: string, title: string): Promise<string> {
+  const made = await browser.api("POST", `/api/v0/databases/${databaseId}/documents`, { content: { title } });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  return made.body.document?.id ?? made.body.id;
+}
+
+const titleOf = async (browser: TestBrowser, databaseId: string, documentId: string) =>
+  (await browser.api("GET", `/api/v0/databases/${databaseId}/documents/${documentId}`)).body?.content?.title as string | undefined;
+
+const catalogOf = async (browser: TestBrowser, databaseId: string) =>
+  ((await browser.api("GET", "/api/v0/server/databases")).body.databases as { databaseId: string }[]).find((entry) => entry.databaseId === databaseId) as any;
+
+describe("databases across servers", () => {
+  it("go to another server with a ticket: delivered over the link, or collected in its round", async () => {
+    const { a, b, adminA, adminB, } = await pair();
+    const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
+    // Made on b, which runs the link to a: the ticket is delivered at once.
+    const onB = await newDatabase(adminB, "Field notes");
+    const doc = await writeDocument(adminB, onB, "From b");
+    const delivered = await adminB.api("POST", `/api/v0/server/databases/${onB}/add`, { serverId: ids.a });
+    expect(delivered.body).toEqual({ delivery: "delivered" });
+    await until(async () => (await titleOf(adminA, onB, doc)) === "From b", "the document on a");
+    // Made on a, which runs no link to b: the ticket waits until b's round collects it.
+    await syncNow(adminB, ids.a);
+    const onA = await newDatabase(adminA, "Ledger");
+    await syncNow(adminB, ids.a);
+    const kept = await adminA.api("POST", `/api/v0/server/databases/${onA}/add`, { serverId: ids.b });
+    expect(kept.body).toEqual({ delivery: "collect" });
+    const round = await syncNow(adminB, ids.a);
+    expect(round.body.databases.map((entry: { name: string; error: unknown }) => [entry.name, entry.error])).toEqual(
+      expect.arrayContaining([
+        ["Field notes", null],
+        ["Ledger", null],
+      ]),
+    );
+    expect(b.server.databases.get(onA)?.status).toBe("open");
+    // Writes on both sides meet.
+    const fromA = await writeDocument(adminA, onA, "From a");
+    await syncNow(adminB, ids.a);
+    expect(await titleOf(adminB, onA, fromA)).toBe("From a");
+    const entry = await catalogOf(adminA, onA);
+    expect(entry).toMatchObject({ name: "Ledger", here: true, home: { serverId: ids.a, here: true } });
+    expect(entry.holders.map((holder: { name: string }) => holder.name).sort()).toEqual(["Alpha", "Beta"]);
+    expect((await adminA.api("POST", `/api/v0/server/databases/${onA}/add`, { serverId: ids.b })).body.error.code).toBe("ALREADY_HELD");
+    expect(b.logs.some((line) => /^Synced with Alpha: the directory and 2 databases, /.test(line))).toBe(true);
+  });
+
+  it("are added here from a holder this server runs a link to", async () => {
+    const { a, b, adminA, adminB } = await pair();
+    const id = await newDatabase(adminA, "Inventory");
+    const doc = await writeDocument(adminA, id, "Shelf 1");
+    await syncNow(adminB, a.server.peers.serverId);
+    const elsewhere = await catalogOf(adminB, id);
+    expect(elsewhere).toMatchObject({ here: false, home: { serverId: a.server.peers.serverId, here: false, state: "elsewhere" } });
+    const added = await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
+    expect(added.status).toBe(200);
+    expect(added.body.here).toBe(true);
+    expect(await titleOf(adminB, id, doc)).toBe("Shelf 1");
+    expect((await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`)).body.error.code).toBe("ALREADY_HELD");
+    expect((await adminB.api("POST", "/api/v0/server/databases/nothing/add-here")).status).toBe(404);
+  });
+
+  it("need a link between the two servers, and say so", async () => {
+    const a = await newServer({ serverName: "Alpha" });
+    const adminA = await adminOf(a);
+    const b = await joining(a, "Beta");
+    await approveAll(a, adminA, b);
+    const c = await joining(a, "Gamma");
+    await approveAll(a, adminA, c);
+    const adminB = await adminOf(b);
+    const adminC = await adminOf(c);
+    await syncNow(adminB, a.server.peers.serverId);
+    const id = await newDatabase(adminB, "Private");
+    await syncNow(adminB, a.server.peers.serverId);
+    await syncNow(adminC, a.server.peers.serverId);
+    const toC = await adminB.api("POST", `/api/v0/server/databases/${id}/add`, { serverId: c.server.peers.serverId });
+    expect(toC.status).toBe(409);
+    expect(toC.body.error).toMatchObject({ code: "LINK_NEEDED", details: { serverId: c.server.peers.serverId } });
+    const here = await adminC.api("POST", `/api/v0/server/databases/${id}/add-here`);
+    expect(here.body.error).toMatchObject({ code: "LINK_NEEDED", details: { serverId: b.server.peers.serverId } });
+    // Linked, it works.
+    expect((await adminC.api("POST", `/api/v0/server/servers/${b.server.peers.serverId}/link`, { address: b.server.url })).status).toBe(200);
+    expect((await adminC.api("POST", `/api/v0/server/databases/${id}/add-here`)).status).toBe(200);
+  });
+
+  it("change their access lists and name only on their home; elsewhere 409 NOT_HOME, and the name follows", async () => {
+    const { a, b, adminA, adminB } = await pair();
+    const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
+    const id = await newDatabase(adminA, "Projects");
+    await syncNow(adminB, ids.a);
+    await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
+    const acl = await adminB.api("GET", `/api/v0/databases/${id}/acl`);
+    const refused = await adminB.api("PUT", `/api/v0/databases/${id}/acl`, { ...acl.body, readers: [...acl.body.readers, "*"], version: undefined, createdAt: undefined, createdBy: undefined, updatedAt: undefined, updatedBy: undefined }, { "if-match": acl.headers.get("etag") ?? "" });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatchObject({ code: "NOT_HOME", details: { home: ids.a, homeName: "Alpha", homeRemoved: false } });
+    const settings = await adminB.api("GET", `/api/v0/databases/${id}/settings`);
+    const rename = await adminB.api("PUT", `/api/v0/databases/${id}/settings`, { name: "Elsewhere", purgeAfterDays: settings.body.purgeAfterDays }, { "if-match": settings.headers.get("etag") ?? "" });
+    expect(rename.body.error.code).toBe("NOT_HOME");
+    // Purge days may change anywhere.
+    const purge = await adminB.api("PUT", `/api/v0/databases/${id}/settings`, { name: "Projects", purgeAfterDays: 40 }, { "if-match": settings.headers.get("etag") ?? "" });
+    expect(purge.status).toBe(200);
+    expect((await adminB.api("GET", `/api/v0/databases/${id}`)).body.home).toMatchObject({ serverId: ids.a, here: false, state: "elsewhere" });
+    // On the home, the new name reaches every holder.
+    const onA = await adminA.api("GET", `/api/v0/databases/${id}/settings`);
+    expect((await adminA.api("PUT", `/api/v0/databases/${id}/settings`, { name: "Projects 2027", purgeAfterDays: onA.body.purgeAfterDays }, { "if-match": onA.headers.get("etag") ?? "" })).status).toBe(200);
+    await syncNow(adminB, ids.a);
+    expect(b.server.databases.get(id)?.record.name).toBe("Projects 2027");
+  });
+
+  it("are removed from a server by another holder, and leave it once that reaches it", async () => {
+    const { a, b, adminA, adminB } = await pair();
+    const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
+    const id = await newDatabase(adminA, "Scratch");
+    await syncNow(adminB, ids.a);
+    await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
+    expect((await adminA.api("POST", `/api/v0/server/databases/${id}/remove`, { serverId: ids.a })).body.error.code).toBe("NOT_ALLOWED");
+    expect((await adminA.api("POST", `/api/v0/server/databases/${id}/remove`, { serverId: "nobody" })).status).toBe(404);
+    const removed = await adminA.api("POST", `/api/v0/server/databases/${id}/remove`, { serverId: ids.b });
+    expect(removed.status).toBe(200);
+    await until(async () => {
+      await syncNow(adminB, ids.a);
+      return b.server.databases.get(id) === undefined;
+    }, "the database leaving b");
+    expect(readdirSync(join(b.server.paths.databases, "removed"))).toHaveLength(1);
+    expect(b.logs.some((line) => line.includes("was removed from this server by another"))).toBe(true);
+    await until(async () => {
+      await syncNow(adminB, ids.a);
+      return (await catalogOf(adminA, id)).holders.length === 1;
+    }, "a seeing b no longer holds it");
+  });
+
+  it("are never removed from their home, and another server's copy is removed from it, not retired", async () => {
+    const { a, b, adminA, adminB } = await pair();
+    const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
+    const id = await newDatabase(adminA, "Ledger");
+    await syncNow(adminB, ids.a);
+    await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
+    // Removing it from its home, from another holder: refused, and the home still holds it.
+    const fromHome = await adminB.api("POST", `/api/v0/server/databases/${id}/remove`, { serverId: ids.a });
+    expect(fromHome.status).toBe(409);
+    expect(fromHome.body.error).toMatchObject({ code: "NOT_ALLOWED", details: { home: ids.a } });
+    expect(fromHome.body.error.message).toBe("Alpha is this database's home: move the home to another server that holds it first");
+    expect((await catalogOf(adminA, id)).holders).toHaveLength(2);
+    // Retiring b's copy outright on a: refused, pointing to the removal.
+    const instanceB = (await catalogOf(adminA, id)).holders.find((holder: { serverId: string }) => holder.serverId === ids.b).instanceId;
+    const listed = await adminA.api("GET", `/api/v0/databases/${id}/replicas`);
+    expect(listed.body.replicas.find((replica: { instanceId: string }) => replica.instanceId === instanceB).heldBy).toEqual({ serverId: ids.b, name: "Beta" });
+    const retire = await adminA.api("POST", `/api/v0/databases/${id}/replicas/${instanceB}/retire`);
+    expect(retire.status).toBe(409);
+    expect(retire.body.error).toMatchObject({ code: "RETIRE_REFUSED", details: { serverId: ids.b, serverName: "Beta" } });
+    // A copy that belongs to no server of the deployment is still retired outright.
+    const opened = a.server.databases.get(id);
+    if (opened?.status !== "open") throw new Error("Ledger isn't open on a");
+    const handle = opened.handle;
+    await a.server.databases.driver.call("replicas.register", { handle, principal: { id: "cromdb-server" }, name: "laptop" });
+    const outside = (await adminA.api("GET", `/api/v0/databases/${id}/replicas`)).body.replicas.find((replica: { name?: string }) => replica.name === "laptop");
+    expect(outside.heldBy).toBeUndefined();
+    expect((await adminA.api("POST", `/api/v0/databases/${id}/replicas/${outside.instanceId}/retire`)).status).toBe(204);
+    // Once the home moves to b, a's copy can be removed from b.
+    expect((await adminA.api("POST", `/api/v0/server/databases/${id}/home/move`, { serverId: ids.b })).status).toBe(200);
+    await syncNow(adminB, ids.a);
+    expect((await adminB.api("POST", `/api/v0/server/databases/${id}/remove`, { serverId: ids.a })).status).toBe(200);
+  });
+
+  it("have their home moved by the home, and taken over once its server is removed, pending until every other holder acknowledges", async () => {
+    const { a, b, c, adminA, adminB, adminC, ids } = await trio();
+    const id = await newDatabase(adminA, "Shared");
+    await syncNow(adminB, ids.a);
+    await syncNow(adminC, ids.a);
+    for (const admin of [adminB, adminC]) expect((await admin.api("POST", `/api/v0/server/databases/${id}/add-here`)).status).toBe(200);
+    await syncNow(adminB, ids.a);
+    await syncNow(adminB, ids.c);
+    // Moving: only on the home, only to a holder.
+    expect((await adminB.api("POST", `/api/v0/server/databases/${id}/home/move`, { serverId: ids.c })).body.error.code).toBe("NOT_HOME");
+    expect((await adminA.api("POST", `/api/v0/server/databases/${id}/home/move`, { serverId: "nobody" })).status).toBe(404);
+    const moved = await adminA.api("POST", `/api/v0/server/databases/${id}/home/move`, { serverId: ids.b });
+    expect(moved.body.home).toMatchObject({ serverId: ids.b, here: false, kind: "move" });
+    await syncNow(adminB, ids.a);
+    expect((await adminB.api("GET", `/api/v0/databases/${id}`)).body.home).toMatchObject({ here: true, state: "home" });
+    // b is removed; a and c are left. The offer lists the database, held on a.
+    expect((await adminA.api("POST", `/api/v0/server/databases/${id}/home/take-over`)).body.error.code).toBe("HOME_NOT_REMOVED");
+    const removal = await adminA.api("POST", `/api/v0/server/servers/${ids.b}/remove`);
+    expect(removal.body.databases).toEqual([{ databaseId: id, name: "Shared", heldHere: true, holders: expect.arrayContaining([ids.a, ids.c]) }]);
+    // Its copy of the database is retired here.
+    const bInstance = a.server.deployment.server(ids.b)?.holds[id];
+    const replicas = (await adminA.api("GET", `/api/v0/databases/${id}/replicas`)).body.replicas as { instanceId: string; status: string }[];
+    expect(replicas.find((replica) => replica.instanceId === bInstance)?.status).toBe("retired");
+    expect((await adminA.api("GET", `/api/v0/databases/${id}`)).body.home).toMatchObject({ serverId: ids.b, removed: true, here: false });
+    const acl = await adminA.api("GET", `/api/v0/databases/${id}/acl`);
+    const frozen = await adminA.api("PUT", `/api/v0/databases/${id}/acl`, { admins: acl.body.admins, creators: acl.body.creators, writers: acl.body.writers, readers: acl.body.readers, noAccess: acl.body.noAccess }, { "if-match": acl.headers.get("etag") ?? "" });
+    expect(frozen.body.error).toMatchObject({ code: "NOT_HOME", details: { homeRemoved: true } });
+    const taken = await adminA.api("POST", `/api/v0/server/databases/${id}/home/take-over`);
+    expect(taken.body.home).toMatchObject({ serverId: ids.a, state: "pending", waitingFor: [ids.c] });
+    // c learns of it from a (c runs a link to a), acknowledges, and a confirms.
+    await until(async () => {
+      await syncNow(adminC, ids.a);
+      return (await catalogOf(adminA, id)).home.state === "home";
+    }, "a becoming the home");
+    expect(a.logs.some((line) => line.startsWith('This server is the home of database "Shared" now'))).toBe(true);
+    expect((await adminA.api("POST", `/api/v0/server/databases/${id}/home/confirm`)).body.error.code).toBe("NOT_ALLOWED");
+    expect((await adminA.api("PUT", `/api/v0/databases/${id}/acl`, { admins: acl.body.admins, creators: acl.body.creators, writers: acl.body.writers, readers: acl.body.readers, noAccess: acl.body.noAccess }, { "if-match": acl.headers.get("etag") ?? "" })).status).toBe(200);
+    void b;
+    void c;
+  });
+
+  it("can have a pending takeover confirmed without waiting, and say when a takeover is impossible", async () => {
+    const { a, adminA, adminB, adminC, ids } = await trio();
+    const id = await newDatabase(adminB, "Notes on b");
+    await syncNow(adminB, ids.a);
+    await syncNow(adminB, ids.c);
+    expect((await adminB.api("POST", `/api/v0/server/databases/${id}/add`, { serverId: ids.c })).body).toEqual({ delivery: "delivered" });
+    await syncNow(adminB, ids.a);
+    await syncNow(adminB, ids.c);
+    await adminC.api("POST", `/api/v0/server/servers/${ids.b}/remove`);
+    // a doesn't hold it: it can't take it over.
+    await adminA.api("POST", `/api/v0/server/servers/${ids.b}/remove`);
+    expect((await adminA.api("POST", `/api/v0/server/databases/${id}/home/take-over`)).body.error.code).toBe("NOT_ALLOWED");
+    expect((await adminA.api("POST", "/api/v0/server/databases/nothing/home/take-over")).status).toBe(404);
+    expect((await adminA.api("POST", "/api/v0/server/databases/nothing/home/confirm")).status).toBe(404);
+    expect((await adminA.api("POST", "/api/v0/server/databases/nothing/home/move", { serverId: ids.a })).status).toBe(404);
+    expect((await adminA.api("POST", "/api/v0/server/databases/nothing/remove", { serverId: ids.a })).status).toBe(404);
+    expect((await adminA.api("POST", "/api/v0/server/databases/nothing/add", { serverId: ids.a })).status).toBe(404);
+    const taken = await adminC.api("POST", `/api/v0/server/databases/${id}/home/take-over`);
+    expect(taken.body.home.state).toBe("home");
+    void a;
+  });
+
+  it("can't be delivered to a server that can't be reached", async () => {
+    const { b, c, adminB, ids } = await trio();
+    const id = await newDatabase(adminB, "Lost letter");
+    await syncNow(adminB, ids.c);
+    await c.server.close();
+    started.splice(started.indexOf(c), 1);
+    const failed = await adminB.api("POST", `/api/v0/server/databases/${id}/add`, { serverId: ids.c });
+    expect(failed.status).toBe(502);
+    expect(failed.body.error.code).toBe("PEER_UNREACHABLE");
+    const here = await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
+    expect(here.body.error.code).toBe("ALREADY_HELD");
+    void b;
+    c.server = c.server;
+  });
+
+  it("are handed over between servers only as their peer routes allow", async () => {
+    const { a, b, adminA, adminB } = await pair();
+    const id = await newDatabase(adminA, "Tickets");
+    const token = b.server.peers.runLinks()[0]?.token ?? "";
+    const post = (path: string, body: unknown) => a.browser().request(path, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect((await post("/api/v0/peer/tickets/request", { databaseId: "nothing" })).status).toBe(404);
+    const ticket = JSON.parse((await post("/api/v0/peer/tickets/request", { databaseId: id })).text).ticket;
+    expect(ticket).toMatchObject({ databaseId: id });
+    // a holds it: a ticket delivered to a is refused; one for a database a doesn't know is too.
+    expect((await post("/api/v0/peer/tickets/deliver", { databaseId: id, ticket })).status).toBe(409);
+    expect((await post("/api/v0/peer/tickets/deliver", { databaseId: "unknown", ticket })).status).toBe(404);
+    expect(JSON.parse((await a.browser().request("/api/v0/peer/tickets", { headers: { authorization: `Bearer ${token}` } })).text)).toEqual({ tickets: [] });
+    await syncNow(adminB, a.server.peers.serverId);
+    await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
+    await syncNow(adminB, a.server.peers.serverId);
+    expect((await post("/api/v0/peer/tickets/request", { databaseId: id })).status).toBe(409);
+    void adminA;
+  });
+});
+
+describe("databases across servers, when things go wrong", () => {
+  it("can't be added here while every holder this server links to is down", async () => {
+    const { a, adminA, adminB } = await pair();
+    const id = await newDatabase(adminA, "Away");
+    await syncNow(adminB, a.server.peers.serverId);
+    await a.server.close();
+    started.splice(started.indexOf(a), 1);
+    const failed = await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
+    expect(failed.status).toBe(502);
+    expect(failed.body.error.code).toBe("PEER_UNREACHABLE");
+  });
+
+  it("have a pending home made this server's without waiting, logged", async () => {
+    const { a, b, adminB, adminC, ids } = await trio();
+    const id = await newDatabase(await adminOf(a), "Pending");
+    await syncNow(adminB, ids.a);
+    await syncNow(adminC, ids.a);
+    for (const admin of [adminB, adminC]) expect((await admin.api("POST", `/api/v0/server/databases/${id}/add-here`)).status).toBe(200);
+    await syncNow(adminB, ids.a);
+    await adminB.api("POST", `/api/v0/server/servers/${ids.a}/remove`);
+    const taken = await adminB.api("POST", `/api/v0/server/databases/${id}/home/take-over`);
+    expect(taken.body.home).toMatchObject({ state: "pending", waitingFor: [ids.c] });
+    const now = await adminB.api("POST", `/api/v0/server/databases/${id}/home/confirm`);
+    expect(now.status).toBe(200);
+    expect(now.body.home).toMatchObject({ serverId: ids.b, state: "home", kind: "confirm" });
+    expect(b.logs.some((line) => /made this server the home of database "Pending" without waiting \(generation 3\); it had not been acknowledged by Gamma$/.test(line))).toBe(true);
   });
 });

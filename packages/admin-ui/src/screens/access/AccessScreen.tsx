@@ -13,6 +13,7 @@ import { usePageTitle } from "../../app/title.ts";
 import { useUnsavedChanges } from "../../app/useUnsavedChanges.tsx";
 import { applies, editable, gridLists, gridRows, LIST_LABELS, LISTS, listsOf, newRow, rowNote, rowWarns, sameLists, saveProblem, setBox, type GridRow, type ListName } from "./grid.ts";
 import { usePeopleSearch } from "./people-search.ts";
+import { ChangeOnHome, notHomeReason } from "../database/home.tsx";
 import { useReadOnly } from "../database/read-only.tsx";
 
 type Loaded = { readonly kind: "loaded"; readonly acl: Schemas["Acl"]; readonly version: string };
@@ -22,6 +23,10 @@ export function AccessScreen({ database }: { database: Schemas["Database"] }) {
   usePageTitle(`${database.name}: Access`);
   const me = useMe();
   const readOnly = useReadOnly();
+  const notHome = notHomeReason(database.home);
+  // Off the home server the grid is only shown: nothing can be ticked,
+  // added or saved here.
+  const locked = notHome !== undefined;
   const { databaseId } = database;
   const [state, setState] = useState<State>({ kind: "loading" });
   const [rows, setRows] = useState<GridRow[]>([]);
@@ -103,6 +108,7 @@ export function AccessScreen({ database }: { database: Schemas["Database"] }) {
           <input type="search" placeholder="Filter" value={filter} onChange={(event) => setFilter(event.target.value)} />
         </label>
       </div>
+      <ChangeOnHome home={database.home} what="Access lists" />
       <p className="muted small">
         The database sets the most anyone can do; each document&apos;s own readers and writers can only narrow it. Visible to database admins only.
       </p>
@@ -119,7 +125,8 @@ export function AccessScreen({ database }: { database: Schemas["Database"] }) {
           {notice}
         </p>
       )}
-      <div className="table-box access-box">
+      {/* Focusable, so the grid can be scrolled sideways from the keyboard on a narrow screen, even with nothing in it to tick. */}
+      <div className="table-box access-box" tabIndex={0} role="region" aria-label="The access lists, scrollable">
         <table className="access-table">
           <caption className="visually-hidden">Who may do what in {database.name}</caption>
           <thead>
@@ -141,7 +148,7 @@ export function AccessScreen({ database }: { database: Schemas["Database"] }) {
                 rows={rows}
                 book={book}
                 me={me.personId}
-                disabled={busy || stale}
+                disabled={busy || stale || locked}
                 onChange={(list, value) => {
                   setRows((current) => setBox(current, row.id, list, value));
                   setNotice(undefined);
@@ -158,14 +165,16 @@ export function AccessScreen({ database }: { database: Schemas["Database"] }) {
           </tbody>
         </table>
       </div>
-      <AddPerson
-        rows={rows}
-        disabled={busy || stale}
-        onAdd={(id) => {
-          setRows((current) => [...current, newRow(id)]);
-          setNotice(undefined);
-        }}
-      />
+      {locked ? null : (
+        <AddPerson
+          rows={rows}
+          disabled={busy || stale}
+          onAdd={(id) => {
+            setRows((current) => [...current, newRow(id)]);
+            setNotice(undefined);
+          }}
+        />
+      )}
       {blocked === undefined ? null : (
         <p className="field-error" role="alert">
           {blocked}
@@ -176,23 +185,33 @@ export function AccessScreen({ database }: { database: Schemas["Database"] }) {
           {problem}
         </p>
       )}
-      <div className="actions">
-        <button type="button" className="button primary" onClick={() => void save()} disabled={busy || stale || !dirty || blocked !== undefined || readOnly !== undefined} title={readOnly}>
-          {busy ? "Saving…" : "Save access"}
-        </button>
-        <button
-          type="button"
-          className="button"
-          disabled={busy || !dirty}
-          onClick={() => {
-            setRows(gridRows(listsOf(state.acl), me.personId));
-            setProblem(undefined);
-          }}
-        >
-          Discard changes
-        </button>
-      </div>
-      <p className="muted small">Saved only if nobody changed access since you opened this page. A row with no box ticked is removed when you save.</p>
+      {locked ? null : (
+        <>
+          <div className="actions">
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => void save()}
+              disabled={busy || stale || !dirty || blocked !== undefined || readOnly !== undefined}
+              title={readOnly}
+            >
+              {busy ? "Saving…" : "Save access"}
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={busy || !dirty}
+              onClick={() => {
+                setRows(gridRows(listsOf(state.acl), me.personId));
+                setProblem(undefined);
+              }}
+            >
+              Discard changes
+            </button>
+          </div>
+          <p className="muted small">Saved only if nobody changed access since you opened this page. A row with no box ticked is removed when you save.</p>
+        </>
+      )}
       {unsaved.dialog}
     </div>
   );

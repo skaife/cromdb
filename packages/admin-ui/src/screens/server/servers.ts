@@ -48,6 +48,10 @@ export function serverStatus(view: View, server: ServerEntry, now: Date = new Da
       }
       return { label: "Sync failed", tone: "amber", detail: sync.error.message };
     }
+    const failed = sync.databases.filter((database) => database.error !== null);
+    if (failed.length > 0) {
+      return { label: "Reachable", tone: "green", detail: failed.map((database) => `"${database.name}" didn't sync: ${database.error?.message ?? ""}`).join(" ") };
+    }
     return { label: "Reachable", tone: "green" };
   }
   const incoming = incomingLink(server);

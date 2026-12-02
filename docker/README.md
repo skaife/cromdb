@@ -1,8 +1,8 @@
 # CromDB Server in Docker
 
 > **Status: 0.x, early.** The image runs one CromDB Server. Servers can
-> join one another and share the directory of people; databases don't
-> sync between servers yet. Not for production use. Settings and the shape of
+> join one another, share the directory of people, and hold copies of the
+> same databases. Not for production use. Settings and the shape of
 > the data may change before 1.0. The image is built for linux/amd64 only
 > for now.
 
@@ -493,8 +493,10 @@ about your server beyond that request, and it never upgrades itself.
 
 Two or more servers can make one deployment: they share the directory of
 people, so everyone invited on one logs in on every one, with the same
-login. Both servers need version 0.6.0 or later. Databases don't sync
-between servers yet. The server README's
+login. Both servers need version 0.6.0 or later. A database is on the
+server it was made on until a server admin adds it to another (its
+Replicas tab, or Add to this server on the Databases page). The server
+README's
 [Servers that sync](../packages/server/README.md#servers-that-sync) says
 how it works; here is how to add a second server.
 
@@ -533,7 +535,7 @@ another server) only when it is gone for good: it is permanent, and a
 removed server can't join again. A server that is only offline syncs again
 when it is back. Whatever only a removed server held is lost unless a
 backup of it survives, and backups are kept on the server's own machine, so
-keep important data on a server that stays.
+keep each important database on two servers.
 
 ## Behind a proxy
 

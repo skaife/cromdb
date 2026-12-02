@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Driver } from "@cromdb/driver";
+import type { Driver, JsonObject } from "@cromdb/driver";
 import { adopt, checkSet, copyInto, RestoreError } from "./backups/restore.js";
 import { restrict, type DataPaths } from "./data-dir.js";
 import { SERVER_PRINCIPAL } from "./directory/directory.js";
@@ -379,9 +379,62 @@ export class Databases {
     });
   }
 
-  /** Removes the files restores replaced that are older than REPLACED_KEEP_DAYS. Returns their names. */
+  /**
+   * Makes this server's replica of a database another server holds, from a
+   * ticket that server made for it, registers it and opens it. The name and
+   * home come from the catalog. Refused for a database already here.
+   */
+  addFromTicket(options: { readonly ticket: JsonObject; readonly databaseId: string; readonly name: string; readonly createdAt: string; readonly createdBy: string; readonly home: string }): Promise<OpenDatabase> {
+    return this.#inTurn(async () => {
+      if (this.#byId.has(options.databaseId)) throw new Error(`Database ${options.databaseId} is on this server already`);
+      const file = `${randomUUID()}.cromdb`;
+      const path = join(this.#paths.databases, file);
+      const opened = await this.#driver.call("database.createFromTicket", { storage: serverFile(path), principal: SERVER_PRINCIPAL, ticket: options.ticket });
+      try {
+        if (opened.databaseId !== options.databaseId) throw new Error(`The ticket is for database ${opened.databaseId}, not ${options.databaseId}`);
+        const record: DatabaseRecord = { databaseId: opened.databaseId, name: options.name, file, createdAt: options.createdAt, createdBy: options.createdBy, home: options.home };
+        await this.#serverDb.addDatabase(record);
+        const state: OpenDatabase = { record, status: "open", handle: opened.handle };
+        this.#byId.set(record.databaseId, state);
+        this.#log(`Database ${record.databaseId} (${JSON.stringify(record.name)}) added to this server from a ticket, in ${file}`);
+        return state;
+      } catch (error) {
+        await this.#driver.call("database.close", { handle: opened.handle }).catch(() => undefined);
+        for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(path + suffix, { force: true });
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Takes a database off this server: closes it, moves its file to
+   * databases/removed (kept REPLACED_KEEP_DAYS), and drops it from the
+   * registry. For a replica another server retired.
+   */
+  drop(databaseId: string, now: Date): Promise<string | undefined> {
+    return this.#inTurn(async () => {
+      const state = this.#byId.get(databaseId);
+      if (state === undefined) return undefined;
+      if (state.status === "open") await this.#driver.call("database.close", { handle: state.handle });
+      const folder = join(this.#paths.databases, "removed");
+      mkdirSync(folder, { recursive: true });
+      const kept = `${state.record.file}.${now.toISOString().slice(0, 19).replaceAll(":", "-")}Z`;
+      const live = join(this.#paths.databases, state.record.file);
+      if (existsSync(live)) renameSync(live, join(folder, kept));
+      for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(live + suffix, { force: true });
+      await this.#serverDb.removeDatabase(databaseId);
+      this.#byId.delete(databaseId);
+      return `databases/removed/${kept}`;
+    });
+  }
+
+  /** Removes the files restores replaced, and the files of databases taken off this server, older than REPLACED_KEEP_DAYS. Returns their names. */
   pruneReplaced(now: Date): string[] {
-    const folder = join(this.#paths.databases, "replaced");
+    return [...this.#prune(now, "replaced", "a file a restore replaced"), ...this.#prune(now, "removed", "a database taken off this server")];
+  }
+
+  #prune(now: Date, where: "replaced" | "removed", what: string): string[] {
+    const folder = join(this.#paths.databases, where);
     let names: string[];
     try {
       names = readdirSync(folder);
@@ -397,7 +450,7 @@ export class Databases {
       if (now.getTime() - at >= REPLACED_KEEP_DAYS * 86_400_000) {
         rmSync(join(folder, name), { force: true });
         removed.push(name);
-        this.#log(`Removed databases/replaced/${name}: a file a restore replaced, kept ${REPLACED_KEEP_DAYS} days`);
+        this.#log(`Removed databases/${where}/${name}: ${what}, kept ${REPLACED_KEEP_DAYS} days`);
       }
     }
     return removed;
