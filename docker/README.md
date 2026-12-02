@@ -363,7 +363,9 @@ and someone removed since then has it again. The file as it was is kept in
 the data volume, in `databases/replaced`, for 30 days, and then removed. A
 database the server no longer has is added back under its name in the set.
 The database's Backups tab has the same Restore, next to each of its
-copies.
+copies. A database other servers hold isn't put back: its row offers Get a
+new copy, then recover instead, which gets a new copy from one of those
+servers, then you recover from the set as below.
 
 **Getting back what a restore left out.** What was written to the database
 after that backup is still in the file kept aside. On the database's
@@ -371,7 +373,10 @@ Backups tab, choose Recover from this copy next to it: every version only
 that file has is listed as a suspect, beside the document as it is now,
 the fields that differ marked. Accept one to write it as a new version of
 the document (as it is, or with your edits), or discard it. Nothing changes
-until you choose, and the file itself is only read.
+until you choose, and the file itself is only read. Decide each suspect
+promptly, well within the database's purge time (its Settings tab: Purge
+deletions after). A suspect left undecided for longer can, if accepted,
+bring a deleted document back on this server only.
 
 **The whole server, with it stopped.** The restore command puts a set
 back into an empty data volume: the server's settings and secrets, the
@@ -389,7 +394,11 @@ docker compose start
 ```
 
 `--check` restores the set into a temporary folder and removes it again: it
-writes nothing where it counts, and says whether the set is whole. Emptying
+writes nothing where it counts, and says whether the set is whole. A
+server that synced with others isn't restored this way (the command
+refuses it): set it up anew to join, as the server README's
+[Restoring when servers sync](../packages/server/README.md#restoring-when-servers-sync)
+shows. Emptying
 the volume deletes the data as it is now; to keep a way back to it, copy
 the whole volume first (below). A set copied out earlier goes back into the
 `cromdb-backups` volume the same way it came out, with `tar` the other way.
@@ -397,10 +406,12 @@ the whole volume first (below). A set copied out earlier goes back into the
 ### A copy that takes no changes
 
 A database's banner says when the server's copy of it takes no changes,
-and the databases list marks it. Stale: it needs a resync, which comes
-when servers sync with each other. Rewound (a sync found it went back) or
-retired: it is read-only for good; restore it from a backup and recover
-from the file the restore keeps aside, as above. Backups and the nightly
+and the databases list marks it. Stale: it needs a new copy from another
+server that holds it (Get a new copy, on its banner), then recover from
+the old file kept aside. Rewound (a sync found it went back) or retired:
+it is read-only for good; restore it from a backup and recover from the
+file the restore keeps aside, as above, or, when other servers hold it,
+get a new copy from one of them and recover the same way. Backups and the nightly
 maintenance leave such a copy alone and say so on the Status page; the
 sets made before hold it as it was.
 
@@ -421,9 +432,12 @@ This copies the volume `cromdb-data` as it is, and puts it back in place.
 That is right for a server on its own, and for moving one to another
 machine as long as the old one is never started again. Never put such a
 copy back once the server syncs with others: its replica of the directory
-would have gone back, and the other servers would refuse it for good.
-Restoring a server that syncs with others isn't supported yet. Stop the server for
-a moment to copy it to a file in the current folder:
+would have gone back, and the other servers would refuse it for good. A
+server that syncs is set up anew instead, and its databases recovered from
+its backup sets: the server README's
+[Restoring when servers sync](../packages/server/README.md#restoring-when-servers-sync)
+shows how. Stop the server for a moment to copy it to a file in the current
+folder:
 
 ```sh
 docker compose stop
@@ -528,7 +542,13 @@ how it works; here is how to add a second server.
 The second server syncs with the first every 60 seconds
 (`syncIntervalSeconds`), making every call itself, so only the first has to
 be reachable from it. Both are listed on each one's Servers page, with how
-the last sync went.
+the last sync went. When a server can't be reached, it is tried less often,
+up to every 15 minutes, until it answers again.
+
+After a restart, a database another server holds takes no changes until
+the restarted server has synced it with one of them, which normally takes
+a few seconds; reading works meanwhile. If the other servers can't be
+reached, a server admin can take changes at once on the Servers page.
 
 Remove a server from the deployment (Remove, on the Servers page of
 another server) only when it is gone for good: it is permanent, and a

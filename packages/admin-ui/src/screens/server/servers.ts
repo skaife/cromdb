@@ -78,6 +78,35 @@ export function lastSyncText(server: ServerEntry, now: Date = new Date()): strin
   return `${formatMoment(sync.lastSuccessAt, now)}${moved > 0 ? `, ${sync.received} in, ${sync.sent} out` : ""}`;
 }
 
+/** After failed rounds: how many, and when the next one runs by itself. Undefined while rounds work. */
+export function retryText(server: ServerEntry, now: Date = new Date()): string | undefined {
+  const sync = runLink(server)?.sync;
+  if (sync === null || sync === undefined || sync.failures === 0 || sync.nextAt === null) return undefined;
+  const rounds = sync.failures === 1 ? "1 round failed" : `${sync.failures} rounds failed in a row`;
+  return `${rounds}: the next runs by itself ${formatMoment(sync.nextAt, now)} (it waits longer after each failure, up to 15 minutes), or at once with Sync now.`;
+}
+
+/**
+ * The fewest days left before this server's copy of a database it shares
+ * with that server may go stale, for the Last sync column; urgent under 7.
+ */
+export function daysLeftText(server: ServerEntry): { readonly text: string; readonly urgent: boolean; readonly detail: string } | undefined {
+  const left = server.daysLeft;
+  if (left === null) return undefined;
+  const text = left.days <= 0 ? "May be stale now" : `${left.days} ${left.days === 1 ? "day" : "days"} left`;
+  return {
+    text,
+    urgent: left.days < 7,
+    detail: `"${left.name}": the days before this server's copy may go stale unless it takes another server's changes of it again.`,
+  };
+}
+
+/** What waits for a first sync since this server started, in words. */
+export function heldText(held: View["writesHeld"]): string {
+  const names = held.map((entry) => (entry.directory ? "people and invitations (the directory)" : `"${entry.name}"`));
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`;
+}
+
 /** A different version is worth a word: upgrades are encouraged, never forced. */
 export function versionNote(view: View, server: ServerEntry): string | undefined {
   if (!server.versionDiffers || server.removed !== null) return undefined;

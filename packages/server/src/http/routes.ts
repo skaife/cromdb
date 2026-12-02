@@ -198,7 +198,7 @@ async function callback(context: Context): Promise<Reply> {
     }
     throw error;
   }
-  const admission = await admit(services.directory, identity, services.now());
+  const admission = await admit(services.directory, identity, services.now(), services.peers.writesHeld(services.peers.directoryDatabaseId));
   if (!admission.ok) {
     return refused(services, admission.refusal, admission.reason, clear);
   }
@@ -258,6 +258,7 @@ const SERVER_ROUTES: readonly Route[] = [
       400: { description: "The login expired or is not valid: an HTML page.", html: true, setsCookie: true },
       403: { description: "Not admitted (not invited, disabled, email not verified, more than one invitation): an HTML page.", html: true, setsCookie: true },
       502: { description: "The login service can't be reached: an HTML page.", html: true, setsCookie: true },
+      409: { description: "A first login, while the server waits for its first sync with another server since it started: an HTML page asking to try again in a minute.", html: true, setsCookie: true },
     },
     handler: callback,
   },

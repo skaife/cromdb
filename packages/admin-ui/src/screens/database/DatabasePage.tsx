@@ -16,6 +16,7 @@ import { ReplicasScreen } from "../replicas/ReplicasScreen.tsx";
 import { DatabaseSettingsScreen } from "../settings/DatabaseSettingsScreen.tsx";
 import { HomeBanner } from "./home.tsx";
 import { readOnlyReason, ReadOnlyContext, StateBanner } from "./read-only.tsx";
+import { SyncBanner, syncPendingReason } from "./sync.tsx";
 
 type State =
   | { readonly kind: "loading" }
@@ -70,6 +71,7 @@ export function DatabasePage() {
       </nav>
       <h1 id="database-title">{database.name}</h1>
       <StateBanner database={database} onAdopted={() => setReloads(reloads + 1)} />
+      <SyncBanner database={database} onChanged={() => setReloads(reloads + 1)} />
       <HomeBanner database={database} onChanged={() => setReloads(reloads + 1)} />
       <nav aria-label="Database" className="tabs">
         <NavLink to={`${base}/documents`} className={tab}>
@@ -98,7 +100,7 @@ export function DatabasePage() {
           Settings
         </NavLink>
       </nav>
-      <ReadOnlyContext.Provider value={readOnlyReason(database.state)}>
+      <ReadOnlyContext.Provider value={readOnlyReason(database.state) ?? syncPendingReason(database)}>
       <Routes>
         <Route index element={<Navigate to={`${base}/documents`} replace />} />
         <Route path="documents/*" element={<DocumentsScreen database={database} />} />

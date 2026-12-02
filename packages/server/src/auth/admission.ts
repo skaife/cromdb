@@ -8,6 +8,8 @@
 //   - No such person: refused, nothing written. An active person with the
 //     same email is not linked: logins are never linked by email after the
 //     first admission.
+//   - While the directory's writes are held (after a start, until it syncs
+//     with another server), only known people log in: an admission waits.
 //   - More than one invited person with the email (two servers invited it
 //     before either saw the other's invitation): the older invitation is
 //     used. The directory's home merges them into it after its next sync.
@@ -16,7 +18,7 @@ import { olderInvitation, type Directory, type PersonEntry } from "../directory/
 import { normalizeEmail } from "../text.js";
 import type { LoginIdentity } from "./id-token.js";
 
-export type Refusal = "disabled" | "not-invited";
+export type Refusal = "disabled" | "not-invited" | "sync-pending";
 
 export type Admission =
   | { readonly ok: true; readonly entry: PersonEntry; readonly admitted: boolean }
@@ -26,7 +28,7 @@ function hasLogin(entry: PersonEntry, identity: LoginIdentity): boolean {
   return entry.person.logins.some((login) => login.issuer === identity.issuer && login.subject === identity.subject);
 }
 
-export async function admit(directory: Directory, identity: LoginIdentity, now: Date): Promise<Admission> {
+export async function admit(directory: Directory, identity: LoginIdentity, now: Date, held = false): Promise<Admission> {
   const known = directory.index.byLogin(identity.issuer, identity.subject);
   if (known !== undefined && known.person.status === "active") {
     return { ok: true, entry: known, admitted: false };
@@ -41,6 +43,9 @@ export async function admit(directory: Directory, identity: LoginIdentity, now: 
   const [invitation] = invited;
   if (invitation === undefined) {
     return { ok: false, refusal: "not-invited", reason: "no invitation has this email, and no person has this login" };
+  }
+  if (held) {
+    return { ok: false, refusal: "sync-pending", reason: `person ${invitation.person.personId} would be admitted, but the directory's writes wait for a first sync` };
   }
   const at = now.toISOString();
   const entry = await directory.update(invitation.person.personId, now, (person) => {

@@ -20,7 +20,7 @@ import type { PersonEntry } from "../directory/directory.js";
 import { PeerError } from "../peers/peers.js";
 import { ApiError } from "./errors.js";
 import { RETRY_AFTER } from "./schemas.js";
-import { allResponses, expressPath, isPeerPath, JOINING_ROUTES, type Context, type Reply, type Route, type Services } from "./route.js";
+import { allResponses, DIRECTORY_WRITES, expressPath, holdsWrites, isPeerPath, JOINING_ROUTES, type Context, type Reply, type Route, type Services } from "./route.js";
 import { adminUiHandler, NOTHING_CSP, pageCsp, type AdminUi } from "./static.js";
 import { checkBody, checkQuery } from "./validate.js";
 
@@ -200,6 +200,16 @@ function handlerFor(route: Route, services: Services, expectedOrigin: string, jo
       checkBody(route.body, req.body);
     }
     const ifMatch = route.ifMatch === true ? parseIfMatch(req.get("if-match")) : undefined;
+    if (holdsWrites(route)) {
+      const params = req.params as Record<string, string>;
+      const held = DIRECTORY_WRITES.includes(route.operationId) ? services.peers.directoryDatabaseId : (params["databaseId"] ?? "");
+      try {
+        services.peers.requireWrites(held);
+      } catch (error) {
+        if (error instanceof PeerError) throw new ApiError(error.code, error.message, error.details, error.retryAfter);
+        throw error;
+      }
+    }
     const context: Context = {
       services,
       person: local.person,

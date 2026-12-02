@@ -12,8 +12,8 @@ const IVY = { personId: "p-ivy", displayName: "Ivy Invited", email: "ivy@example
 const full = { visible: true, read: true, write: true, create: true, admin: true };
 const DATABASES = {
   databases: [
-    { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
-    { databaseId: "d-2", name: "Suggestions box", createdAt: "2026-11-15T10:00:00Z", createdBy: "p-carol", access: { visible: true, read: false, write: false, create: true, admin: false }, state: "ok", home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
+    { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newCopy: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
+    { databaseId: "d-2", name: "Suggestions box", createdAt: "2026-11-15T10:00:00Z", createdBy: "p-carol", access: { visible: true, read: false, write: false, create: true, admin: false }, state: "ok", syncPending: false, otherHolders: [], newCopy: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
   ],
   unavailable: [{ databaseId: "d-3", name: "Old inventory", reason: "Level 2 database; this server hosts level 4 only" }],
 };
@@ -112,6 +112,20 @@ describe("the Databases list", () => {
     expect(within(table).getByRole("link", { name: "Sales tickets" }).getAttribute("href")).toBe("/databases/d-1/documents");
   });
 
+  it("shows a database once, Here, even when the catalog's answer still has it elsewhere", async () => {
+    const home = { serverId: "s-2", name: "office-2", publicUrl: "https://office-2.example.org", here: false, state: "elsewhere", kind: "start", generation: 1, removed: false, waitingFor: [] };
+    const catalog = {
+      databases: [
+        { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", here: false, home, holders: [] },
+        { databaseId: "d-9", name: "Far away", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", here: false, home, holders: [{ serverId: "s-2", name: "office-2", publicUrl: "https://office-2.example.org", instanceId: "i" }] },
+      ],
+    };
+    start("/databases", { "GET /api/v0/me": { body: ADA }, "GET /api/v0/databases": { body: DATABASES }, "GET /api/v0/server/databases": { body: catalog } });
+    const table = await screen.findByRole("table");
+    await within(table).findByText("Far away");
+    expect(within(table).getAllByText("Sales tickets")).toHaveLength(1);
+  });
+
   it("says when there's nothing to show", async () => {
     start("/databases", { "GET /api/v0/me": { body: IVY }, "GET /api/v0/databases": { body: { databases: [], unavailable: [] } } });
     expect(await screen.findByText("You can't see any databases yet. A database admin can give you access.")).toBeTruthy();
@@ -124,7 +138,7 @@ describe("the Databases list", () => {
       "GET /api/v0/databases": { body: { databases: [], unavailable: [] } },
       "POST /api/v0/databases": (request) => ({
         status: 201,
-        body: { databaseId: "d-new", name: (request.body as { name: string }).name, createdAt: "2026-11-21T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
+        body: { databaseId: "d-new", name: (request.body as { name: string }).name, createdAt: "2026-11-21T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newCopy: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
       }),
     });
     await userEvent.click(await screen.findByRole("button", { name: "New database" }));

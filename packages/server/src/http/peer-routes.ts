@@ -25,6 +25,7 @@ import {
   TicketAnswer,
   TicketDelivery,
   TicketList,
+  TicketReceived,
   TicketRequest,
   TokenRequest,
 } from "./schemas.js";
@@ -216,14 +217,14 @@ export const PEER_ROUTES: readonly Route[] = [
     auth: "peer",
     body: TicketDelivery,
     responses: {
-      200: json("Made: this server holds the database now.", TicketRequest),
+      200: json("Made: this server holds the database now (with replaces: its new copy is in place).", TicketReceived),
       404: json("NOT_FOUND: the database isn't in this server's catalog yet.", ErrorBody),
-      409: json("ALREADY_HELD: this server holds it already.", ErrorBody),
+      409: json("ALREADY_HELD: this server holds it already. NOT_ALLOWED: with replaces, a new copy this server didn't ask the caller for.", ErrorBody),
     },
     handler: (context) =>
       peerErrors(async () => {
-        const { databaseId, ticket } = context.body as { databaseId: string; ticket: JsonObject };
-        await context.services.peers.receiveTicket(caller(context), databaseId, ticket);
+        const { databaseId, ticket, replaces } = context.body as { databaseId: string; ticket: JsonObject; replaces?: string };
+        await context.services.peers.receiveTicket(caller(context), databaseId, ticket, replaces);
         return { status: 200, json: { databaseId } };
       }),
   },
@@ -231,26 +232,30 @@ export const PEER_ROUTES: readonly Route[] = [
     method: "get",
     path: "/api/v0/peer/tickets",
     operationId: "peerTickets",
-    summary: "The tickets this server keeps for the caller, for databases added to it here: handed over once.",
+    summary: "The tickets this server keeps for the caller, for databases added to it here, handed over once; and the new copies this server asks of the caller.",
     tag: "server",
     auth: "peer",
     responses: { 200: json("The tickets.", TicketList) },
-    handler: (context) => peerErrors(async () => ({ status: 200, json: { tickets: await context.services.peers.ticketsFor(caller(context)) } })),
+    handler: (context) =>
+      peerErrors(async () => ({ status: 200, json: { tickets: await context.services.peers.ticketsFor(caller(context)), wanted: context.services.peers.copiesWantedFrom(caller(context)) } })),
   },
   {
     method: "post",
     path: "/api/v0/peer/tickets/request",
     operationId: "peerRequestTicket",
-    summary: "The caller asks for a ticket for a database this server holds, to add it to itself.",
+    summary: "The caller asks for a ticket for a database this server holds, to add it to itself; or, with replaces, for a new copy in place of its own, which this server retires first.",
     tag: "server",
     auth: "peer",
     body: TicketRequest,
     responses: {
       200: json("The ticket: single use.", TicketAnswer),
       404: json("NOT_FOUND: this server doesn't hold it, or doesn't know the caller yet.", ErrorBody),
-      409: json("ALREADY_HELD: the caller holds it already.", ErrorBody),
+      409: json("ALREADY_HELD: the caller holds it already (without replaces). NOT_ALLOWED: replaces isn't the caller's copy.", ErrorBody),
     },
     handler: (context) =>
-      peerErrors(async () => ({ status: 200, json: { ticket: await context.services.peers.requestTicket(caller(context), (context.body as { databaseId: string }).databaseId) } })),
+      peerErrors(async () => {
+        const { databaseId, replaces } = context.body as { databaseId: string; replaces?: string };
+        return { status: 200, json: { ticket: await context.services.peers.requestTicket(caller(context), databaseId, replaces) } };
+      }),
   },
 ];

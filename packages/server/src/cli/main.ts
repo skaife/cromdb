@@ -52,7 +52,9 @@ Commands:
                          empty data directory, with the server stopped. Every
                          file gets a new instance ID, and every session ends.
                          --check: check the set only, writing nothing (needs
-                         no --data).
+                         no --data). A server that synced with others is
+                         refused (set it up anew to join instead), unless
+                         --alone: every other server is gone too.
   health                 Ask the server on this machine whether it is up, over
                          HTTPS, then HTTP. --listen HOST:PORT, default
                          127.0.0.1:8080. Needs no --data.
@@ -89,7 +91,7 @@ const OPTIONS: Record<string, ParseArgsConfig["options"]> = {
   start: { ...COMMON, listen: { type: "string" }, backups: { type: "string" } },
   run: { ...COMMON, listen: { type: "string" }, backups: { type: "string" } },
   backup: { ...COMMON, to: { type: "string" } },
-  restore: { ...COMMON, from: { type: "string" }, check: { type: "boolean" } },
+  restore: { ...COMMON, from: { type: "string" }, check: { type: "boolean" }, alone: { type: "boolean" } },
   health: { help: { type: "boolean", short: "h" }, listen: { type: "string" } },
   config: { ...COMMON, "from-file": { type: "string" }, "allow-plain-http": { type: "boolean" } },
   admin: COMMON,
@@ -161,7 +163,7 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
       case "restore": {
         if (positionals.length > 0) throw new UsageError(`restore takes no arguments, only flags`);
         const check = values["check"] === true;
-        return await restore(io, check ? undefined : requireData(values, io.env), values["from"] as string | undefined, check);
+        return await restore(io, check ? undefined : requireData(values, io.env), values["from"] as string | undefined, check, values["alone"] === true);
       }
       case "health":
         if (positionals.length > 0) throw new UsageError(`health takes no arguments, only flags`);

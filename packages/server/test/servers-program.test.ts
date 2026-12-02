@@ -1,0 +1,167 @@
+// Three servers as three real cromdb-server processes, the built program,
+// on every OS the tests run on: a second and a third join the first, the
+// second links to the third as well, and a database made on the first is
+// on all three, with a change made on each reaching the others.
+import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { main } from "../src/cli/main.js";
+import { fakeHarness, PUBLIC_URL, TestBrowser, type LoginHarness } from "./harness.js";
+import { scriptedIo, tempDir } from "./helpers.js";
+
+const program = fileURLToPath(new URL("../dist/cli/main.js", import.meta.url));
+
+interface Running {
+  readonly name: string;
+  readonly child: ChildProcess;
+  readonly url: string;
+  output(): string;
+  readonly exited: Promise<number | null>;
+}
+
+let harness: LoginHarness;
+let dir: ReturnType<typeof tempDir>;
+const running: Running[] = [];
+
+beforeAll(async () => {
+  harness = await fakeHarness();
+  dir = tempDir();
+});
+afterEach(async () => {
+  for (const server of running.splice(0)) {
+    if (server.child.exitCode === null && server.child.signalCode === null) {
+      server.child.kill("SIGKILL");
+      await server.exited;
+    }
+  }
+});
+afterAll(() => {
+  dir.remove();
+  return harness.close();
+});
+
+/** Sets up a data directory: a new deployment, or one that joins the server at join. */
+async function setUp(name: string, join?: string): Promise<string> {
+  const data = dir.join(name);
+  const io = scriptedIo({ env: { CROMDB_CLIENT_SECRET: harness.client.secret } });
+  const flags = ["setup", "--data", data, "--server-name", name, "--public-url", PUBLIC_URL, "--trust-proxy", "no", "--listen", "127.0.0.1:0"];
+  const status = await main(
+    join === undefined
+      ? [...flags, "--deployment", "new", "--issuer", harness.issuer, "--client-id", harness.client.clientId, "--admin-email", harness.users.admin.email]
+      : [...flags, "--deployment", "join", "--join", join],
+    io,
+  );
+  if (status !== 0) throw new Error(`setup of ${name} failed with ${status}: ${io.text()}`);
+  return data;
+}
+
+/** Starts the program on a data directory and waits until it listens. */
+async function start(name: string, data: string): Promise<Running> {
+  const env = { ...process.env };
+  delete env["CROMDB_RESTART_ON_EXIT"];
+  const child = spawn(process.execPath, [program, "start", "--data", data, "--listen", "127.0.0.1:0"], { stdio: ["ignore", "pipe", "pipe"], env });
+  let output = "";
+  const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+  child.stderr?.on("data", (chunk: Buffer) => {
+    output += chunk.toString();
+  });
+  const url = await new Promise<string>((resolve, reject) => {
+    child.stdout?.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+      const match = /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(output);
+      if (match?.[1] !== undefined) resolve(match[1]);
+    });
+    void exited.then(() => reject(new Error(`${name} exited early: ${output}`)));
+  });
+  const server = { name, child, url, output: () => output, exited };
+  running.push(server);
+  return server;
+}
+
+/** Waits until check passes, or fails after a while. */
+async function until(check: () => boolean | Promise<boolean>, what: string, ms = 60_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+async function admin(server: Running): Promise<TestBrowser> {
+  const browser = new TestBrowser(server.url, PUBLIC_URL);
+  const login = await browser.login(harness, harness.users.admin);
+  expect(login.status, login.text).toBe(302);
+  return browser;
+}
+
+/** Sets a server up to join first's deployment, starts it, and approves it on first. */
+async function joined(name: string, first: Running, firstAdmin: TestBrowser): Promise<Running> {
+  const server = await start(name, await setUp(name, first.url));
+  await until(async () => (await firstAdmin.api("GET", "/api/v0/server/servers")).body.joinRequests.some((request: { name: string }) => request.name === name), `${name}'s join request`);
+  const [request] = (await firstAdmin.api("GET", "/api/v0/server/servers")).body.joinRequests.filter((entry: { name: string }) => entry.name === name);
+  const approved = await firstAdmin.api("POST", `/api/v0/server/join-requests/${request.requestId}/approve`);
+  expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+  await until(() => server.output().includes("Joined the deployment through Alpha"), `${name} joining`);
+  return server;
+}
+
+const serverId = async (browser: TestBrowser, name: string): Promise<string> =>
+  (await browser.api("GET", "/api/v0/server/servers")).body.servers.find((server: { name: string }) => server.name === name).serverId;
+
+describe("three cromdb-server processes", () => {
+  it("join one deployment, link, and sync one database, each change reaching the other two", async () => {
+    const alpha = await start("Alpha", await setUp("Alpha"));
+    const onAlpha = await admin(alpha);
+    const beta = await joined("Beta", alpha, onAlpha);
+    const gamma = await joined("Gamma", alpha, onAlpha);
+    const onBeta = await admin(beta);
+    const onGamma = await admin(gamma);
+    const alphaId = await serverId(onAlpha, "Alpha");
+    // Beta learns of Gamma, which joined through Alpha, in its next round with Alpha.
+    await onBeta.api("POST", `/api/v0/server/servers/${alphaId}/sync`);
+    const ids = { alpha: alphaId, gamma: await serverId(onBeta, "Gamma") };
+
+    // Beta links to Gamma too, at the address it listens on.
+    const link = await onBeta.api("POST", `/api/v0/server/servers/${ids.gamma}/link`, { address: gamma.url });
+    expect(link.status, JSON.stringify(link.body)).toBe(200);
+    expect(link.body).toMatchObject({ reachable: true, error: null });
+
+    // A database made on Alpha, added to Beta and Gamma.
+    const made = await onAlpha.api("POST", "/api/v0/databases", { name: "Shared" });
+    expect(made.status).toBe(201);
+    const id: string = made.body.databaseId;
+    for (const browser of [onBeta, onGamma]) {
+      await browser.api("POST", `/api/v0/server/servers/${ids.alpha}/sync`);
+      const added = await browser.api("POST", `/api/v0/server/databases/${id}/add-here`);
+      expect(added.status, JSON.stringify(added.body)).toBe(200);
+    }
+
+    // A change on each server reaches the other two.
+    const write = async (browser: TestBrowser, title: string) => {
+      const document = await browser.api("POST", `/api/v0/databases/${id}/documents`, { content: { title } });
+      expect(document.status, JSON.stringify(document.body)).toBe(201);
+      return document.body.id as string;
+    };
+    const title = async (browser: TestBrowser, documentId: string) => (await browser.api("GET", `/api/v0/databases/${id}/documents/${documentId}`)).body?.content?.title;
+    const syncAll = async () => {
+      await onBeta.api("POST", `/api/v0/server/servers/${ids.alpha}/sync`);
+      await onGamma.api("POST", `/api/v0/server/servers/${ids.alpha}/sync`);
+      await onBeta.api("POST", `/api/v0/server/servers/${ids.gamma}/sync`);
+    };
+    const fromAlpha = await write(onAlpha, "From Alpha");
+    const fromBeta = await write(onBeta, "From Beta");
+    const fromGamma = await write(onGamma, "From Gamma");
+    await syncAll();
+    await syncAll();
+    for (const browser of [onAlpha, onBeta, onGamma]) {
+      expect([await title(browser, fromAlpha), await title(browser, fromBeta), await title(browser, fromGamma)]).toEqual(["From Alpha", "From Beta", "From Gamma"]);
+    }
+
+    // Each lists the other two.
+    for (const browser of [onAlpha, onBeta, onGamma]) {
+      const names = (await browser.api("GET", "/api/v0/server/servers")).body.servers.map((server: { name: string }) => server.name).sort();
+      expect(names).toEqual(["Alpha", "Beta", "Gamma"]);
+    }
+    for (const server of [alpha, beta, gamma]) expect(server.output()).not.toMatch(/ failed|Error:/);
+  }, 180_000);
+});

@@ -48,7 +48,8 @@ directly.
   document's conflict (keep one version, save new content, or delete it).
   Access (for the database's admins): who may do what, as a grid of the
   five lists. Replicas: the copies this server's copy knows of, active or
-  retired, and Retire for the database's admins. Backups (for the
+  retired, which server holds each, and Retire for the database's admins
+  (only for a copy no server of the deployment holds). Backups (for the
   database's admins): its copies in the backup sets and the files restores
   replaced, Recover from each, and the suspects recovering found, to accept
   (as they are or with edits) or discard. Settings: the name, how long
@@ -69,8 +70,10 @@ directly.
   backup, the free space where the data and the backups are, and what the
   last maintenance did to each database; and Servers: join requests to
   approve or refuse after comparing key fingerprints, every server of the
-  deployment with how this one syncs with it, Sync now, links, Remove, and
-  the directory's home (see Servers that sync). A server waiting to join
+  deployment with how this one syncs with it (when the next try is, after
+  failures, and the days left before a shared copy may go stale), Sync now,
+  links, Remove, the directory's home, and what waits for a first sync
+  since the server started (see Servers that sync). A server waiting to join
   shows a waiting screen instead, with both servers' fingerprints. Leaving
   a screen with unsaved changes asks first. See The admin UI below.
 - `cromdb-server config list | get KEY | set KEY VALUE` reads and changes the
@@ -97,12 +100,10 @@ directly.
 
 ## Not yet
 
-Holding writes until a server has reached a peer after a start; backing off
-from a server that can't be reached (a link is tried every interval);
-getting a new copy of a database whose copy here went stale or back;
-restoring a server that syncs with others; an image for arm64 (the Docker image is
-linux/amd64 only); and rate limiting of the people's routes (put a reverse
-proxy in front if you need it).
+Putting a whole server that syncs back from a backup set (it is set up
+anew to join instead: see Restoring when servers sync); an image for arm64
+(the Docker image is linux/amd64 only); and rate limiting of the people's
+routes (put a reverse proxy in front if you need it).
 
 ## Servers that sync
 
@@ -179,7 +180,10 @@ holder this server runs a link to. Each round syncs the directory, then every
 database both servers hold; a database the other side refuses is shown on
 the Servers page, and the others go on. Remove from a server (on another
 holder) retires that server's copy; it takes the database off when it
-learns, keeping the file in `databases/removed` for 30 days.
+learns, keeping the file in `databases/removed` for 30 days. A database is
+never removed from its home (move the home first), and a copy another
+server of the deployment holds is removed from that server, never retired
+outright (`409 RETIRE_REFUSED`): retired alone, it would never learn of it.
 
 A database's home is the one server that may change its access lists and
 its name; elsewhere those answer `409 NOT_HOME`, and the Access and Settings
@@ -189,6 +193,40 @@ home, to another holder), or, once the home's server was removed, Make this
 the home on a server that holds it, pending until the other holders
 acknowledge it, the earlier of two takeovers winning. Meanwhile its access
 lists and name are frozen, and its page says so.
+
+**When rounds fail.** After a round with a server fails, the next one
+waits longer each time: 1, 2, 4 ... minutes, up to 15, and never less than
+`syncIntervalSeconds`; after a round that works, it is back to the
+interval. The Servers page says how many rounds failed and when the next
+runs; Sync now runs one at once. For each server, it also shows the days
+left before this server's copy of a database the two share may go stale:
+the database's `purgeAfterDays` less the days since this server last took
+another server's changes of it, the fewest of them, red under 7. A copy
+that takes no changes for longer than that may miss deletions another copy
+has purged, and then it is stale.
+
+**After a start.** A server that was stopped may have been put back from a
+copy that went back. So after a start, a database another server holds
+takes no changes until this server has synced it once with one of them
+(either server running the link): `503 SYNC_PENDING` with `Retry-After`,
+and its page says so. Reading works. The directory waits the same way for
+changes people make: invitations, enabling and disabling, server admins,
+and a first login of someone invited (logins of people the server knows
+work). A server alone, or one that has just joined, waits for nothing. A
+server admin can take changes at once (Take changes now, on the Servers
+page or the database's page, or `POST /api/v0/server/writes/take`),
+logged with who, when they know the server's copies are as they were.
+
+**A bad copy.** A copy here that is stale, went back, or is a backup put in
+place gets a new copy from another server that holds the database: Get a
+new copy, on its page (server admins), or
+`POST /api/v0/server/databases/{id}/new-copy`. The other server retires
+this server's copy and makes a ticket, and the new copy takes its place;
+the old file is kept in `databases/replaced` for 30 days, to recover from
+(see Recovering). Over a link this server runs it is done at once; when the
+other server runs the link, it comes in that server's next round. This is
+also what to do on a database's home whose copy went bad: the home stays
+where it is, with its new copy.
 
 **Removing a server.** Remove, on the Servers page, is for a server that is
 gone for good, never for one that is only offline. It is permanent: the
@@ -375,14 +413,40 @@ that went on without it.
   anything fails, the live file is put back as it was. It waits while a
   backup runs, and a backup waits for it. The database's access lists go
   back with it, to how they were at the backup. Requests that meet the
-  restore get 503 `DATABASE_RESTORING` with `Retry-After`.
+  restore get 503 `DATABASE_RESTORING` with `Retry-After`. A database other
+  servers hold is never put back in place: see Restoring when servers sync.
 - **A whole server, stopped:** `cromdb-server restore --data DIR --from
   SET` puts the set into `DIR`, which must be empty or missing. Every file
   is checked against the manifest first, then copied and adopted; the
   server keeps its `serverId` and `deploymentId`, and every session is
   ended, so everyone logs in again. Any failure removes what it wrote.
   `--check` (with no `--data`) does the same into a temporary folder and
-  removes it: a set it passes restores.
+  removes it: a set it passes restores. A set of a server that synced with
+  others is refused, unless `--alone`: see below.
+
+### Restoring when servers sync
+
+A restored copy has a new instance ID, which the other servers don't know,
+and a copy put back as it was (a volume or a snapshot copy) is one that
+went back, which they refuse for good. So once servers sync:
+
+- **One database other servers hold:** on the Backups page, its row in a
+  set offers Get a new copy, then recover, instead of Restore (`POST
+  .../restore` answers `409 RESTORE_REFUSED`, with the servers that hold
+  it). This server gets a new copy from one of them (see A bad copy), then
+  its admins recover from the set on its Backups tab, to bring forward what
+  only the backup has.
+- **A whole server:** it is set up anew instead. On another server, Remove
+  the lost one, and take over the homes it had. Set the machine up anew
+  with `setup --join` (or `CROMDB_JOIN`), with the same backups folder, and
+  approve it. Add each database to it (Add to this server), then recover
+  each from the newest set on its Backups tab. Nothing that only the lost
+  server held after its last sync is lost while a set has it.
+- **Every server gone:** `cromdb-server restore --alone` puts one server
+  back from its set. Its changes then wait for a sync that can't come: take
+  changes now on its Servers page, and remove the servers that are gone.
+- Never put a volume or snapshot copy of a server back once it syncs with
+  others: its copies went back, and every one of them is refused.
 
 ### Recovering
 
@@ -398,15 +462,21 @@ folder and removed afterwards, so the file itself is only read. Nothing is
 written to a document until an admin decides: accepting (as it is, or with
 edits) writes the suspect's version as a new version, which needs the
 access a save would; discarding drops it, and recovering from the same
-copy again never offers it. A copy of this replica itself (a backup of the
-copy the server holds now) has nothing to recover: `409 RECOVER_REFUSED`.
+copy again never offers it. Decide each suspect (accept or discard it)
+promptly, well within the database's purge time (its Settings tab: Purge
+deletions after). A suspect left undecided for longer can, if accepted,
+bring a deleted document back on this server only. A copy of this replica
+itself (a backup of the copy the server holds now) has nothing to recover:
+`409 RECOVER_REFUSED`.
 
 The same works for a copy that went back or was retired, which is read-only
-for good: restore the database from a backup, then recover from the file
-the restore kept aside. A database whose file is a backup someone put in
-place by hand can be made the live copy (server admins,
+for good: restore the database from a backup (or, when other servers hold
+it, get a new copy from one of them), then recover from the file kept
+aside. A database whose file is a backup someone put in place by hand can
+be made the live copy (server admins,
 `POST /api/v0/databases/{databaseId}/adopt`), only safely when no other copy
-of it is in use.
+of it is in use; when other servers hold it, it gets a new copy instead
+(`409 ADOPT_REFUSED`).
 
 ## Updates
 

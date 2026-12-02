@@ -181,7 +181,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const adminUi = loadAdminUi(options.adminUiDir ?? adminUiDist(), log);
     const openapi = openApiDocument(ROUTES, { version: PACKAGE.version, sessionCookie: cookies.session });
 
-    const open = async (identity: Identity): Promise<Parts> => {
+    // justJoined: the directory copy was made from a ticket moments ago, so it
+    // can't have gone back, and its writes aren't held.
+    const open = async (identity: Identity, justJoined = false): Promise<Parts> => {
       let flushTimer: NodeJS.Timeout | undefined;
       let maintenance: Maintenance | undefined;
       let backups: Backups | undefined;
@@ -338,6 +340,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         });
         const madePeers = peers;
         await madePeers.afterChange();
+        if (!justJoined) madePeers.holdWrites();
         const app = createApp({
           adminUi,
           trustProxy: settings.trustProxy,
@@ -484,7 +487,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       joined = (async () => {
         const identity = await madeJoiner.run();
         if (identity === undefined || closing) return;
-        const made = await open(identity);
+        const made = await open(identity, true);
         if (closing) {
           await made.stop();
           return;

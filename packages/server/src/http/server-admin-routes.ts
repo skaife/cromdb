@@ -282,7 +282,13 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
           ...set,
           contents: manifest.files
             .filter((file) => file.role === "database")
-            .map((file) => ({ databaseId: file.databaseId, name: file.name ?? file.databaseId, bytes: file.bytes, onServer: context.services.databases.get(file.databaseId) !== undefined })),
+            .map((file) => ({
+              databaseId: file.databaseId,
+              name: file.name ?? file.databaseId,
+              bytes: file.bytes,
+              onServer: context.services.databases.get(file.databaseId) !== undefined,
+              otherHolders: context.services.peers.otherHolders(file.databaseId),
+            })),
         },
       };
     },
@@ -300,13 +306,24 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
     responses: {
       200: json("Restored.", DatabaseRestored),
       404: json("NOT_FOUND: no such set, or the set doesn't hold that database.", ErrorBody),
-      409: json("RESTORE_REFUSED: the set's copy can't be used (changed or damaged since the backup, say); the database is as it was.", ErrorBody),
+      409: json(
+        "RESTORE_REFUSED: the set's copy can't be used (changed or damaged since the backup, say), or other servers hold the database (details.holders: get a new copy from one, then recover from this backup); the database is as it was.",
+        ErrorBody,
+      ),
     },
     handler: async (context) => {
       const { folder, manifest } = namedSet(context);
       const { databaseId } = context.body as { databaseId: string };
       if (!manifest.files.some((file) => file.role === "database" && file.databaseId === databaseId)) {
         throw new ApiError("NOT_FOUND", `The backup set ${manifest.name} doesn't hold database ${databaseId}`);
+      }
+      const holders = context.services.peers.otherHolders(databaseId);
+      if (holders.length > 0) {
+        throw new ApiError(
+          "RESTORE_REFUSED",
+          `Other servers hold this database (${holders.map((server) => server.name).join(", ")}): put back in place, this copy would be one that went back. Get a new copy from one of them, then recover from this backup.`,
+          { holders },
+        );
       }
       try {
         const done = await context.services.databases.restore({ from: folder, databaseId, by: actor(context), now: context.services.now() });

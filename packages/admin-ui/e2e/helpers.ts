@@ -5,7 +5,8 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Browser, type Page, type TestInfo } from "@playwright/test";
+import { SECOND_PORT } from "../playwright.config.ts";
 
 export const PEOPLE = {
   ada: "Ada Admin (ada@example.com)",
@@ -78,4 +79,27 @@ export async function openMenu(page: Page) {
 /** The project's own name for things it makes, so desktop and phone runs don't collide. */
 export function unique(info: TestInfo, name: string): string {
   return `${name} (${info.project.name})`;
+}
+
+// The second dev server, which joined the first.
+
+export const SECOND = `http://127.0.0.1:${SECOND_PORT}`;
+
+/** The second server's pages, in a browser context of their own: cookies don't tell ports apart. */
+export async function secondPage(browser: Browser): Promise<Page> {
+  const context = await browser.newContext({ baseURL: SECOND, locale: "en-US", timezoneId: "UTC" });
+  return context.newPage();
+}
+
+export async function openServers(page: Page) {
+  await (await openMenu(page)).getByRole("link", { name: "Servers" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Servers" })).toBeVisible();
+}
+
+export async function logInSecond(page: Page) {
+  await page.goto("/databases");
+  await page.getByRole("link", { name: "Log in" }).click();
+  await page.getByRole("link", { name: PEOPLE.ada }).click();
+  await page.waitForURL((url) => url.pathname === "/databases" && url.port === String(SECOND_PORT));
+  await page.getByRole("navigation", { name: "Main menu" }).waitFor();
 }

@@ -76,5 +76,8 @@ describe("the browser routes", () => {
 
 afterAll(() => {
   const browserRoutes = ROUTES.filter((route) => route.tag === "browser");
-  expect(missingCoverage(browserRoutes, ONLY_ON_FAULTS)).toEqual([]);
+  // A first login while the directory waits for its first sync needs two
+  // servers: servers.test.ts ("after a start") covers the 409.
+  const elsewhere = (route: (typeof ROUTES)[number], status: number) => route.operationId === "loginCallback" && status === 409;
+  expect(missingCoverage(browserRoutes, (route, status) => ONLY_ON_FAULTS(route, status) || elsewhere(route, status))).toEqual([]);
 });

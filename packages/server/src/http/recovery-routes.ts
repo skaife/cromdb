@@ -299,10 +299,14 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     responses: {
       200: json("Adopted.", Adopted),
       404: notFound,
-      409: error("ADOPT_REFUSED: the database's file isn't a backup."),
+      409: error("ADOPT_REFUSED: the database's file isn't a backup, or other servers hold the database (details.holders: get a new copy from one instead, then recover from this file)."),
     },
     handler: async (context) => {
       const db = database(context);
+      const holders = context.services.peers.otherHolders(db.record.databaseId);
+      if (holders.length > 0) {
+        throw new ApiError("ADOPT_REFUSED", `Other servers hold this database (${holders.map((server) => server.name).join(", ")}): get a new copy from one of them instead, then recover from this file`, { holders });
+      }
       const sync = await onHandle(context, db, () => context.services.databases.driver.call("sync.state", { handle: db.handle, principal: SERVER_PRINCIPAL }));
       if (stateOf(sync) !== "backup") {
         throw new ApiError("ADOPT_REFUSED", "This database's file isn't a backup; only a backup is made the live copy");

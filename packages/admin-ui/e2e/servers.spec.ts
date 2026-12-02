@@ -7,16 +7,7 @@
 // the second server joined, and check the Servers page on both.
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { SECOND_PORT } from "../playwright.config.ts";
-import { checkScreen, logIn, openMenu, PEOPLE, watch } from "./helpers.ts";
-
-const SECOND = `http://127.0.0.1:${SECOND_PORT}`;
-
-/** The second server's pages, in a browser context of their own: cookies don't tell ports apart. */
-async function secondPage(browser: Browser): Promise<Page> {
-  const context = await browser.newContext({ baseURL: SECOND, locale: "en-US", timezoneId: "UTC" });
-  return context.newPage();
-}
+import { checkScreen, logIn, logInSecond, openServers, secondPage, watch } from "./helpers.ts";
 
 /** Watches a page, but a waiting server's 503 for /api/v0/me and its 404 once joined are expected there. */
 async function watchJoining(page: Page): Promise<{ problems: string[] }> {
@@ -28,18 +19,6 @@ async function watchJoining(page: Page): Promise<{ problems: string[] }> {
   };
 }
 
-async function openServers(page: Page) {
-  await (await openMenu(page)).getByRole("link", { name: "Servers" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Servers" })).toBeVisible();
-}
-
-async function logInSecond(page: Page) {
-  await page.goto("/databases");
-  await page.getByRole("link", { name: "Log in" }).click();
-  await page.getByRole("link", { name: PEOPLE.ada }).click();
-  await page.waitForURL((url) => url.pathname === "/databases" && url.port === String(SECOND_PORT));
-  await page.getByRole("navigation", { name: "Main menu" }).waitFor();
-}
 
 test("a second server joins once a server admin approves it, comparing fingerprints", async ({ page, browser }, info) => {
   const watched = await watch(page);

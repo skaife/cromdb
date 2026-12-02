@@ -180,7 +180,7 @@ export function DocumentsScreen({ database }: { database: Schemas["Database"] })
             {isFiltered(filter)
               ? "No documents you can read match the filter."
               : database.access.read
-                ? `There are no documents you can read yet.${database.access.create ? " Make one with New document." : ""}`
+                ? `There are no documents you can read yet.${database.access.create && readOnly === undefined ? " Make one with New document." : ""}`
                 : "You can't read documents in this database."}
           </p>
         </div>

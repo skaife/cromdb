@@ -1,0 +1,123 @@
+// How a server stands with the others: days left for the database the two
+// dev servers share, a database other servers hold in a backup set (a new
+// copy, then recover, instead of Restore), changes waiting for a first sync,
+// rounds that keep failing, and a stale copy that gets a new copy. The dev
+// servers can't be made to wait, fail or go stale on demand, so for those
+// the replies are written here (page.route) and nothing is confirmed; the
+// rest is real. Runs after servers.spec.ts, which shares "Shared notes".
+
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { checkScreen, logIn, logInSecond, openMenu, openServers, secondPage, watch } from "./helpers.ts";
+
+const SHARED = "Shared notes";
+
+/** Changes the JSON of the replies to one path, as they come. */
+async function rewrite(page: Page, path: RegExp, change: (body: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+  await page.route(
+    (url) => path.test(url.pathname),
+    async (route: Route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      await route.fulfill({ response, json: change((await response.json()) as Record<string, unknown>) });
+    },
+  );
+}
+
+async function openShared(page: Page): Promise<string> {
+  await (await openMenu(page)).getByRole("link", { name: "Databases" }).click();
+  await page.getByRole("link", { name: SHARED, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: SHARED })).toBeVisible();
+  return decodeURIComponent(new URL(page.url()).pathname.split("/")[2] ?? "");
+}
+
+test("the second server shows the days left for the database the two share", async ({ browser }, info) => {
+  const second = await secondPage(browser);
+  const watched = await watch(second);
+  await logInSecond(second);
+  await openServers(second);
+  const first = second.getByRole("table", { name: "The servers in this deployment" }).getByRole("row").nth(2);
+  await expect(first).toContainText("dev-server");
+  await expect(first).toContainText(/\d+ days left/);
+  await checkScreen(second, info, "servers-days-left", watched);
+  await second.context().close();
+});
+
+test("a database other servers hold gets a new copy, then is recovered, instead of being restored", async ({ page }, info) => {
+  const watched = await watch(page);
+  await logIn(page, "ada");
+  await (await openMenu(page)).getByRole("link", { name: "Backups" }).click();
+  await page.getByRole("button", { name: "Back up now" }).click();
+  await expect(page.getByRole("status")).toContainText(/^Backed up: /);
+  const sets = page.getByRole("region", { name: "The backup sets, scrollable" });
+  await sets.getByRole("row").nth(1).getByRole("button", { name: /^Restore from / }).click();
+  const panel = page.getByRole("region", { name: /^Restore from / });
+  const row = panel.getByRole("row").filter({ hasText: SHARED });
+  await expect(row.getByRole("button", { name: `Restore ${SHARED}` })).toHaveCount(0);
+  await row.getByRole("button", { name: `Get a new copy, then recover: ${SHARED}` }).click();
+  const dialog = page.getByRole("alertdialog", { name: new RegExp(`^Get a new copy of "${SHARED}", then recover from `) });
+  await expect(dialog).toContainText(`dev-server-2 holds "${SHARED}" too.`);
+  await checkScreen(page, info, "backups-new-copy", watched);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("the Servers page says what waits for a first sync, and when a failing server is tried next", async ({ browser }, info) => {
+  const second = await secondPage(browser);
+  const watched = await watch(second);
+  await logInSecond(second);
+  await rewrite(second, /^\/api\/v0\/server\/servers$/, (view) => {
+    const servers = (view["servers"] as Record<string, unknown>[]).map((server) => {
+      if (server["self"] === true) return server;
+      const links = (server["links"] as Record<string, unknown>[]).map((link) =>
+        link["runHere"] === true && link["sync"] !== null
+          ? {
+              ...link,
+              sync: {
+                ...(link["sync"] as Record<string, unknown>),
+                reachable: false,
+                error: { failure: "unreachable", code: null, message: "dev-server can't be reached: connection refused" },
+                failures: 3,
+                nextAt: new Date(Date.now() + 4 * 60_000).toISOString(),
+              },
+            }
+          : link,
+      );
+      return { ...server, links, daysLeft: { days: 5, databaseId: "x", name: SHARED } };
+    });
+    const directory = { databaseId: "directory", name: "Directory", directory: true, holders: [] };
+    return { ...view, servers, writesHeld: [directory, { databaseId: "shared", name: SHARED, directory: false, holders: [] }] };
+  });
+  await openServers(second);
+  await expect(second.getByText(`Changes to people and invitations (the directory) and "${SHARED}" wait until this server has synced`)).toBeVisible();
+  const first = second.getByRole("table", { name: "The servers in this deployment" }).getByRole("row").nth(2);
+  await expect(first).toContainText("3 rounds failed in a row: the next runs by itself");
+  await expect(first.getByText("5 days left")).toHaveClass("badge red");
+  await checkScreen(second, info, "servers-held-failing", watched);
+  await second.getByRole("button", { name: "Take changes now…" }).click();
+  const dialog = second.getByRole("alertdialog", { name: "Take changes now, before a first sync?" });
+  await expect(dialog).toContainText("This is logged with your name.");
+  await checkScreen(second, info, "servers-take-changes", watched);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await second.context().close();
+});
+
+test("a database waiting for a first sync takes no changes, and a stale copy offers a new copy", async ({ browser }, info) => {
+  const second = await secondPage(browser);
+  const watched = await watch(second);
+  await logInSecond(second);
+  let change: (database: Record<string, unknown>) => Record<string, unknown> = (database) => ({ ...database, syncPending: true });
+  await rewrite(second, /^\/api\/v0\/databases\/[^/]+$/, (database) => change(database));
+  await openShared(second);
+  await expect(second.getByText("Waiting for a first sync.")).toBeVisible();
+  await expect(second.getByRole("link", { name: "New document" })).toHaveCount(0);
+  await checkScreen(second, info, "database-sync-pending", watched);
+
+  change = (database) => ({ ...database, state: "stale" });
+  await second.reload();
+  await expect(second.getByText("This copy is stale.")).toBeVisible();
+  await second.getByRole("button", { name: "Get a new copy from dev-server…" }).click();
+  const dialog = second.getByRole("alertdialog", { name: "Get a new copy from dev-server?" });
+  await expect(dialog).toContainText("dev-server retires this server's copy and gives it a new one, made from its own.");
+  await checkScreen(second, info, "database-stale-new-copy", watched);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await second.context().close();
+});

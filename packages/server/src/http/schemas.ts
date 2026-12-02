@@ -159,6 +159,12 @@ export const Database: Schema = object({
   state: { enum: ["ok", "stale", "backup", "rewound", "retired"] },
   /** Its home; null before it is in the deployment's catalog. */
   home: { oneOf: [{ type: "null" }, DatabaseHome] },
+  /** Changes wait until this server has synced it with another server that holds it, since this server started (503 SYNC_PENDING). */
+  syncPending: boolean,
+  /** The other servers of the deployment that hold it: a bad copy here gets a new copy from one of them. */
+  otherHolders: { type: "array", items: object({ serverId: string, name: string }) },
+  /** A new copy this server asked for and waits for, from a server that runs the link to it; null when none. */
+  newCopy: { oneOf: [{ type: "null" }, object({ from: string, fromName: string, requestedAt: timestamp })] },
 });
 
 /** A registered database the server couldn't open. Only server admins see these. */
@@ -512,10 +518,14 @@ export const BackupStart: Schema = object({
 /** A finished set, with the databases in it. */
 export const BackupSetDetail: Schema = object({
   ...(BackupSet["properties"] as Record<string, Schema>),
-  /** Every database in the set, with whether the server has it now. */
+  /**
+   * Every database in the set, with whether the server has it now, and the
+   * other servers that hold it: one they hold isn't put back in place, it
+   * gets a new copy from one of them, then is recovered from the set.
+   */
   contents: {
     type: "array",
-    items: object({ databaseId: string, name: string, bytes: integer, onServer: boolean }),
+    items: object({ databaseId: string, name: string, bytes: integer, onServer: boolean, otherHolders: { type: "array", items: object({ serverId: string, name: string }) } }),
   },
 });
 
@@ -722,6 +732,10 @@ export const LinkSync: Schema = object({
     type: "array",
     items: object({ databaseId: string, name: string, error: { oneOf: [{ type: "null" }, object({ failure: string, code: nullableString, message: string })] }, received: integer, sent: integer }),
   },
+  /** Rounds failed in a row. After failures the next round waits 1, 2, 4 ... minutes, up to 15, and never less than the sync interval. */
+  failures: integer,
+  /** When the next round runs by itself; Sync now runs one at once. */
+  nextAt: { type: ["string", "null"], format: "date-time" },
 });
 
 export const ServerLink: Schema = object({
@@ -763,6 +777,13 @@ export const ServerEntry: Schema = object({
   directoryHome: boolean,
   /** The links between this server and that one, either way. */
   links: { type: "array", items: ServerLink },
+  /**
+   * Of the databases this server and that one both hold, the one with the
+   * fewest days left before this server's copy may go stale: its
+   * purgeAfterDays less the days since this server last took another
+   * server's changes of it. null when they share none.
+   */
+  daysLeft: { oneOf: [{ type: "null" }, object({ days: integer, databaseId: string, name: string })] },
 });
 
 export const PendingJoin: Schema = object({
@@ -797,6 +818,15 @@ export const DirectoryHome: Schema = object({
   homeRemoved: boolean,
 });
 
+/** A database, or the directory, whose changes wait for a first sync since this server started. */
+export const HeldWrites: Schema = object({
+  databaseId: string,
+  name: string,
+  directory: boolean,
+  /** The servers that hold it: a sync with any one of them ends the wait. */
+  holders: { type: "array", items: string },
+});
+
 export const ServersView: Schema = object({
   serverId: string,
   fingerprint: string,
@@ -807,7 +837,13 @@ export const ServersView: Schema = object({
   servers: { type: "array", items: ServerEntry },
   joinRequests: { type: "array", items: PendingJoin },
   syncIntervalSeconds: integer,
+  /** What waits for a first sync since this server started: the directory (directory true) and databases other servers hold. */
+  writesHeld: { type: "array", items: HeldWrites },
 });
+
+/** Takes writes now: one database (the directory by its database ID), or all when databaseId is left out. */
+export const TakeWrites: Schema = object({ databaseId: string }, []);
+export const WritesTaken: Schema = object({ released: { type: "array", items: HeldWrites } });
 
 export const LinkRequest: Schema = object({ address: { type: "string", minLength: 1, maxLength: 2048 } }, []);
 export const ServerRemoved: Schema = object({
@@ -835,10 +871,26 @@ export const CatalogList: Schema = object({ databases: { type: "array", items: C
 export const AddDatabase: Schema = object({ serverId: shortText });
 /** "delivered": sent to it now; "collect": kept here until its next round with this server. */
 export const DatabaseAdded: Schema = object({ delivery: { enum: ["delivered", "collect"] } });
-export const TicketDelivery: Schema = object({ databaseId: shortText, ticket: EngineJson });
-export const TicketRequest: Schema = object({ databaseId: shortText });
+/** replaces: a new copy in place of the receiver's copy with this instance ID, which it asked the caller for. */
+export const TicketDelivery: Schema = object({ databaseId: shortText, ticket: EngineJson, replaces: shortText }, ["databaseId", "ticket"]);
+/** replaces: the caller's copy, for a new copy in its place; this server retires it first. */
+export const TicketRequest: Schema = object({ databaseId: shortText, replaces: shortText }, ["databaseId"]);
 export const TicketAnswer: Schema = object({ ticket: EngineJson });
-export const TicketList: Schema = object({ tickets: { type: "array", items: object({ databaseId: string, ticket: EngineJson }) } });
+export const TicketReceived: Schema = object({ databaseId: string });
+export const TicketList: Schema = object({
+  tickets: { type: "array", items: object({ databaseId: string, ticket: EngineJson }) },
+  /** The new copies this server asks of the caller (which runs the link), each in place of this server's copy replaces. */
+  wanted: { type: "array", items: object({ databaseId: string, replaces: string }) },
+});
+
+/** "now": the new copy is in place; "waiting": it comes in the next round of the server asked, which runs the link. */
+export const NewCopyMade: Schema = object({
+  from: string,
+  fromName: string,
+  delivery: { enum: ["now", "waiting"] },
+  /** Where the old file is kept (30 days), to recover from; null while waiting. */
+  replaced: nullableString,
+});
 export const HomeMove: Schema = object({ serverId: shortText });
 
 /** What a server waiting to join a deployment shows, to anyone. */
@@ -943,6 +995,8 @@ export const NAMED_SCHEMAS: Readonly<Record<string, Schema>> = {
   TicketRequest,
   TicketAnswer,
   TicketList,
+  TicketReceived,
+  NewCopyMade,
   DatabaseHome,
   HomeMove,
   Joining,
@@ -992,6 +1046,7 @@ export const ERROR_STATUS = {
   INTERNAL: 500,
   DATABASE_RESTORING: 503,
   JOINING: 503,
+  SYNC_PENDING: 503,
   PEER_UNAUTHENTICATED: 401,
   PEER_REVOKED: 401,
   RATE_LIMITED: 429,
@@ -1010,5 +1065,5 @@ export const ERROR_STATUS = {
 } as const;
 
 /** The seconds a client is asked to wait before trying again (Retry-After), by code. */
-export const RETRY_AFTER: Partial<Record<ErrorCode, number>> = { DATABASE_RESTORING: 1, JOINING: 5 };
+export const RETRY_AFTER: Partial<Record<ErrorCode, number>> = { DATABASE_RESTORING: 1, JOINING: 5, SYNC_PENDING: 10 };
 export type ErrorCode = keyof typeof ERROR_STATUS;

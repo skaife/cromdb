@@ -29,6 +29,8 @@ export interface PeerSync {
   exportSince(since: number, limit: number): Promise<JsonObject>;
   position(sourceInstanceId: string): Promise<number>;
   apply(batch: JsonObject): Promise<{ applied: number; skipped: number; hasMore: boolean }>;
+  /** Called once both sides have checked each other's hello. */
+  greeted?(): void;
 }
 
 export interface RoundResult {
@@ -61,6 +63,7 @@ export async function syncRound(driver: Driver, handle: string, peer: PeerSync, 
   const { hello } = await driver.call("sync.hello", on);
   const theirs = await peer.hello(hello);
   await driver.call("sync.checkPeer", { ...on, hello: theirs });
+  peer.greeted?.();
   const peerInstance = instanceOf(theirs);
   const ourInstance = instanceOf(hello);
   let received = 0;

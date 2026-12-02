@@ -185,10 +185,27 @@ export function allResponses(route: Route): Readonly<Record<number, ResponseDoc>
   if (route.path.includes("{databaseId}") && !peer) {
     add(503, error("DATABASE_RESTORING: a restore holds the database; try again after Retry-After seconds."));
   }
+  if (holdsWrites(route)) {
+    add(
+      503,
+      error(
+        "SYNC_PENDING: after a start, changes wait until this server has synced with another server that holds the database (or, for people and invitations, the directory); try again after Retry-After seconds, or a server admin takes writes at once on the Servers page.",
+      ),
+    );
+  }
   for (const [status, doc] of Object.entries(route.responses)) {
     responses[Number(status)] = doc;
   }
   return responses;
+}
+
+/** The routes that change the directory for people: held, like a database's changes, until a first sync after a start. */
+export const DIRECTORY_WRITES: readonly string[] = ["invite", "revokeInvitation", "disablePerson", "enablePerson", "setServerAdmin"];
+
+/** Whether a route's changes wait while writes are held: a database's (by {databaseId}) or the directory's. */
+export function holdsWrites(route: Route): boolean {
+  if (DIRECTORY_WRITES.includes(route.operationId)) return true;
+  return route.path.includes("{databaseId}") && !isPeerPath(route.path) && route.method !== "get" && route.worksReadOnly !== true;
 }
 
 /** The routes a server answers while it waits to join a deployment: everything else is 503 JOINING. */

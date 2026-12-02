@@ -352,7 +352,7 @@ const link = (runner: string, peer: string, runHere: boolean, sync: Record<strin
   sync,
   served: runHere ? null : { lastAt: "2026-12-01T10:00:00.000Z", received: 2 },
 });
-const SYNCED = { lastAttemptAt: "2026-12-01T10:00:00.000Z", lastSuccessAt: "2026-12-01T10:00:00.000Z", reachable: true, since: "2026-12-01T09:00:00.000Z", error: null, received: 3, sent: 1, running: false, databases: [] };
+const SYNCED = { lastAttemptAt: "2026-12-01T10:00:00.000Z", lastSuccessAt: "2026-12-01T10:00:00.000Z", reachable: true, since: "2026-12-01T09:00:00.000Z", error: null, received: 3, sent: 1, running: false, databases: [], failures: 0, nextAt: "2026-12-01T10:01:00.000Z" };
 const server = (serverId: string, name: string, extra: Record<string, unknown> = {}) => ({
   serverId,
   name,
@@ -366,6 +366,7 @@ const server = (serverId: string, name: string, extra: Record<string, unknown> =
   self: false,
   directoryHome: false,
   links: [],
+  daysLeft: null,
   ...extra,
 });
 const SERVERS = {
@@ -393,9 +394,41 @@ const SERVERS = {
     },
   ],
   syncIntervalSeconds: 60,
+  writesHeld: [],
 };
 
 describe("Servers", () => {
+  it("says what waits for a first sync, and takes changes now after warning", async () => {
+    const held = { ...SERVERS, writesHeld: [{ databaseId: "dir", name: "Directory", directory: true, holders: ["b"] }, { databaseId: "d-1", name: "Sales tickets", directory: false, holders: ["b"] }] };
+    const server = start("/server/servers", {
+      "GET /api/v0/server/servers": { body: held },
+      "POST /api/v0/server/writes/take": { body: { released: held.writesHeld } },
+    });
+    const banner = (await screen.findByText(/^Changes to people and invitations/)).closest(".banner") as HTMLElement;
+    expect(banner.textContent).toContain('Changes to people and invitations (the directory) and "Sales tickets" wait until this server has synced with another server that holds them');
+    const user = userEvent.setup();
+    await user.click(within(banner).getByRole("button", { name: "Take changes now…" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Take changes now, before a first sync?" });
+    expect(dialog.textContent).toContain("This is logged with your name.");
+    await user.click(within(dialog).getByRole("button", { name: "Take changes now" }));
+    expect(await screen.findByText('Changes are taken now: people and invitations (the directory) and "Sales tickets".')).toBeTruthy();
+    expect(server.sent.find((s) => s.method === "POST")?.body).toEqual({});
+  });
+
+  it("shows retries after failures, and days left, red under a week", async () => {
+    const failing = { ...SYNCED, reachable: false, error: { failure: "unreachable", code: null, message: "office-2 can't be reached" }, failures: 3, nextAt: "2026-12-01T12:04:00.000Z" };
+    const view = {
+      ...SERVERS,
+      servers: [server("a", "office-1", { self: true }), server("b", "office-2", { links: [link("a", "b", true, failing)], daysLeft: { days: 5, databaseId: "d-1", name: "Sales tickets" } }), server("c", "office-3", { daysLeft: { days: 40, databaseId: "d-2", name: "Notes" } })],
+    };
+    start("/server/servers", { "GET /api/v0/server/servers": { body: view } });
+    const table = await screen.findByRole("table", { name: "The servers in this deployment" });
+    const rows = within(table).getAllByRole("row");
+    expect(rows[2]?.textContent).toMatch(/3 rounds failed in a row: the next runs by itself .+, or at once with Sync now\./);
+    expect(within(rows[2] as HTMLElement).getByText("5 days left").className).toBe("badge red");
+    expect(within(rows[3] as HTMLElement).getByText("40 days left").className).toBe("muted");
+  });
+
   it("lists every server with how this one syncs with it, its version and fingerprint", async () => {
     start("/server/servers", { "GET /api/v0/server/servers": { body: SERVERS } });
     const table = await screen.findByRole("table", { name: "The servers in this deployment" });
@@ -597,8 +630,31 @@ describe("Backups", () => {
     expect(await screen.findByText("Backed up: 2026-11-22T03-00-00Z, 5.0 MB.", undefined, { timeout: 4000 })).toBeTruthy();
   });
 
+  it("gets a new copy, then sends to Recover, for a database other servers hold", async () => {
+    const detail = { ...SET, contents: [{ databaseId: "d-1", name: "Sales tickets", bytes: 1_200_000, onServer: true, otherHolders: [{ serverId: "s-2", name: "office-2" }] }] };
+    const server = start("/server/backups", {
+      "GET /api/v0/server/backups": { body: BACKUPS },
+      [`GET /api/v0/server/backups/${SET.name}`]: { body: detail },
+      "POST /api/v0/server/databases/d-1/new-copy": { body: { from: "s-2", fromName: "office-2", delivery: "now", replaced: "databases/replaced/abc.cromdb.2026-11-22T09-00-00Z" } },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: `Restore from ${SET.name}` }));
+    const panel = await screen.findByRole("region", { name: `Restore from ${SET.name}` });
+    expect(within(panel).queryByRole("button", { name: "Restore Sales tickets" })).toBeNull();
+    await user.click(await within(panel).findByRole("button", { name: "Get a new copy, then recover: Sales tickets" }));
+    const dialog = await screen.findByRole("alertdialog", { name: `Get a new copy of "Sales tickets", then recover from ${SET.name}?` });
+    expect(dialog.textContent).toContain('office-2 holds "Sales tickets" too. Put back in place, this backup would be a copy that went back, which they refuse.');
+    await user.click(within(dialog).getByRole("button", { name: "Get a new copy" }));
+    const status = await within(panel).findByRole("status");
+    expect(status.textContent).toBe(
+      `A new copy of "Sales tickets" from office-2 is in place. Now recover "Sales tickets" from ${SET.name} on its Backups tab, to accept or discard what only the backup has. Go to its Backups tab`,
+    );
+    expect(within(status).getByRole("link", { name: "Go to its Backups tab" }).getAttribute("href")).toBe("/databases/d-1/backups");
+    expect(server.sent.filter((s) => s.method === "POST").map((s) => s.url)).toEqual(["/api/v0/server/databases/d-1/new-copy"]);
+  });
+
   it("restores a database from a set, after asking, and says what it kept aside", async () => {
-    const detail = { ...SET, contents: [{ databaseId: "d-1", name: "Sales tickets", bytes: 1_200_000, onServer: true }, { databaseId: "d-gone", name: "Old notes", bytes: 300_000, onServer: false }] };
+    const detail = { ...SET, contents: [{ databaseId: "d-1", name: "Sales tickets", bytes: 1_200_000, onServer: true, otherHolders: [] }, { databaseId: "d-gone", name: "Old notes", bytes: 300_000, onServer: false, otherHolders: [] }] };
     const server = start("/server/backups", {
       "GET /api/v0/server/backups": { body: BACKUPS },
       [`GET /api/v0/server/backups/${SET.name}`]: { body: detail },
@@ -639,7 +695,7 @@ describe("Backups", () => {
   it("says why a database couldn't be restored", async () => {
     start("/server/backups", {
       "GET /api/v0/server/backups": { body: BACKUPS },
-      [`GET /api/v0/server/backups/${SET.name}`]: { body: { ...SET, contents: [{ databaseId: "d-1", name: "Sales tickets", bytes: 1, onServer: true }] } },
+      [`GET /api/v0/server/backups/${SET.name}`]: { body: { ...SET, contents: [{ databaseId: "d-1", name: "Sales tickets", bytes: 1, onServer: true, otherHolders: [] }] } },
       [`POST /api/v0/server/backups/${SET.name}/restore`]: { status: 409, body: { error: { code: "RESTORE_REFUSED", message: "The copy was changed since the backup" } } },
     });
     const user = userEvent.setup();

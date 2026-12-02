@@ -344,7 +344,7 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
   const [loaded, setLoaded] = useState<DetailLoaded>({ kind: "loading" });
   const [asking, setAsking] = useState<Detail["contents"][number] | undefined>(undefined);
   const [restoring, setRestoring] = useState(false);
-  const [outcome, setOutcome] = useState<{ readonly ok: boolean; readonly text: string } | undefined>(undefined);
+  const [outcome, setOutcome] = useState<{ readonly ok: boolean; readonly text: string; readonly recoverAt?: string } | undefined>(undefined);
 
   const load = useCallback(async () => {
     try {
@@ -364,6 +364,30 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
     try {
       const { data } = await api("restoreDatabase", { params: { name }, body: { databaseId: database.databaseId } });
       setOutcome({ ok: true, text: restoredText(data, name) });
+      onRestored();
+      await load();
+    } catch (error) {
+      setOutcome({ ok: false, text: errorMessage(error) });
+    } finally {
+      setRestoring(false);
+      setAsking(undefined);
+    }
+  };
+
+  // A database other servers hold isn't put back in place: it gets a new copy from one of them, then is recovered from this set.
+  const newCopy = async (database: Detail["contents"][number]) => {
+    setRestoring(true);
+    try {
+      const { data } = await api("getNewCopy", { params: { catalogId: database.databaseId } });
+      const recover = `recover "${database.name}" from ${name} on its Backups tab, to accept or discard what only the backup has.`;
+      setOutcome({
+        ok: true,
+        text:
+          data.delivery === "now"
+            ? `A new copy of "${database.name}" from ${data.fromName} is in place. Now ${recover}`
+            : `A new copy of "${database.name}" was asked of ${data.fromName}: it comes in that server's next sync with this one. Then ${recover}`,
+        recoverAt: `/databases/${encodeURIComponent(database.databaseId)}/backups`,
+      });
       onRestored();
       await load();
     } catch (error) {
@@ -415,9 +439,15 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
                   <td className="nowrap">{formatBytes(database.bytes)}</td>
                   <td>{database.onServer ? "Yes" : "No: restoring adds it"}</td>
                   <td>
-                    <button type="button" className="button small-button" disabled={restoring} aria-label={`Restore ${database.name}`} onClick={() => setAsking(database)}>
-                      Restore
-                    </button>
+                    {database.otherHolders.length > 0 ? (
+                      <button type="button" className="button small-button" disabled={restoring} aria-label={`Get a new copy, then recover: ${database.name}`} onClick={() => setAsking(database)}>
+                        Get a new copy, then recover…
+                      </button>
+                    ) : (
+                      <button type="button" className="button small-button" disabled={restoring} aria-label={`Restore ${database.name}`} onClick={() => setAsking(database)}>
+                        Restore
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -428,6 +458,12 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
       {outcome === undefined ? null : outcome.ok ? (
         <p className="notice" role="status">
           {outcome.text}
+          {outcome.recoverAt === undefined ? null : (
+            <>
+              {" "}
+              <Link to={outcome.recoverAt}>Go to its Backups tab</Link>
+            </>
+          )}
         </p>
       ) : (
         <p className="error" role="alert">
@@ -439,7 +475,22 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
           Close
         </button>
       </div>
-      {asking === undefined ? null : (
+      {asking === undefined ? null : asking.otherHolders.length > 0 ? (
+        <ConfirmDialog
+          title={`Get a new copy of "${asking.name}", then recover from ${name}?`}
+          confirmLabel={restoring ? "Getting a new copy…" : "Get a new copy"}
+          busy={restoring}
+          onConfirm={() => void newCopy(asking)}
+          onCancel={() => setAsking(undefined)}
+        >
+          <p>
+            {asking.otherHolders.map((server) => server.name).join(", ")} {asking.otherHolders.length === 1 ? "holds" : "hold"} &quot;{asking.name}&quot; too. Put back in place,
+            this backup would be a copy that went back, which they refuse. So this server gets a new copy from{" "}
+            {asking.otherHolders.length === 1 ? asking.otherHolders[0]?.name : "one of them"}, and keeps its own file aside for 30 days.
+          </p>
+          <p>Then recover from this backup ({finished}) on the database&apos;s Backups tab, to accept or discard what only the backup has.</p>
+        </ConfirmDialog>
+      ) : (
         <ConfirmDialog
           title={`Restore "${asking.name}" from ${name}?`}
           confirmLabel={restoring ? "Restoring…" : "Restore"}

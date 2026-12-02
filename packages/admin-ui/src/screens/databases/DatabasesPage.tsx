@@ -171,7 +171,10 @@ export function DatabasesPage() {
                   <td colSpan={5}>{database.reason}</td>
                 </tr>
               ))}
-              {elsewhere.map((entry) => (
+              {elsewhere
+                // The list and the catalog are read apart: one just added here may still be in the catalog's answer as elsewhere.
+                .filter((entry) => !state.list.databases.some((database) => database.databaseId === entry.databaseId))
+                .map((entry) => (
                 <tr key={entry.databaseId} className="elsewhere">
                   <td>
                     <span className="strong">{entry.name}</span>

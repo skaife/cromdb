@@ -75,6 +75,16 @@ export interface Schemas {
     access: Schemas["Access"];
     state: "ok" | "stale" | "backup" | "rewound" | "retired";
     home: null | Schemas["DatabaseHome"];
+    syncPending: boolean;
+    otherHolders: ({
+      serverId: string;
+      name: string;
+    })[];
+    newCopy: null | {
+      from: string;
+      fromName: string;
+      requestedAt: string;
+    };
   };
   UnavailableDatabase: {
     databaseId: string;
@@ -427,6 +437,10 @@ export interface Schemas {
       name: string;
       bytes: number;
       onServer: boolean;
+      otherHolders: ({
+        serverId: string;
+        name: string;
+      })[];
     })[];
   };
   DatabaseRestoreRequest: {
@@ -638,6 +652,8 @@ export interface Schemas {
       received: number;
       sent: number;
     })[];
+    failures: number;
+    nextAt: string | null;
   };
   ServerLink: {
     linkId: string;
@@ -670,6 +686,11 @@ export interface Schemas {
     self: boolean;
     directoryHome: boolean;
     links: Schemas["ServerLink"][];
+    daysLeft: null | {
+      days: number;
+      databaseId: string;
+      name: string;
+    };
   };
   PendingJoin: {
     requestId: string;
@@ -700,6 +721,12 @@ export interface Schemas {
     servers: Schemas["ServerEntry"][];
     joinRequests: Schemas["PendingJoin"][];
     syncIntervalSeconds: number;
+    writesHeld: ({
+      databaseId: string;
+      name: string;
+      directory: boolean;
+      holders: string[];
+    })[];
   };
   LinkRequest: {
     address?: string;
@@ -742,9 +769,11 @@ export interface Schemas {
     ticket: {
       [key: string]: unknown;
     };
+    replaces?: string;
   };
   TicketRequest: {
     databaseId: string;
+    replaces?: string;
   };
   TicketAnswer: {
     ticket: {
@@ -758,6 +787,19 @@ export interface Schemas {
         [key: string]: unknown;
       };
     })[];
+    wanted: ({
+      databaseId: string;
+      replaces: string;
+    })[];
+  };
+  TicketReceived: {
+    databaseId: string;
+  };
+  NewCopyMade: {
+    from: string;
+    fromName: string;
+    delivery: "now" | "waiting";
+    replaced: string | null;
   };
   DatabaseHome: {
     serverId: string;
@@ -820,6 +862,7 @@ export const OPERATIONS = {
   getServerStatus: { method: "GET", path: "/api/v0/server/status", ifMatch: false },
   getJoining: { method: "GET", path: "/api/v0/server/joining", ifMatch: false },
   listServers: { method: "GET", path: "/api/v0/server/servers", ifMatch: false },
+  takeWrites: { method: "POST", path: "/api/v0/server/writes/take", ifMatch: false },
   approveJoin: { method: "POST", path: "/api/v0/server/join-requests/{requestId}/approve", ifMatch: false },
   refuseJoin: { method: "POST", path: "/api/v0/server/join-requests/{requestId}/refuse", ifMatch: false },
   syncNow: { method: "POST", path: "/api/v0/server/servers/{serverId}/sync", ifMatch: false },
@@ -832,6 +875,7 @@ export const OPERATIONS = {
   listCatalog: { method: "GET", path: "/api/v0/server/databases", ifMatch: false },
   addDatabaseToServer: { method: "POST", path: "/api/v0/server/databases/{catalogId}/add", ifMatch: false },
   addDatabaseHere: { method: "POST", path: "/api/v0/server/databases/{catalogId}/add-here", ifMatch: false },
+  getNewCopy: { method: "POST", path: "/api/v0/server/databases/{catalogId}/new-copy", ifMatch: false },
   removeDatabaseFromServer: { method: "POST", path: "/api/v0/server/databases/{catalogId}/remove", ifMatch: false },
   moveDatabaseHome: { method: "POST", path: "/api/v0/server/databases/{catalogId}/home/move", ifMatch: false },
   takeOverDatabaseHome: { method: "POST", path: "/api/v0/server/databases/{catalogId}/home/take-over", ifMatch: false },
@@ -1257,6 +1301,32 @@ export interface Operations {
       503: Schemas["Error"];
     };
   };
+  takeWrites: {
+    params: Record<string, never>;
+    query: Record<string, never>;
+    body: {
+      databaseId?: string;
+    };
+    ifMatch: false;
+    responses: {
+      200: {
+        released: ({
+          databaseId: string;
+          name: string;
+          directory: boolean;
+          holders: string[];
+        })[];
+      };
+      400: Schemas["Error"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
   approveJoin: {
     params: { requestId: string; };
     query: Record<string, never>;
@@ -1447,6 +1517,24 @@ export interface Operations {
     ifMatch: false;
     responses: {
       200: Schemas["CatalogEntry"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      502: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  getNewCopy: {
+    params: { catalogId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["NewCopyMade"];
       401: Schemas["Error"];
       403: Schemas["Error"];
       404: Schemas["Error"];
@@ -2087,7 +2175,7 @@ export interface Operations {
     body: Schemas["TicketDelivery"];
     ifMatch: false;
     responses: {
-      200: Schemas["TicketRequest"];
+      200: Schemas["TicketReceived"];
       400: Schemas["Error"];
       401: Schemas["Error"];
       404: Schemas["Error"];

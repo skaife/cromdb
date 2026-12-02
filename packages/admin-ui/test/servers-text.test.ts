@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { homeBanner, lastSyncText, serverStatus, versionNote, type ServerEntry, type View } from "../src/screens/server/servers.ts";
+import { daysLeftText, heldText, homeBanner, lastSyncText, retryText, serverStatus, versionNote, type ServerEntry, type View } from "../src/screens/server/servers.ts";
 
 const NOW = new Date("2026-12-01T12:00:00.000Z");
 const entry = (extra: Partial<ServerEntry> = {}): ServerEntry => ({
@@ -15,6 +15,7 @@ const entry = (extra: Partial<ServerEntry> = {}): ServerEntry => ({
   self: false,
   directoryHome: false,
   links: [],
+  daysLeft: null,
   ...extra,
 });
 const view = (servers: ServerEntry[], extra: Partial<View> = {}): View => ({
@@ -25,11 +26,37 @@ const view = (servers: ServerEntry[], extra: Partial<View> = {}): View => ({
   servers: [entry({ serverId: "a", name: "office-1", self: true }), ...servers],
   joinRequests: [],
   syncIntervalSeconds: 60,
+  writesHeld: [],
   ...extra,
 });
 const run = (sync: Record<string, unknown> | null) => ({ linkId: "l", runner: "a", peer: "b", status: "active" as const, createdAt: "2026-11-30T10:00:00.000Z", runHere: true, plainHttp: false, sync: sync as never, served: null });
 
 describe("what the Servers page says", () => {
+  it("of rounds that keep failing: how many, and when the next runs", () => {
+    const base = { lastAttemptAt: "2026-12-01T11:58:00.000Z", lastSuccessAt: null, reachable: false, since: "2026-12-01T11:50:00.000Z", error: { failure: "unreachable", code: null, message: "x" }, received: 0, sent: 0, running: false, databases: [] };
+    expect(retryText(entry({ links: [run({ ...base, failures: 0, nextAt: "2026-12-01T11:59:00.000Z" })] }), NOW)).toBeUndefined();
+    expect(retryText(entry({ links: [run({ ...base, failures: 1, nextAt: "2026-12-01T11:59:00.000Z" })] }), NOW)).toMatch(/^1 round failed: the next runs by itself Today, .+ \(it waits longer after each failure, up to 15 minutes\), or at once with Sync now\.$/);
+    expect(retryText(entry({ links: [run({ ...base, failures: 3, nextAt: "2026-12-01T12:02:00.000Z" })] }), NOW)).toMatch(/^3 rounds failed in a row: /);
+    expect(retryText(entry(), NOW)).toBeUndefined();
+  });
+
+  it("of the days left before a shared copy may go stale, urgent under 7", () => {
+    expect(daysLeftText(entry())).toBeUndefined();
+    expect(daysLeftText(entry({ daysLeft: { days: 60, databaseId: "d", name: "Ledger" } }))).toEqual({
+      text: "60 days left",
+      urgent: false,
+      detail: '"Ledger": the days before this server\'s copy may go stale unless it takes another server\'s changes of it again.',
+    });
+    expect(daysLeftText(entry({ daysLeft: { days: 1, databaseId: "d", name: "Ledger" } }))).toMatchObject({ text: "1 day left", urgent: true });
+    expect(daysLeftText(entry({ daysLeft: { days: -2, databaseId: "d", name: "Ledger" } }))).toMatchObject({ text: "May be stale now", urgent: true });
+  });
+
+  it("of what waits for a first sync", () => {
+    const held = (name: string, directory = false) => ({ databaseId: name, name, directory, holders: ["b"] });
+    expect(heldText([held("Directory", true)])).toBe("people and invitations (the directory)");
+    expect(heldText([held("Directory", true), held("Ledger"), held("Notes")])).toBe('people and invitations (the directory), "Ledger" and "Notes"');
+  });
+
   it("of a server this one syncs with: reachable, not reachable since, refused, or failed", () => {
     const ok = { lastAttemptAt: "2026-12-01T11:00:00.000Z", lastSuccessAt: "2026-12-01T11:00:00.000Z", reachable: true, since: "2026-12-01T10:00:00.000Z", error: null, received: 0, sent: 0, running: false, databases: [] };
     expect(serverStatus(view([]), entry({ links: [run(ok)] }), NOW)).toEqual({ label: "Reachable", tone: "green" });

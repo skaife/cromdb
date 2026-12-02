@@ -79,9 +79,16 @@ type Single = "identity" | "settings" | "secrets" | "maintenance" | "backup" | "
  * with the token it sends) and the tokens it accepts (peerToken, by linkId,
  * the token's hash only).
  */
-export type RecordKind = "joinRequest" | "peerLink" | "peerToken" | "outgoingTicket";
-const RECORD_KINDS: readonly RecordKind[] = ["joinRequest", "peerLink", "peerToken", "outgoingTicket"];
-const RECORD_KEY: Readonly<Record<RecordKind, string>> = { joinRequest: "requestId", peerLink: "linkId", peerToken: "linkId", outgoingTicket: "ticketId" };
+export type RecordKind = "joinRequest" | "peerLink" | "peerToken" | "outgoingTicket" | "syncSeen" | "copyWanted";
+const RECORD_KINDS: readonly RecordKind[] = ["joinRequest", "peerLink", "peerToken", "outgoingTicket", "syncSeen", "copyWanted"];
+const RECORD_KEY: Readonly<Record<RecordKind, string>> = {
+  joinRequest: "requestId",
+  peerLink: "linkId",
+  peerToken: "linkId",
+  outgoingTicket: "ticketId",
+  syncSeen: "databaseId",
+  copyWanted: "databaseId",
+};
 
 type Kind = Single | RecordKind | "database";
 

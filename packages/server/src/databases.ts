@@ -407,6 +407,56 @@ export class Databases {
   }
 
   /**
+   * Puts a new copy, made from another server's ticket, in place of this
+   * server's copy of a database: the live file is closed and kept aside in
+   * databases/replaced (for REPLACED_KEEP_DAYS), where Recover finds it, and
+   * the new replica takes its place under the same file name. The registry
+   * record stays as it is. If making the new copy fails, the old file is put
+   * back and opened again. Waits while a backup or a create runs; requests
+   * meanwhile are DATABASE_RESTORING.
+   */
+  replaceFromTicket(options: { readonly ticket: JsonObject; readonly databaseId: string; readonly from: string; readonly by: string; readonly now: Date }): Promise<{ state: OpenDatabase; replaced: string }> {
+    return this.#inTurn(async () => {
+      this.#restoring.add(options.databaseId);
+      try {
+        return await this.#replaceFromTicket(options);
+      } finally {
+        this.#restoring.delete(options.databaseId);
+      }
+    });
+  }
+
+  async #replaceFromTicket(options: { readonly ticket: JsonObject; readonly databaseId: string; readonly from: string; readonly by: string; readonly now: Date }): Promise<{ state: OpenDatabase; replaced: string }> {
+    const { databaseId } = options;
+    const before = this.#byId.get(databaseId);
+    if (before === undefined) throw new Error(`Database ${databaseId} isn't on this server`);
+    const { file } = before.record;
+    const live = join(this.#paths.databases, file);
+    if (before.status === "open") await this.#driver.call("database.close", { handle: before.handle });
+    const folder = join(this.#paths.databases, "replaced");
+    mkdirSync(folder, { recursive: true });
+    const kept = join(folder, `${file}.${options.now.toISOString().slice(0, 19).replaceAll(":", "-")}Z`);
+    if (existsSync(live)) renameSync(live, kept);
+    for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(live + suffix, { force: true });
+    let opened: { handle: string; databaseId: string } | undefined;
+    try {
+      opened = await this.#driver.call("database.createFromTicket", { storage: serverFile(live), principal: SERVER_PRINCIPAL, ticket: options.ticket });
+      if (opened.databaseId !== databaseId) throw new Error(`The ticket is for database ${opened.databaseId}, not ${databaseId}`);
+      const state: OpenDatabase = { record: before.record, status: "open", handle: opened.handle };
+      this.#byId.set(databaseId, state);
+      const replaced = `databases/replaced/${kept.slice(folder.length + 1)}`;
+      this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) has a new copy from ${options.from}, by ${options.by}; the old file is kept as ${replaced}`);
+      return { state, replaced };
+    } catch (error) {
+      if (opened !== undefined) await this.#driver.call("database.close", { handle: opened.handle }).catch(() => undefined);
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(live + suffix, { force: true });
+      if (existsSync(kept)) renameSync(kept, live);
+      this.#byId.set(databaseId, await this.#openOne(before.record, this.#serverDb.identity.directoryDatabaseId));
+      throw error;
+    }
+  }
+
+  /**
    * Takes a database off this server: closes it, moves its file to
    * databases/removed (kept REPLACED_KEEP_DAYS), and drops it from the
    * registry. For a replica another server retired.

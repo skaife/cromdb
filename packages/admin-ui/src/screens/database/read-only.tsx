@@ -8,6 +8,7 @@ import type { Schemas } from "../../api/schema.ts";
 import { errorMessage } from "../../app/format.ts";
 import { useMe } from "../../app/session.ts";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
+import { NewCopyButton } from "./sync.tsx";
 
 export type DatabaseState = Schemas["Database"]["state"];
 
@@ -52,6 +53,8 @@ export function StateBadge({ state }: { state: DatabaseState }) {
 
 const RESTORE_THEN_RECOVER =
   "To go on with this database, restore it from a backup (on the Backups tab), then recover from this copy: the restore keeps this file aside, and recovering brings forward what only it has, for you to accept or discard.";
+const NEW_COPY_THEN_RECOVER =
+  "Other servers hold this database: to go on with it here, get a new copy from one of them, then recover from this copy: its file is kept aside, and recovering brings forward what only it has, for you to accept or discard.";
 
 /** The banner across the database page, for a copy that takes no changes. */
 export function StateBanner({ database, onAdopted }: { database: Schemas["Database"]; onAdopted: () => void }) {
@@ -59,8 +62,27 @@ export function StateBanner({ database, onAdopted }: { database: Schemas["Databa
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | undefined>(undefined);
+  const [done, setDone] = useState<string | undefined>(undefined);
   const { state } = database;
+  if (done !== undefined) {
+    return (
+      <div className="banner" role="status">
+        <p>{done}</p>
+      </div>
+    );
+  }
   if (state === "ok") return null;
+  const elsewhere = database.otherHolders.length > 0;
+  const then = elsewhere ? NEW_COPY_THEN_RECOVER : RESTORE_THEN_RECOVER;
+  const newCopy = (
+    <NewCopyButton
+      database={database}
+      onDone={(text) => {
+        setDone(text);
+        onAdopted();
+      }}
+    />
+  );
 
   const adopt = async () => {
     setBusy(true);
@@ -83,7 +105,15 @@ export function StateBanner({ database, onAdopted }: { database: Schemas["Databa
       {state === "stale" ? (
         <p>
           <strong>This copy is stale.</strong> A sync found it can&apos;t show it holds everything another copy purged, so it takes no changes until it is resynced. Reads
-          work. Resyncing comes when servers sync with each other.
+          work.{" "}
+          {elsewhere
+            ? "Get a new copy from another server that holds it: this copy's file is kept aside, to recover from what only it had."
+            : "No other server holds this database, so nothing can resync it: its copy in a backup set can be restored instead."}
+        </p>
+      ) : state === "backup" && elsewhere ? (
+        <p>
+          <strong>This copy is a backup.</strong> Its file is a backup someone put in place. {reads} Other servers hold this database, so making it the live copy isn&apos;t
+          safe: get a new copy from one of them instead, then recover from this file.
         </p>
       ) : state === "backup" ? (
         <>
@@ -99,13 +129,14 @@ export function StateBanner({ database, onAdopted }: { database: Schemas["Databa
         </>
       ) : state === "rewound" ? (
         <p>
-          <strong>This copy went back.</strong> A sync found its change log went back: it was restored or copied, so it is read-only for good. {reads} {RESTORE_THEN_RECOVER}
+          <strong>This copy went back.</strong> A sync found its change log went back: it was restored or copied, so it is read-only for good. {reads} {then}
         </p>
       ) : (
         <p>
-          <strong>This copy is retired.</strong> Its own replica was retired, so it is read-only for good. {reads} {RESTORE_THEN_RECOVER}
+          <strong>This copy is retired.</strong> Its own replica was retired, so it is read-only for good. {reads} {then}
         </p>
       )}
+      {elsewhere ? newCopy : null}
       {message === undefined ? null : (
         <p role="alert" className="error">
           {message}

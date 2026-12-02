@@ -166,7 +166,7 @@ describe("restoring one database", () => {
 
     const detail = await admin.api("GET", `/api/v0/server/backups/${name}`);
     expect(detail.status).toBe(200);
-    expect(detail.body).toMatchObject({ name, databases: 1, contents: [{ databaseId, name: "Notes", bytes: expect.any(Number), onServer: true }] });
+    expect(detail.body).toMatchObject({ name, databases: 1, contents: [{ databaseId, name: "Notes", bytes: expect.any(Number), onServer: true, otherHolders: [] }] });
 
     const restored = await admin.api("POST", `/api/v0/server/backups/${name}/restore`, { databaseId });
     expect(restored.status).toBe(200);
@@ -300,7 +300,7 @@ describe("restoring one database", () => {
       // The set, brought into this server's backups folder.
       (await import("node:fs")).cpSync(source, join(t.backupsDir, name), { recursive: true });
       const detail = await otherAdmin.api("GET", `/api/v0/server/backups/${name}`);
-      expect(detail.body.contents).toEqual([{ databaseId, name: "Notes", bytes: expect.any(Number), onServer: false }]);
+      expect(detail.body.contents).toEqual([{ databaseId, name: "Notes", bytes: expect.any(Number), onServer: false, otherHolders: [] }]);
       const restored = await otherAdmin.api("POST", `/api/v0/server/backups/${name}/restore`, { databaseId });
       expect(restored.status).toBe(200);
       expect(restored.body).toMatchObject({ name: "Notes", replaced: null, registered: true });

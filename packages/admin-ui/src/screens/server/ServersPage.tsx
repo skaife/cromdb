@@ -12,7 +12,7 @@ import type { Schemas } from "../../api/schema.ts";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { errorMessage, formatMoment } from "../../app/format.ts";
 import { usePageTitle } from "../../app/title.ts";
-import { homeBanner, incomingLink, lastSyncText, nameOf, runLink, serverStatus, versionNote, type ServerEntry, type View } from "./servers.ts";
+import { daysLeftText, heldText, homeBanner, incomingLink, lastSyncText, nameOf, retryText, runLink, serverStatus, versionNote, type ServerEntry, type View } from "./servers.ts";
 
 /** How often the list is asked for again. */
 export const POLL_MS = 5000;
@@ -26,7 +26,7 @@ type Asking =
   | { readonly kind: "approve" | "refuse"; readonly request: PendingJoin }
   | { readonly kind: "remove" | "move" | "revoke" | "link"; readonly server: ServerEntry }
   | { readonly kind: "offer"; readonly name: string; readonly directory: boolean; readonly databases: Schemas["ServerRemoved"]["databases"] }
-  | { readonly kind: "takeOver" | "confirm" };
+  | { readonly kind: "takeOver" | "confirm" | "takeWrites" };
 
 export function ServersPage() {
   usePageTitle("Servers");
@@ -231,6 +231,28 @@ export function ServersPage() {
           </ConfirmDialog>
         );
       }
+      case "takeWrites":
+        return (
+          <ConfirmDialog
+            title="Take changes now, before a first sync?"
+            confirmLabel="Take changes now"
+            danger
+            busy={busy}
+            onCancel={cancel}
+            onConfirm={() =>
+              void act(async () => {
+                const { data } = await api("takeWrites", { body: {} });
+                return `Changes are taken now: ${heldText(data.released)}.`;
+              })
+            }
+          >
+            <p>
+              This server hasn't synced {heldText(view.writesHeld)} with another server since it started. If its copy went back (it was put back from a backup, or copied),
+              changes made here now may write over what the other servers have.
+            </p>
+            <p>Take changes now only if you know this server's copies are as they were when it stopped. This is logged with your name.</p>
+          </ConfirmDialog>
+        );
       case "takeOver":
         return (
           <ConfirmDialog
@@ -363,6 +385,18 @@ export function ServersPage() {
         </div>
       ) : null}
 
+      {view.writesHeld.length > 0 ? (
+        <div className="banner warning" role="status">
+          <p>
+            Changes to {heldText(view.writesHeld)} wait until this server has synced with another server that holds them, since it started. Then a copy that went back is found
+            before it writes over what the others have. Reading works.
+          </p>
+          <button type="button" className="button small-button" disabled={busy} onClick={() => setAsking({ kind: "takeWrites" })}>
+            Take changes now…
+          </button>
+        </div>
+      ) : null}
+
       {view.joinRequests.length > 0 ? (
         <>
           <h2 className="small-heading">Asking to join</h2>
@@ -437,6 +471,8 @@ export function ServersPage() {
             {view.servers.map((server) => {
               const status = serverStatus(view, server);
               const note = versionNote(view, server);
+              const retry = retryText(server);
+              const left = daysLeftText(server);
               const run = runLink(server);
               return (
                 <tr key={server.serverId}>
@@ -465,8 +501,16 @@ export function ServersPage() {
                   <td>
                     <span className={`badge ${status.tone}`}>{status.label}</span>
                     {status.detail !== undefined ? <div className="muted small">{status.detail}</div> : null}
+                    {retry !== undefined ? <div className="muted small">{retry}</div> : null}
                   </td>
-                  <td>{lastSyncText(server)}</td>
+                  <td>
+                    {lastSyncText(server)}
+                    {left !== undefined ? (
+                      <div className="small" title={left.detail}>
+                        {left.urgent ? <span className="badge red">{left.text}</span> : <span className="muted">{left.text}</span>}
+                      </div>
+                    ) : null}
+                  </td>
                   <td>
                     {server.version}
                     {note !== undefined ? (

@@ -101,6 +101,8 @@ export interface ServerRestore {
   /** By file path in the set: the instance ID the file now has. */
   readonly instances: Readonly<Record<string, string>>;
   readonly sessionsEnded: number;
+  /** The server synced with others (restored only with alone). */
+  readonly synced: boolean;
 }
 
 /**
@@ -115,6 +117,13 @@ export async function restoreServer(options: {
   readonly dataDir: string;
   readonly now: () => Date;
   readonly log: (message: string) => void;
+  /**
+   * Restore a server that synced with others anyway: every other server of
+   * its deployment is gone too. Without it, such a set is refused: restored,
+   * each of its copies would be one the others don't know, and they would
+   * refuse every one.
+   */
+  readonly alone?: boolean;
 }): Promise<ServerRestore> {
   const { driver, from, log } = options;
   const dataDir = resolve(options.dataDir);
@@ -141,10 +150,17 @@ export async function restoreServer(options: {
     }
     const serverDb = await ServerDb.open(driver, paths.serverDb, log);
     let ended: number;
+    let synced = false;
     try {
       const { identity, settings } = serverDb;
       if (identity.serverId !== manifest.serverId || identity.deploymentId !== manifest.deploymentId) {
         throw new RestoreError(`server.cromdb in the set ${manifest.name} belongs to server ${identity.serverId}, not ${manifest.serverId} as its manifest says`);
+      }
+      synced = serverDb.records("peerLink").length + serverDb.records("peerToken").length > 0;
+      if (synced && options.alone !== true) {
+        throw new RestoreError(
+          `This server synced with other servers. Restored, each of its copies would be one they don't know, and they would refuse every one. Set this machine up anew to join the deployment instead, then add its databases and recover them from this set: the guide's "Restoring a server that syncs" shows how. If every other server of the deployment is gone too, restore with --alone.`,
+        );
       }
       const sessions = await Sessions.load({
         driver,
@@ -157,7 +173,7 @@ export async function restoreServer(options: {
     } finally {
       await serverDb.close();
     }
-    return { manifest, instances, sessionsEnded: ended };
+    return { manifest, instances, sessionsEnded: ended, synced };
   } catch (error) {
     for (const handle of handles) {
       await driver.call("database.close", { handle }).catch(() => undefined);

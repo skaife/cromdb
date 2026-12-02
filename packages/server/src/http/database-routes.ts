@@ -54,7 +54,7 @@ function accessJson(access: Access) {
 async function databaseJson(context: Context, database: OpenDatabase, access: Access) {
   const { record } = database;
   const state = stateOf(await call(context, database, "sync.state", {}));
-  return { databaseId: record.databaseId, name: record.name, createdAt: record.createdAt, createdBy: record.createdBy, access: accessJson(access), state, home: context.services.peers.homeView(record.databaseId) ?? null };
+  return { databaseId: record.databaseId, name: record.name, createdAt: record.createdAt, createdBy: record.createdBy, access: accessJson(access), state, home: context.services.peers.homeView(record.databaseId) ?? null, syncPending: context.services.peers.writesHeld(record.databaseId), otherHolders: context.services.peers.otherHolders(record.databaseId), newCopy: context.services.peers.copiesWanted().get(record.databaseId) ?? null };
 }
 
 /** Refuses a change only the database's home may make, here 409 NOT_HOME. */

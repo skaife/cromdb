@@ -279,6 +279,10 @@ describe("databases", () => {
       state: "ok",
       // In the deployment's catalog, with this server its home.
       home: expect.objectContaining({ serverId: t.server.serverDb.identity.serverId, here: true, state: "home", kind: "start", generation: 1, removed: false }),
+      // One server alone: nothing waits for a sync.
+      syncPending: false,
+      otherHolders: [],
+      newCopy: null,
     });
     expect(response.headers.get("location")).toBe(base(id));
     const acl = await ok(admin.api("GET", `${base(id)}/acl`));
@@ -302,8 +306,8 @@ describe("databases", () => {
     const second = await newDatabase("Archive");
     expect((await ok(admin.api("GET", "/api/v0/databases"))).body).toEqual({
       databases: [
-        { databaseId: second, name: "Archive", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }) },
-        { databaseId: db, name: "Notes", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }) },
+        { databaseId: second, name: "Archive", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }), syncPending: false, otherHolders: [], newCopy: null },
+        { databaseId: db, name: "Notes", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }), syncPending: false, otherHolders: [], newCopy: null },
       ],
       unavailable: [],
     });

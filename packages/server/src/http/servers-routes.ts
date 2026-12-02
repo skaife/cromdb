@@ -10,7 +10,7 @@ import { isPlainHttpOffMachine } from "../settings.js";
 import { ApiError } from "./errors.js";
 import { peerErrors } from "./peer-routes.js";
 import type { Context, ResponseDoc, Route } from "./route.js";
-import { AddDatabase, CatalogEntry, CatalogList, DatabaseAdded, ErrorBody, HomeMove, Joining, LinkRequest, LinkSync, ServerRemoved, ServersView } from "./schemas.js";
+import { AddDatabase, CatalogEntry, CatalogList, DatabaseAdded, ErrorBody, HomeMove, Joining, LinkRequest, LinkSync, NewCopyMade, ServerRemoved, ServersView, TakeWrites, WritesTaken } from "./schemas.js";
 
 const json = (description: string, schema: ResponseDoc["json"]): ResponseDoc => ({ description, json: schema });
 
@@ -45,12 +45,14 @@ function linkJson(context: Context, link: LinkRecord) {
             sent: sync.sent,
             running: sync.running,
             databases: sync.databases.map((entry) => ({ ...entry, name: deployment.catalogEntry(entry.databaseId)?.name ?? entry.databaseId })),
+            failures: sync.failures,
+            nextAt: sync.nextAt,
           },
     served: served === undefined ? null : { lastAt: served.lastAt, received: served.received },
   };
 }
 
-function serverJson(context: Context, server: ServerRecord) {
+async function serverJson(context: Context, server: ServerRecord) {
   const { peers, deployment } = context.services;
   const self = server.serverId === peers.serverId;
   const version = peers.status().version;
@@ -71,6 +73,7 @@ function serverJson(context: Context, server: ServerRecord) {
     self,
     directoryHome: deployment.deployment?.home.home === server.serverId,
     links: self ? [] : links,
+    daysLeft: self || server.removed !== null ? null : await peers.fewestDaysLeft(server.serverId),
   };
 }
 
@@ -109,9 +112,10 @@ async function serversView(context: Context) {
             waitingFor: state.kind === "pending" ? [...state.waitingFor] : [],
             homeRemoved: deployment.server(record.home)?.removed != null,
           },
-    servers: servers.map((server) => serverJson(context, server)),
+    servers: await Promise.all(servers.map((server) => serverJson(context, server))),
     joinRequests: (await peers.pendingJoins()).map((request) => joinJson(context, request)),
     syncIntervalSeconds: settings.syncIntervalSeconds,
+    writesHeld: peers.heldWrites(),
   };
 }
 
@@ -168,6 +172,22 @@ export const SERVERS_ROUTES: readonly Route[] = [
     auth: "serverAdmin",
     responses: { 200: json("The servers.", ServersView) },
     handler: async (context) => ({ status: 200, json: await serversView(context) }),
+  },
+  {
+    method: "post",
+    path: "/api/v0/server/writes/take",
+    operationId: "takeWrites",
+    summary:
+      "Takes changes at once, before this server has synced with another server that holds the database (or the directory) since it started: one, or all when databaseId is left out. If this server's copy went back (it was restored or copied), its changes may then write over what the others have. Logged with who.",
+    tag: "administration",
+    auth: "serverAdmin",
+    body: TakeWrites,
+    responses: { 200: json("What no longer waits.", WritesTaken), 404: notFound("database whose changes wait") },
+    handler: (context) =>
+      peerErrors(async () => {
+        const { databaseId } = context.body as { databaseId?: string };
+        return { status: 200, json: { released: context.services.peers.takeWrites(databaseId, actor(context)) } };
+      }),
   },
   {
     method: "post",
@@ -277,7 +297,7 @@ export const SERVERS_ROUTES: readonly Route[] = [
     handler: (context) =>
       peerErrors(async () => {
         const { server, directoryHome, databases } = await context.services.peers.removeServer(context.params["serverId"] ?? "", actor(context));
-        return { status: 200, json: { server: serverJson(context, server), directoryHome, databases: databases.map((entry) => ({ ...entry, holders: [...entry.holders] })) } };
+        return { status: 200, json: { server: await serverJson(context, server), directoryHome, databases: databases.map((entry) => ({ ...entry, holders: [...entry.holders] })) } };
       }),
   },
   {
@@ -396,6 +416,27 @@ export const SERVERS_ROUTES: readonly Route[] = [
         const entry = catalogEntry(context);
         await context.services.peers.addHere(entry.databaseId, actor(context));
         return { status: 200, json: catalogJson(context, entry) };
+      }),
+  },
+  {
+    method: "post",
+    path: "/api/v0/server/databases/{catalogId}/new-copy",
+    operationId: "getNewCopy",
+    summary:
+      "Gets a new copy of a database this server holds from another server that holds it, in place of this server's copy: for a copy that is stale, went back, or was restored from a backup. The other server retires this server's copy; the old file is kept aside for 30 days, to recover from. Over a link this server runs it is done at once; when the other server runs the link, in that server's next round.",
+    tag: "administration",
+    auth: "serverAdmin",
+    pathParams: catalogId,
+    responses: {
+      200: json("Made, or asked for.", NewCopyMade),
+      404: notFound("database held here"),
+      409: json("NOT_ALLOWED: no other server holds it (restore it from a backup instead), or the other server refused. LINK_NEEDED: no link between this server and one that holds it (details.serverId).", ErrorBody),
+      502: json("PEER_UNREACHABLE: the server asked can't be reached. PEER_FAILED: it answered with an error.", ErrorBody),
+    },
+    handler: (context) =>
+      peerErrors(async () => {
+        const entry = catalogEntry(context);
+        return { status: 200, json: await context.services.peers.newCopy(entry.databaseId, actor(context)) };
       }),
   },
   {
