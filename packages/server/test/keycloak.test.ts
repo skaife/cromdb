@@ -1,6 +1,7 @@
 // Login against real Keycloak: the same scenario suite the fake provider
-// runs (login-scenarios.ts), with the attack cases, and the record of
-// Keycloak's shapes that keeps the fake honest. Run by "npm run
+// runs (login-scenarios.ts), with the attack cases, two servers end to end
+// (two-servers-scenario.ts), and the record of Keycloak's shapes that keeps
+// the fake honest. Run by "npm run
 // test:keycloak", which starts Keycloak in Docker and sets KEYCLOAK_URL;
 // skipped without it. With KEYCLOAK_RECORD=1 the shapes are recorded
 // instead of compared (after raising the pinned version).
@@ -10,11 +11,16 @@ import { describe, expect, it } from "vitest";
 import { keycloakHarness, KEYCLOAK_VERSION } from "./keycloak-harness.js";
 import { loginScenarios } from "./login-scenarios.js";
 import { providerShapes, recordingFile } from "./provider-shapes.js";
+import { twoServerScenario } from "./two-servers-scenario.js";
 
 const url = process.env["KEYCLOAK_URL"];
 
 describe.skipIf(url === undefined)(`login with Keycloak ${KEYCLOAK_VERSION}`, () => {
   loginScenarios(() => keycloakHarness(url ?? ""));
+});
+
+describe.skipIf(url === undefined)(`two servers with Keycloak ${KEYCLOAK_VERSION}`, () => {
+  twoServerScenario(() => keycloakHarness(url ?? ""));
 });
 
 describe.skipIf(url === undefined)(`Keycloak ${KEYCLOAK_VERSION}'s shapes`, () => {

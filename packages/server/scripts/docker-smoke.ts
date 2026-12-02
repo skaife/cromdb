@@ -1,7 +1,11 @@
 // A smoke test of the Docker image, run in CI after "docker build" and by
 // hand before a release. Linux only: it runs the container on the host's
 // network, so 127.0.0.1 is the same address for this script, the fake login
-// provider and the server, and port 8080 must be free.
+// provider and the server, and port 8080 must be free. The two servers that
+// sync run on a Docker network of their own instead, their ports published
+// on 127.0.0.1 (8081 and 8082 must be free too), with a second fake provider
+// listening on that network's gateway, an address both they and this script
+// reach.
 //
 // Usage: node scripts/docker-smoke.ts IMAGE
 //
@@ -13,8 +17,13 @@
 // stops it and checks it stopped cleanly, backs the stopped server up with
 // the backup command, restores the first set into a new volume and starts a
 // server there (the document back, the old session ended), then checks that
-// a first start with a variable missing names it and writes nothing. It prints the image's size, and
-// removes its containers and volumes whatever happens.
+// a first start with a variable missing names it and writes nothing. Then
+// two servers sync: a second container joins the first (CROMDB_JOIN), a
+// database made on the first is added to the second, a document written on
+// each reaches the other, and after both are stopped and started again with
+// their volumes, both documents are still there and a change on each still
+// reaches the other. It prints the image's size, and removes its
+// containers, volumes and network whatever happens.
 
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:net";
@@ -82,6 +91,13 @@ async function portFree(port: number): Promise<boolean> {
 /** A browser that knows the server as PUBLIC_URL but reaches it at SERVER, keeping cookies by name. */
 class Browser {
   readonly #cookies = new Map<string, string>();
+  readonly #server: string;
+  readonly #publicUrl: string;
+
+  constructor(server = SERVER, publicUrl = PUBLIC_URL) {
+    this.#server = server;
+    this.#publicUrl = publicUrl;
+  }
 
   cookies(): ReadonlyMap<string, string> {
     return this.#cookies;
@@ -91,9 +107,9 @@ class Browser {
     const method = init.method ?? "GET";
     const headers: Record<string, string> = {};
     if (this.#cookies.size > 0) headers["cookie"] = [...this.#cookies].map(([name, value]) => `${name}=${value}`).join("; ");
-    if (method !== "GET") headers["origin"] = new URL(PUBLIC_URL).origin;
+    if (method !== "GET") headers["origin"] = new URL(this.#publicUrl).origin;
     if (init.body !== undefined) headers["content-type"] = "application/json";
-    const response = await fetch(`${SERVER}${path}`, {
+    const response = await fetch(`${this.#server}${path}`, {
       method,
       headers,
       redirect: "manual",
@@ -123,7 +139,7 @@ class Browser {
     const back = authorized.headers.get("location");
     check(authorized.status === 302 && back !== null, `the provider answered ${authorized.status}`);
     const callback = new URL(back ?? "");
-    check(callback.origin === new URL(PUBLIC_URL).origin, `the provider sent the browser to ${callback.origin}`);
+    check(callback.origin === new URL(this.#publicUrl).origin, `the provider sent the browser to ${callback.origin}`);
     const done = await this.request(callback.pathname + callback.search);
     check(done.status === 302, `/auth/callback answered ${done.status}: ${JSON.stringify(done.body)}`);
   }
@@ -131,10 +147,12 @@ class Browser {
 
 const containers: string[] = [];
 const volumes: string[] = [];
+const networks: string[] = [];
 
 function cleanUp(): void {
   for (const container of containers) docker(["rm", "-f", container], { allowFail: true });
   for (const volume of volumes) docker(["volume", "rm", "-f", volume], { allowFail: true });
+  for (const network of networks) docker(["network", "rm", network], { allowFail: true });
 }
 
 /** The -e arguments for a first start, without the one named in leaveOut. */
@@ -286,8 +304,129 @@ async function smoke(): Promise<void> {
     const left = docker(["run", "--rm", "--entrypoint", "ls", "-v", `${emptyVolume}:/data`, image, "-A", "/data"]).stdout;
     check(left === "", `the volume isn't empty: ${left}`);
 
+    await twoServers();
+
     const bytes = Number(docker(["image", "inspect", "-f", "{{.Size}}", image]).stdout);
     step(`passed. The image is ${(bytes / 1_000_000).toFixed(0)} MB.`);
+  } finally {
+    await provider.close();
+  }
+}
+
+/** Waits until a container is running and healthy, failing at once if it exits. */
+async function healthy(container: string, what: string): Promise<void> {
+  await waitFor(what, 120, () => {
+    const state = inspect(container, "{{.State.Status}} {{.State.Health.Status}}");
+    if (state.startsWith("exited")) fail(`${container} exited:\n${docker(["logs", container], { allowFail: true }).stdout}`);
+    return state === "running healthy";
+  });
+}
+
+/** Two containers on a network of their own: the second joins the first, and they sync one database both ways. */
+async function twoServers(): Promise<void> {
+  for (const port of [8081, 8082]) check(await portFree(port), `Port ${port} on this machine is taken; a server that syncs is published there`);
+  const network = `${run}-net`;
+  networks.push(network);
+  docker(["network", "create", network]);
+  const gateway = docker(["network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", network]).stdout;
+  check(/^\d+\.\d+\.\d+\.\d+$/.test(gateway), `the network's gateway is ${JSON.stringify(gateway)}`);
+  const servers = {
+    alpha: { container: `${run}-alpha`, volume: `${run}-alpha-data`, port: 8081, name: "Smoke Alpha" },
+    beta: { container: `${run}-beta`, volume: `${run}-beta-data`, port: 8082, name: "Smoke Beta" },
+  };
+  const publicUrl = (port: number) => `http://localhost:${port}`;
+  const provider = await fakeProvider(
+    [
+      {
+        name: "cromdb",
+        clients: [{ ...CLIENT, redirectUris: [8081, 8082].map((port) => `${publicUrl(port)}/auth/callback`), postLogoutRedirectUris: [8081, 8082].map((port) => `${publicUrl(port)}/`) }],
+        users: [ADMIN],
+      },
+    ],
+    { host: gateway },
+  );
+  try {
+    const browserOf = (port: number) => new Browser(`http://127.0.0.1:${port}`, publicUrl(port));
+    const start = (server: typeof servers.alpha, variables: Record<string, string>) => {
+      volumes.push(server.volume);
+      containers.push(server.container);
+      docker(["volume", "create", server.volume]);
+      const env = { CROMDB_SERVER_NAME: server.name, CROMDB_PUBLIC_URL: publicUrl(server.port), CROMDB_ALLOW_PLAIN_HTTP: "yes", CROMDB_CLIENT_SECRET: CLIENT.secret, ...variables };
+      docker(["run", "-d", "--name", server.container, "--network", network, "--publish", `127.0.0.1:${server.port}:8080`, "-v", `${server.volume}:/data`, ...Object.entries(env).flatMap(([name, value]) => ["-e", `${name}=${value}`]), image]);
+    };
+
+    step("two servers that sync: starting the first on a network of their own");
+    start(servers.alpha, { CROMDB_ISSUER: provider.issuer("cromdb"), CROMDB_CLIENT_ID: CLIENT.clientId, CROMDB_ADMIN_EMAIL: ADMIN.email });
+    await healthy(servers.alpha.container, "the first server's health check to pass");
+    const onAlpha = browserOf(servers.alpha.port);
+    await onAlpha.login();
+    const made = await onAlpha.request("/api/v0/databases", { method: "POST", body: { name: "Both ways" } });
+    check(made.status === 201, `making a database answered ${made.status}`);
+    const databaseId: string = made.body.databaseId;
+
+    step("the second joins the first, by the first's name on the network");
+    start(servers.beta, { CROMDB_JOIN: `http://${servers.alpha.container}:8080` });
+    let requestId = "";
+    await waitFor("the join request on the first server", 60, async () => {
+      const view = await onAlpha.request("/api/v0/server/servers");
+      const request = (view.body?.joinRequests ?? []).find((entry: { name: string }) => entry.name === servers.beta.name);
+      requestId = request?.requestId ?? "";
+      return requestId !== "";
+    });
+    const approved = await onAlpha.request(`/api/v0/server/join-requests/${requestId}/approve`, { method: "POST" });
+    check(approved.status === 200, `approving the join answered ${approved.status}: ${JSON.stringify(approved.body)}`);
+    await waitFor("the second server to join", 60, () => docker(["logs", servers.beta.container]).stdout.includes(`Joined the deployment through ${servers.alpha.name}`));
+    await healthy(servers.beta.container, "the second server's health check to pass");
+    const onBeta = browserOf(servers.beta.port);
+    await onBeta.login();
+    const alphaId: string = (await onBeta.request("/api/v0/server/servers")).body.servers.find((server: { name: string }) => server.name === servers.alpha.name).serverId;
+    const sync = async () => {
+      const round = await onBeta.request(`/api/v0/server/servers/${alphaId}/sync`, { method: "POST" });
+      check(round.status === 200 && round.body?.error === null, `a round with the first server answered ${round.status}: ${JSON.stringify(round.body)}`);
+    };
+    await sync();
+    const added = await onBeta.request(`/api/v0/server/databases/${databaseId}/add-here`, { method: "POST" });
+    check(added.status === 200, `adding the database to the second server answered ${added.status}: ${JSON.stringify(added.body)}`);
+
+    step("a document written on each reaches the other");
+    const write = async (browser: Browser, title: string) => {
+      const document = await browser.request(`/api/v0/databases/${databaseId}/documents`, { method: "POST", body: { content: { title } } });
+      check(document.status === 201, `writing "${title}" answered ${document.status}: ${JSON.stringify(document.body)}`);
+      return document.body.id as string;
+    };
+    const title = async (browser: Browser, documentId: string) => (await browser.request(`/api/v0/databases/${databaseId}/documents/${documentId}`)).body?.content?.title;
+    const both = async (documents: Record<string, string>) => {
+      for (const [documentId, expected] of Object.entries(documents)) {
+        for (const [name, browser] of [["first", onAlpha], ["second", onBeta]] as const) {
+          const found = await title(browser, documentId);
+          check(found === expected, `the ${name} server has ${JSON.stringify(found)}, not "${expected}"`);
+        }
+      }
+    };
+    const fromAlpha = await write(onAlpha, "Written on the first");
+    const fromBeta = await write(onBeta, "Written on the second");
+    await sync();
+    await both({ [fromAlpha]: "Written on the first", [fromBeta]: "Written on the second" });
+
+    step("stopping both and starting them again with their volumes");
+    for (const server of [servers.beta, servers.alpha]) {
+      docker(["stop", server.container]);
+      const exitCode = inspect(server.container, "{{.State.ExitCode}}");
+      check(exitCode === "0", `docker stop ${server.name}: exit code ${exitCode}`);
+    }
+    for (const server of [servers.alpha, servers.beta]) docker(["start", server.container]);
+    for (const server of [servers.alpha, servers.beta]) await healthy(server.container, `${server.name}'s health check after the start`);
+    await sync();
+    await both({ [fromAlpha]: "Written on the first", [fromBeta]: "Written on the second" });
+    const laterAlpha = await write(onAlpha, "After the start, on the first");
+    const laterBeta = await write(onBeta, "After the start, on the second");
+    await sync();
+    await both({ [laterAlpha]: "After the start, on the first", [laterBeta]: "After the start, on the second" });
+    for (const server of [servers.alpha, servers.beta]) {
+      const logs = docker(["logs", server.container]);
+      check(!/failed|Error:/.test(logs.stdout + logs.stderr), `${server.name}'s log shows a failure:\n${logs.stdout}\n${logs.stderr}`);
+    }
+    for (const server of [servers.alpha, servers.beta]) docker(["stop", server.container]);
   } finally {
     await provider.close();
   }

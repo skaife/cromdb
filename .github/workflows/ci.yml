@@ -180,9 +180,11 @@ jobs:
             packages/admin-ui/test-results
           if-no-files-found: ignore
 
-  # The server's login scenarios and attack cases against real Keycloak, the
-  # pinned image in Docker with the realms in packages/server/test/fixtures,
-  # and the check of Keycloak's shapes that keeps the fake provider honest.
+  # The server's login scenarios and attack cases against real Keycloak, two
+  # servers end to end (a person invited on one logs in and writes on the
+  # other), the pinned image in Docker with the realms in
+  # packages/server/test/fixtures, and the check of Keycloak's shapes that
+  # keeps the fake provider honest.
   # Ubuntu only: the other runners have no Docker. The test job runs the same
   # scenarios against the fake provider on every OS.
   keycloak:
@@ -201,7 +203,9 @@ jobs:
   # The Docker image: built from the Dockerfile, then run by the smoke test
   # (packages/server/scripts/docker-smoke.ts) with the fake login provider:
   # setup from the variables, Docker's health check, login, a restart from
-  # the API, a clean stop, and a refused first start. The image is not
+  # the API, a clean stop, and a refused first start; then two containers on
+  # a network of their own, the second joining the first, syncing a
+  # database both ways before and after both restart. The image is not
   # pushed from here. Ubuntu only, like keycloak.
   docker:
     runs-on: ubuntu-latest

@@ -122,6 +122,8 @@ export interface FakeProviderOptions {
   readonly pickUser?: boolean;
   /** The port to listen on; any free one by default. */
   readonly port?: number;
+  /** The address to listen on, and the issuer's host; 127.0.0.1 by default. */
+  readonly host?: string;
 }
 
 export async function fakeProvider(realms: readonly FakeRealmOptions[], providerOptions: FakeProviderOptions = {}): Promise<FakeProvider> {
@@ -299,9 +301,9 @@ export async function fakeProvider(realms: readonly FakeRealmOptions[], provider
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(providerOptions.port ?? 0, "127.0.0.1", resolve);
+    server.listen(providerOptions.port ?? 0, providerOptions.host ?? "127.0.0.1", resolve);
   });
-  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  origin = `http://${providerOptions.host ?? "127.0.0.1"}:${(server.address() as AddressInfo).port}`;
   return {
     origin,
     issuer,
