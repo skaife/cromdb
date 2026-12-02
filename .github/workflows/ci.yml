@@ -104,6 +104,7 @@ jobs:
   # same everywhere, and the demo job above covers the servers on each OS.
   demo-browser:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -116,7 +117,21 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm ci --prefix demo
-      - run: npx playwright install --with-deps chromium
+      # The browsers are cached by Playwright's version: on a hit only the
+      # system packages they need are installed.
+      - id: playwright
+        run: echo "version=$(npx playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        working-directory: demo
+      - id: browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+        working-directory: demo
+      - if: steps.browsers.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
         working-directory: demo
       - run: npm run test:browser --prefix demo
 
@@ -128,7 +143,7 @@ jobs:
   # test job on every OS.
   admin-ui-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -137,7 +152,21 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx playwright install --with-deps chromium firefox
+      # The browsers are cached by Playwright's version: on a hit only the
+      # system packages they need are installed.
+      - id: playwright
+        run: echo "version=$(npx playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        working-directory: packages/admin-ui
+      - id: browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-firefox
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium firefox
+        working-directory: packages/admin-ui
+      - if: steps.browsers.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium firefox
         working-directory: packages/admin-ui
       - run: npm run test:browser -w @cromdb/admin-ui
         env:
