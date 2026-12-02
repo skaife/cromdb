@@ -92,7 +92,8 @@ describe("the frame", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "Your session ended" });
     const link = within(dialog).getByRole("link", { name: "Log in again" });
     expect(link.getAttribute("href")).toBe("/auth/login?returnTo=%2Fdatabases");
-    expect(document.activeElement).toBe(link);
+    // The dialog moves focus once it has rendered, which can be just after it shows.
+    await waitFor(() => expect(document.activeElement).toBe(link));
     expect(document.querySelector(".app")?.hasAttribute("inert")).toBe(true);
   });
 });
