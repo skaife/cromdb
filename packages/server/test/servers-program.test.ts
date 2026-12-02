@@ -93,7 +93,9 @@ async function until(check: () => boolean | Promise<boolean>, what: string, ms =
 /** Stops a server the way a service manager does, and checks it stopped cleanly. */
 async function stop(server: Running): Promise<void> {
   server.child.kill("SIGTERM");
-  expect(await server.exited, server.output()).toBe(0);
+  const code = await server.exited;
+  // Windows has no signals: kill ends the process at once.
+  if (process.platform !== "win32") expect(code, server.output()).toBe(0);
 }
 
 async function admin(server: Running): Promise<TestBrowser> {

@@ -24,7 +24,8 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
-    "test": "vitest run --dir test",
+    "test": "vitest run --dir test --exclude \"**/servers-program.test.ts\" --exclude \"**/two-servers.test.ts\" && npm run test:processes",
+    "test:processes": "vitest run --dir test --no-file-parallelism servers-program.test.ts two-servers.test.ts",
     "test:keycloak": "node scripts/keycloak.mjs",
     "dev:server": "node scripts/dev-server.ts"
   },
