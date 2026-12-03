@@ -1,0 +1,100 @@
+# FOR TRYING ONLY. Never for real data.
+#
+# Two CromDB servers and a login provider, on this machine only, with
+# known passwords, a client secret everyone can read, plain HTTP and
+# Keycloak in development mode. README.md, beside this file, walks
+# through it. For a real setup, see ../README.md.
+#
+#   docker compose up -d       start (the first start takes a minute)
+#   docker compose down -v     stop, and remove everything the try made
+#
+# All three share Keycloak's network, so "localhost" is the same place
+# for your browser and for the servers. Beta is opened at 127.0.0.1
+# rather than localhost, so the two servers keep separate login cookies
+# in one browser.
+
+# Containers are named cromdb-try-..., whatever this folder is called.
+name: cromdb-try
+
+services:
+  keycloak:
+    # Keycloak's own image. Keycloak is not part of CromDB.
+    image: quay.io/keycloak/keycloak:26.8.1
+    command: ["start-dev", "--import-realm", "--http-port=18180"]
+    environment:
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    volumes:
+      - ./realm:/opt/keycloak/data/import:ro
+    ports:
+      # Keycloak, Alpha and Beta, for this machine only.
+      - "127.0.0.1:18180:18180"
+      - "127.0.0.1:18080:18080"
+      - "127.0.0.1:18081:18081"
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  alpha:
+    image: ghcr.io/skaife/cromdb-server:${CROMDB_VERSION:-0.6.0}
+    network_mode: service:keycloak
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["run", "--listen", "0.0.0.0:18080"]
+    healthcheck:
+      test: ["CMD", "cromdb-server", "health", "--listen", "127.0.0.1:18080"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    environment:
+      CROMDB_SERVER_NAME: Alpha
+      CROMDB_PUBLIC_URL: http://localhost:18080
+      CROMDB_ISSUER: http://localhost:18180/realms/cromdb-try
+      CROMDB_CLIENT_ID: cromdb
+      CROMDB_CLIENT_SECRET: try-only-not-a-secret
+      CROMDB_ADMIN_EMAIL: alice@example.com
+      CROMDB_BACKUPS: /backups
+    volumes:
+      - try-alpha-data:/data
+      - try-alpha-backups:/backups
+    stop_grace_period: 60s
+
+  beta:
+    image: ghcr.io/skaife/cromdb-server:${CROMDB_VERSION:-0.6.0}
+    network_mode: service:keycloak
+    depends_on:
+      alpha:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["run", "--listen", "0.0.0.0:18081"]
+    healthcheck:
+      test: ["CMD", "cromdb-server", "health", "--listen", "127.0.0.1:18081"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    environment:
+      # Beta joins Alpha's deployment, and takes the login settings from it.
+      CROMDB_JOIN: http://localhost:18080
+      CROMDB_SERVER_NAME: Beta
+      CROMDB_PUBLIC_URL: http://127.0.0.1:18081
+      CROMDB_CLIENT_SECRET: try-only-not-a-secret
+      CROMDB_BACKUPS: /backups
+    volumes:
+      - try-beta-data:/data
+      - try-beta-backups:/backups
+    stop_grace_period: 60s
+
+volumes:
+  try-alpha-data:
+    name: try-alpha-data
+  try-alpha-backups:
+    name: try-alpha-backups
+  try-beta-data:
+    name: try-beta-data
+  try-beta-backups:
+    name: try-beta-backups

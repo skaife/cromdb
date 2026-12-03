@@ -15,6 +15,9 @@ The login provider is not in the image. Run one on its own: Keycloak is
 shown below, and any OpenID Connect provider that verifies email addresses
 will do.
 
+To try two servers and a login provider in one command, for trying only,
+see [try](try/README.md).
+
 Contents: [What you need](#what-you-need) ·
 [The address of the login provider](#the-address-of-the-login-provider) ·
 [Keycloak](#keycloak) · [First start](#first-start) ·

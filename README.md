@@ -31,6 +31,8 @@ CromDB Server serves CromDB databases over HTTP, with logins through an OpenID C
 
 The [Docker guide](docker/README.md) covers setting it up with Docker Compose, the login provider, HTTPS, backups and upgrades. Replication is already built into the CromDB engine, published on npm as `cromdb`, with replicas syncing, conflicts detected and kept, and recovery. The next step is integrating it into the server, so servers sync with each other; until then, each server runs on its own. Like the rest of CromDB, the server is 0.x and not for production use. More in [packages/server](packages/server/README.md).
 
+**To try it:** two servers and a login provider in one command, on your own machine, with a short walkthrough: [docker/try](docker/try/README.md). It is for trying only, with known passwords and plain HTTP, and never for real data.
+
 ## Demo
 
 The repository has a demo: three replicas of one database, each its own process with its own port and file, syncing over HTTP through small servers built on the public API, with a page to drive them.
