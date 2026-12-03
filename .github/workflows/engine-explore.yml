@@ -1,0 +1,41 @@
+name: Engine explore
+
+# The engine's recovery properties with random seeds and random IDs. The
+# normal test run (ci.yml) runs them from fixed seeds that pass, since they
+# can draw cases the engine doesn't handle yet (see recoveryRuns in
+# packages/engine/test/model/programs.ts). This runs every night and by
+# hand, never on a push or a pull request. A failure prints its seed and
+# path, to replay it.
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      # Four rounds, each from new random seeds; every round runs even if
+      # one fails, and the job fails if any did.
+      - name: Recovery properties, random seeds
+        working-directory: packages/engine
+        env:
+          CROMDB_EXPLORE: "1"
+        shell: bash
+        run: |
+          failed=0
+          for round in 1 2 3 4; do
+            echo "Round $round"
+            npx vitest run test/recovery-model.test.ts test/recovery-engine.test.ts || failed=1
+          done
+          exit $failed
