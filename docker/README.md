@@ -615,6 +615,28 @@ lost server, take over the homes it had, then set its machine up anew to
 join, with the same backups folder, add each database to it, and recover
 each from the newest set on its Backups tab.
 
+### Known issues in recovery
+
+Two problems affect only restoring and recovering. Everyday syncing and
+editing aren't affected. Both are planned to be fixed in a later release.
+
+- **A copy that went back.** A copy of the `cromdb-data` volume, or a
+  snapshot of the machine, put back in place can write versions that
+  another server already holds under the same version stamp. Servers that
+  sync with it before it is caught can then hold different versions of
+  the same documents, with no conflict shown. Restoring from the server's
+  own backup sets isn't affected: a restored copy always takes a new
+  identity. Never put a volume or snapshot copy of a server back once it
+  syncs with others (see
+  [Copying the whole volume](#copying-the-whole-volume-one-server-only)).
+  A server holds its writes after a start until it has synced, which
+  catches most such copies before they write anything.
+- **A suspect accepted late.** If a suspect is left undecided for longer
+  than the database's purge time, and meanwhile the document is deleted
+  and purged, accepting the suspect can bring the document back on that
+  server only (see [Restoring](#restoring)). Decide suspects promptly, or
+  discard old ones.
+
 ## Behind a proxy
 
 The server keeps an idle connection open for 65 seconds, longer than the 60

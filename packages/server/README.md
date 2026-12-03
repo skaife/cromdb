@@ -481,6 +481,28 @@ be made the live copy (server admins,
 of it is in use; when other servers hold it, it gets a new copy instead
 (`409 ADOPT_REFUSED`).
 
+### Known issues in recovery
+
+Two problems affect only restoring and recovering. Everyday syncing and
+editing aren't affected. Both are planned to be fixed in a later release
+of the engine.
+
+- **A copy that went back.** A database file, a volume or a snapshot put
+  back in place outside CromDB can write versions that another server
+  already holds under the same version stamp. Servers that sync with it
+  before it is caught can then hold different versions of the same
+  documents, with no conflict shown. The server's own backups and restore
+  aren't affected: a restored copy always takes a new identity. Never put
+  a volume or snapshot copy of a server back once it syncs with others
+  (see Restoring when servers sync). A server holds its writes after a
+  start until it has synced, which catches most such copies before they
+  write anything.
+- **A suspect accepted late.** If a suspect is left undecided for longer
+  than the database's purge time, and meanwhile the document is deleted
+  and purged, accepting the suspect can bring the document back on this
+  server only (see Recovering). Decide suspects promptly, or discard old
+  ones.
+
 ## Updates
 
 The update check is off unless a server admin turns it on: `updateCheck`,

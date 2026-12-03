@@ -16,7 +16,8 @@ An embeddable, replicated, offline-first document database with vector-clock con
 >
 > Not yet: a network transport; editing the ACL or raising the level
 > of a database that has replicas; and restoring copies safely in a
-> database with more than one replica (see Backup and recovery).
+> database with more than one replica (see Backup and recovery, and
+> Known issues).
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
 >
@@ -349,6 +350,27 @@ A person or the app resolves the conflict: `conflict()` lists the versions, and 
 ### Errors
 
 CromDB's own failures throw `CromDBError`, whose `code` says what went wrong, such as `ACCESS_DENIED` or `STALE_DOCUMENT`; `CromDBErrorCode` lists them all. A minor release can add codes, so code that handles errors should keep a fallback, such as a `default` case that passes on `e.code`. A `Record<CromDBErrorCode, ...>` or an exhaustive `switch` has no fallback: it stops compiling when a code is added, which is what you want only if you want to hear about every new code.
+
+## Known issues
+
+Two problems affect only the ways of getting data back: restoring and
+recovering. Everyday syncing and editing aren't affected. Both are
+planned to be fixed in a later release of the engine.
+
+- **A copy that went back.** A database file, a Docker volume or a
+  virtual machine snapshot put back in place outside CromDB, or a replica
+  ticket opened twice, can write versions that another replica already
+  holds under the same vector clock. Replicas that sync with it before it
+  is caught can then hold different versions of the same documents, with
+  no conflict shown. CromDB's own backup and restore aren't affected: a
+  restored copy always takes a new identity. With more than one replica,
+  never put a file, volume or snapshot back in place (see
+  [Backup and recovery](#backup-and-recovery)).
+- **A suspect accepted late.** If a suspect from recovering is left
+  undecided for longer than the database's purge time, and meanwhile the
+  document is deleted and purged, accepting the suspect can bring the
+  document back on that replica only. Decide suspects promptly, or
+  discard old ones.
 
 ## Limitations
 
