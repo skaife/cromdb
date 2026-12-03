@@ -162,7 +162,7 @@ cp .env.example .env
 Fill in `.env`. For a try on Docker Desktop with the Keycloak above:
 
 ```sh
-CROMDB_VERSION=0.5.0
+CROMDB_VERSION=0.6.0
 CROMDB_SERVER_NAME=Our CromDB Server
 CROMDB_PUBLIC_URL=http://localhost:8080
 CROMDB_ALLOW_PLAIN_HTTP=yes
@@ -339,7 +339,7 @@ not against losing the machine. To copy every set into
 `cromdb-backups.tar.gz` in the current folder, with the server running:
 
 ```sh
-docker run --rm --user root --entrypoint tar -v cromdb-backups:/backups:ro -v "${PWD}:/out" ghcr.io/skaife/cromdb-server:0.5.0 czf /out/cromdb-backups.tar.gz -C /backups .
+docker run --rm --user root --entrypoint tar -v cromdb-backups:/backups:ro -v "${PWD}:/out" ghcr.io/skaife/cromdb-server:0.6.0 czf /out/cromdb-backups.tar.gz -C /backups .
 ```
 
 To back up while the server is stopped, run the backup command. It makes
@@ -394,7 +394,7 @@ here is an example):
 ```sh
 docker compose stop
 docker compose run --rm cromdb restore --check --from /backups/2026-11-26T03-00-12Z
-docker run --rm --user root --entrypoint sh -v cromdb-data:/data ghcr.io/skaife/cromdb-server:0.5.0 -c "find /data -mindepth 1 -delete"
+docker run --rm --user root --entrypoint sh -v cromdb-data:/data ghcr.io/skaife/cromdb-server:0.6.0 -c "find /data -mindepth 1 -delete"
 docker compose run --rm cromdb restore --from /backups/2026-11-26T03-00-12Z
 docker compose start
 ```
@@ -448,7 +448,7 @@ folder:
 
 ```sh
 docker compose stop
-docker run --rm --user root --entrypoint tar -v cromdb-data:/data:ro -v "${PWD}:/backup" ghcr.io/skaife/cromdb-server:0.5.0 czf /backup/cromdb-backup.tar.gz -C /data .
+docker run --rm --user root --entrypoint tar -v cromdb-data:/data:ro -v "${PWD}:/backup" ghcr.io/skaife/cromdb-server:0.6.0 czf /backup/cromdb-backup.tar.gz -C /data .
 docker compose start
 ```
 
@@ -458,7 +458,7 @@ copy back, from `cromdb-backup.tar.gz` in the current folder:
 ```sh
 docker compose down
 docker compose create
-docker run --rm --user root --entrypoint sh -v cromdb-data:/data -v "${PWD}:/backup" ghcr.io/skaife/cromdb-server:0.5.0 -c "find /data -mindepth 1 -delete && tar xzf /backup/cromdb-backup.tar.gz -C /data"
+docker run --rm --user root --entrypoint sh -v cromdb-data:/data -v "${PWD}:/backup" ghcr.io/skaife/cromdb-server:0.6.0 -c "find /data -mindepth 1 -delete && tar xzf /backup/cromdb-backup.tar.gz -C /data"
 docker compose up -d
 ```
 
@@ -685,11 +685,11 @@ docker volume create cromdb-backups
 docker run -d --name cromdb --restart unless-stopped -p 8080:8080 \
   --env-file .env -e CROMDB_BACKUPS=/backups \
   -v cromdb-data:/data -v cromdb-backups:/backups --stop-timeout 60 \
-  ghcr.io/skaife/cromdb-server:0.5.0
+  ghcr.io/skaife/cromdb-server:0.6.0
 ```
 
 Commands then run as
-`docker run --rm --env-file .env -v cromdb-data:/data ghcr.io/skaife/cromdb-server:0.5.0 config list`,
+`docker run --rm --env-file .env -v cromdb-data:/data ghcr.io/skaife/cromdb-server:0.6.0 config list`,
 with the server stopped (`docker stop cromdb`).
 
 ## Variables

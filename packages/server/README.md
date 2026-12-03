@@ -100,9 +100,7 @@ directly.
 
 ## Not yet
 
-A published image with servers that sync: the published images (0.5.0 and
-earlier) run one server alone, and servers that sync are in this
-repository only, until 0.6.0. Putting a whole server that syncs back from
+Putting a whole server that syncs back from
 a backup set (it is set up anew to join instead: see Restoring when
 servers sync); an image for arm64
 (the Docker image is linux/amd64 only); and rate limiting of the people's

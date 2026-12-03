@@ -2,6 +2,29 @@
 
 CromDB Server, the `@cromdb/server` package and the `ghcr.io/skaife/cromdb-server` image. Each release is tagged `server-vX.Y.Z`. While it is 0.x, a release may change settings or behavior; this file says what to look out for.
 
+## 0.6.0
+
+Servers that sync: two or more servers make one deployment.
+
+To look out for:
+
+- Every server of a deployment needs 0.6.0 or later. A 0.5.0 server can't join one, and 0.5.0 runs only on its own.
+- A reverse proxy in front of a server must let bodies of up to 32 MB through on `/api/v0/peer/`, where servers sync. Many proxies stop at 1 MB unless told otherwise.
+- Never put a copy of the data volume, or a snapshot of the machine, back in place once a server syncs with others: its copies went back, and the other servers refuse them for good. A server that syncs is set up anew to join instead (the Docker guide's "Running two or more servers").
+- Known issues: two problems in restoring and recovering, described in the server README's "Known issues in recovery". Everyday syncing and editing aren't affected.
+
+New:
+
+- Joining. A new server is set up to join a deployment (`setup --join URL`, or `CROMDB_JOIN` in Docker), asks to join when it starts, and waits until a server admin on the other server compares the two servers' key fingerprints and approves it on the Servers page.
+- The directory of people is shared: someone invited on one server logs in on every server, and a server admin is one everywhere.
+- Databases on several servers. A server admin adds a database to another server (its Replicas tab, or Add to this server on the Databases page), and the servers sync it every minute, or at once with Sync now. Each database has a home, which alone changes its access lists and name; the home can be moved, and taken over once its server is removed.
+- The Servers page: the servers of the deployment, their links, join requests, Remove for a server gone for good, and the directory's home.
+- After a start, a server holds writes to the databases other servers hold until it has synced with one of them, which catches most copies that went back before they write anything. A server that can't be reached is tried again later, waiting longer each time.
+- Get a new copy: a copy on this server that went back or was retired is replaced by a copy from another server that holds the database, then recovered from.
+- When a server is lost: a page under Servers that lists the databases held on one server only, what losing each other server would mean, and the steps.
+- The server's messages say "1 database", "1 person" and "1 session" instead of "1 databases".
+- The warning for a database whose backups are kept says how it ends: once it is restored or gets a new copy.
+
 ## 0.5.0
 
 To look out for:
