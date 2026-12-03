@@ -663,7 +663,8 @@ describe("the server's settings, restart and status", () => {
     const file = join(folder, readdirSync(folder)[0] ?? "");
     writeFileSync(file, Buffer.alloc(16));
     expect((await admin.api("POST", `/api/v0/server/backups/${set}/restore`, { databaseId })).status).toBe(409);
-  });
+    // Backups and restores: over 5 s on a Windows runner.
+  }, 30_000);
 
   it("show the versions, the databases and the last maintenance", async () => {
     const before = (await admin.api("GET", "/api/v0/server/status")).body;

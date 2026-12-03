@@ -6,12 +6,16 @@
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLevel4Driver } from "@cromdb/driver-level-4";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { restoreServer } from "../src/backups/restore.js";
 import { listSets } from "../src/backups/sets.js";
 import { REPLACED_KEEP_DAYS } from "../src/databases.js";
 import { fakeHarness, startTestServer, type LoginHarness, type TestBrowser, type TestServer } from "./harness.js";
 import { expectExit, runMain, tempDir } from "./helpers.js";
+
+// Every test here makes backups or restarts a server: 3 to 5 s each on a
+// Windows runner, past the default 5 s now and then.
+vi.setConfig({ testTimeout: 30_000 });
 
 const DAY_MS = 86_400_000;
 

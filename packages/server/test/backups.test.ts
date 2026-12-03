@@ -7,12 +7,16 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLevel4Driver } from "@cromdb/driver-level-4";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { listSets, readManifest } from "../src/backups/sets.js";
 import { dataPaths } from "../src/data-dir.js";
 import { ServerDb } from "../src/store/server-db.js";
 import { fakeHarness, startTestServer, type LoginHarness, type TestServer } from "./harness.js";
 import { expectExit, runMain, scriptedIo, tempDir } from "./helpers.js";
+
+// Every test here makes backups or restarts a server: 3 to 5 s each on a
+// Windows runner, past the default 5 s now and then.
+vi.setConfig({ testTimeout: 30_000 });
 
 const LEVEL_3 = fileURLToPath(new URL("./fixtures/level-3/data", import.meta.url));
 const LEVEL_3_NOTES = join(LEVEL_3, "databases", "aff92d0b-5dfe-454f-86d1-eb4e209f5916.cromdb");
