@@ -121,3 +121,24 @@ test("a database waiting for a first sync takes no changes, and a stale copy off
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await second.context().close();
 });
+
+test("When a server is lost shows the databases at risk, the copies here, and what losing each server would mean", async ({ browser }, info) => {
+  const second = await secondPage(browser);
+  const watched = await watch(second);
+  await logInSecond(second);
+  await openServers(second);
+  await second.getByRole("link", { name: "When a server is lost" }).click();
+  await expect(second.getByRole("heading", { level: 1, name: "When a server is lost" })).toBeVisible();
+  const here = second.getByRole("table", { name: "The databases this server holds, and the other servers that hold them" });
+  await expect(here.getByRole("row").filter({ hasText: SHARED })).toContainText("dev-server");
+  const losing = second.getByRole("table", { name: "What losing each other server would mean" });
+  await expect(losing.getByRole("row").filter({ hasText: "dev-server" })).toBeVisible();
+  await checkScreen(second, info, "servers-lost", watched);
+
+  await here.getByRole("button", { name: `Get a new copy: ${SHARED}` }).click();
+  const dialog = second.getByRole("alertdialog", { name: `Get a new copy of "${SHARED}"?` });
+  await expect(dialog).toContainText("dev-server retires this server's copy and gives it a new one, made from its own.");
+  await checkScreen(second, info, "servers-lost-new-copy", watched);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await second.context().close();
+});

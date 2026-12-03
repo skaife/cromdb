@@ -369,7 +369,7 @@ export class Backups {
         throw new BackupError(`The set ${name} was written but its manifest can't be read back`);
       }
       log(
-        `Backed up to ${join(folder, name)}: ${set.databases} databases, ${megabytes(set.bytes)}, ${skipped.length} skipped, ${((Date.now() - began) / 1000).toFixed(1)} s`,
+        `Backed up to ${join(folder, name)}: ${set.databases} ${set.databases === 1 ? "database" : "databases"}, ${megabytes(set.bytes)}, ${skipped.length} skipped, ${((Date.now() - began) / 1000).toFixed(1)} s`,
       );
       if (trigger !== "command") {
         await this.#prune(folder);

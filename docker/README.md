@@ -20,7 +20,8 @@ Contents: [What you need](#what-you-need) ·
 [Keycloak](#keycloak) · [First start](#first-start) ·
 [After the first start](#after-the-first-start) · [HTTPS](#https) ·
 [Commands](#commands) · [Restart](#restart) · [Backups](#backups) ·
-[Upgrading](#upgrading) · [Servers that sync](#servers-that-sync) ·
+[Upgrading](#upgrading) ·
+[Running two or more servers](#running-two-or-more-servers) ·
 [Behind a proxy](#behind-a-proxy) ·
 [Without Compose](#without-compose) · [Variables](#variables)
 
@@ -315,8 +316,10 @@ it, or its backup failed), the sets that hold its last 7 backups are kept
 too, until a newer set includes it again. The Backups page marks them
 "Kept", and the Status page warns, for example:
 
-    Warning - Skipped: "Paging" couldn't be opened (<reason>). Its last 7 backups are kept until it is fixed. The Backups page lists the sets, and the Status page shows
-the last one and the free space.
+    Warning - Skipped: "Paging" couldn't be opened (<reason>). Its last 7 backups are kept until it is fixed.
+
+The Backups page lists the sets, and the Status page shows the last one
+and the free space.
 
 While a database is being copied the server answers nothing else, so a
 backup of a large database pauses the server for a moment.
@@ -421,10 +424,11 @@ hold its newest 7 backups (`backupKeep`) are kept past that count, as for
 any skipped database (see Backups above). The Status page warns, for
 example:
 
-    Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.
+    Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until a backup includes it again, once it is restored or gets a new copy.
 
-Restoring the database from one of those sets is the way back. Once a
-backup includes it again, its old sets are removed as usual.
+Restoring the database from one of those sets is the way back, or, when
+other servers hold it, a new copy from one of them. Once a backup
+includes it again, its old sets are removed as usual.
 
 ### Copying the whole volume (one server only)
 
@@ -503,24 +507,33 @@ server then asks GitHub about once a day whether a newer version is
 published, and the Status page says so, with these steps. It sends nothing
 about your server beyond that request, and it never upgrades itself.
 
-## Servers that sync
+## Running two or more servers
 
 Two or more servers can make one deployment: they share the directory of
 people, so everyone invited on one logs in on every one, with the same
-login. Both servers need version 0.6.0 or later. A database is on the
+login. Every server needs version 0.6.0 or later. A database is on the
 server it was made on until a server admin adds it to another (its
 Replicas tab, or Add to this server on the Databases page). The server
 README's
 [Servers that sync](../packages/server/README.md#servers-that-sync) says
-how it works; here is how to add a second server.
+how it works; here is how to run them.
 
-1. Register the second server at the login provider: in Keycloak, add its
+**Keep each important database on at least two servers.** Then losing one
+server loses none of it. A database on one server only is lost with that
+server, unless a backup of it survives.
+
+### Adding a server
+
+One login provider serves every server: the same realm and the same
+client.
+
+1. Register the new server at the login provider: in Keycloak, add its
    public URL followed by `/auth/callback` to the client's Valid redirect
-   URIs, and its public URL followed by `/` to the post logout ones. The
-   same client serves both servers.
-2. Give the second server its own folder with `compose.yaml` and `.env`,
-   on its own machine or on another port. Its `.env` names the first
-   server instead of a login provider and a first admin:
+   URIs, and its public URL followed by `/` to the post logout ones. Each
+   server has its own pair of entries; the client keeps them all.
+2. Give the new server its own folder with `compose.yaml` and `.env`,
+   on its own machine or on another port. Its `.env` names a server of the
+   deployment instead of a login provider and a first admin:
 
    ```sh
    CROMDB_JOIN=https://db1.example.com
@@ -529,33 +542,78 @@ how it works; here is how to add a second server.
    CROMDB_CLIENT_SECRET=the client secret from Keycloak
    ```
 
-   The issuer and the client ID come from the first server
-   (`CROMDB_CLIENT_ID` may name another client).
+   The issuer and the client ID come from the server it joins
+   (`CROMDB_CLIENT_ID` may name another client). On the same machine as
+   another server, change its `compose.yaml` in two places: the port
+   (`"8081:8080"`, say, and that port in its public URL), and the volume
+   names at the end (`cromdb2-data` and `cromdb2-backups`, say), which are
+   fixed so the guide's commands work. Two servers must never share a
+   volume. In the guide's commands, use that server's volume names.
 3. Start it. Its log, and its page in the browser, show its key fingerprint
-   and the first server's, and say it waits for approval. Nobody can log in
+   and the other server's, and say it waits for approval. Nobody can log in
    there yet.
-4. On the first server, open the admin UI's Servers page as a server admin.
-   The second server is listed under Asking to join. Compare both
-   fingerprints with the second server's page, then Approve. A few seconds
-   later the second server opens for logins.
+4. On the server it named, open the admin UI's Servers page as a server
+   admin. The new server is listed under Asking to join. Compare both
+   fingerprints with the new server's page, then Approve. A few seconds
+   later the new server opens for logins.
 
-The second server syncs with the first every 60 seconds
-(`syncIntervalSeconds`), making every call itself, so only the first has to
-be reachable from it. Both are listed on each one's Servers page, with how
-the last sync went. When a server can't be reached, it is tried less often,
-up to every 15 minutes, until it answers again.
+A third server joins the same way, naming any server of the deployment.
+
+The new server syncs with the one it joined every 60 seconds
+(`syncIntervalSeconds`), making every call itself, so only that one has to
+be reachable from it. Every server is listed on each one's Servers page,
+with how the last sync went. When a server can't be reached, it is tried
+less often, up to every 15 minutes, until it answers again.
 
 After a restart, a database another server holds takes no changes until
 the restarted server has synced it with one of them, which normally takes
 a few seconds; reading works meanwhile. If the other servers can't be
 reached, a server admin can take changes at once on the Servers page.
 
+### Proxies between servers
+
+Servers send each other batches of changes of up to 32 MB, under
+`/api/v0/peer/`. A proxy in front of a server must let those through:
+see [Behind a proxy](#behind-a-proxy).
+
+### Backups on each server
+
+Each server backs up what it holds into its own backups volume: its
+settings and secrets, the directory, and its copy of each database it
+holds. A database on two servers is in the sets of both. Copy each
+server's sets somewhere else, as for one server (see [Backups](#backups)).
+
+Never put a server that syncs back from a set, or from a copy of its data
+volume, while other servers run: its copies would be ones that went back,
+and the other servers refuse them for good. The server README's
+[Restoring when servers sync](../packages/server/README.md#restoring-when-servers-sync)
+says what to do instead, for one database, for a whole server, and for
+when every server is gone.
+
+### Removing a server
+
 Remove a server from the deployment (Remove, on the Servers page of
-another server) only when it is gone for good: it is permanent, and a
-removed server can't join again. A server that is only offline syncs again
-when it is back. Whatever only a removed server held is lost unless a
-backup of it survives, and backups are kept on the server's own machine, so
-keep each important database on two servers.
+another server) only when it is gone for good. It is permanent:
+
+- Its links are revoked, and anything it writes from then on is refused
+  by every server.
+- It can never join again. A machine set up anew joins as a new server.
+- Whatever only it held is lost, unless a backup of it survives.
+- What it was the home of (the directory, or a database's access lists
+  and name) is frozen until another server takes the home over. Remove
+  offers that at once.
+
+A server that is only offline needs nothing: it syncs again when it is
+back.
+
+### If a server is lost
+
+On a server that is still running, the Servers page links to **When a
+server is lost**. It lists the databases at risk (on one server only),
+what losing each server would mean, and the steps. In short: remove the
+lost server, take over the homes it had, then set its machine up anew to
+join, with the same backups folder, add each database to it, and recover
+each from the newest set on its Backups tab.
 
 ## Behind a proxy
 
@@ -616,7 +674,7 @@ empty value counts as not set.
 
 | Variable | What | |
 | --- | --- | --- |
-| `CROMDB_JOIN` | The address of a server whose deployment this one joins, instead of starting a new one (see Servers that sync) | |
+| `CROMDB_JOIN` | The address of a server whose deployment this one joins, instead of starting a new one (see Running two or more servers) | |
 | `CROMDB_SERVER_NAME` | The server's name, shown to people | needed |
 | `CROMDB_PUBLIC_URL` | Where people reach the server | needed |
 | `CROMDB_ALLOW_PLAIN_HTTP` | `yes` to allow an `http://` public URL or issuer that isn't on this machine | |

@@ -64,7 +64,7 @@ describe("serving HTTP", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("x-powered-by")).toBeNull();
     expect(logs.join("\n")).toContain("Test Server is listening on http://127.0.0.1:");
-    expect(logs.join("\n")).toContain("1 people, 0 databases");
+    expect(logs.join("\n")).toContain("1 person, 0 databases");
   });
 
   it("keeps an idle connection 65 s, longer than a proxy's 60 s, so the proxy closes it first", async () => {

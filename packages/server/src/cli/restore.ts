@@ -28,15 +28,16 @@ export async function restore(io: Io, dataDir: string | undefined, from: string 
     try {
       const done = await restoreServer({ driver, from: resolve(from), dataDir: into, now: () => new Date(), log, alone: alone || check });
       const { manifest } = done;
-      const databases = manifest.files.filter((file) => file.role === "database").length;
+      const count = manifest.files.filter((file) => file.role === "database").length;
+      const databases = `${count} ${count === 1 ? "database" : "databases"}`;
       if (check) {
-        io.out(`The set ${manifest.name} is whole and restores: the server database, the directory and ${databases} databases, as backed up ${manifest.finishedAt}.`);
+        io.out(`The set ${manifest.name} is whole and restores: the server database, the directory and ${databases}, as backed up ${manifest.finishedAt}.`);
         if (done.synced) {
           io.out(`The server synced with other servers: restoring it needs --alone, for when every other server is gone too. Otherwise set the machine up anew to join, and recover from this set: the guide's "Restoring a server that syncs".`);
         }
       } else {
-        io.out(`Restored ${resolve(into)} from the set ${manifest.name} (backed up ${manifest.finishedAt}): the server database, the directory and ${databases} databases.`);
-        io.out(`Each has a new instance ID, and the one it was a backup of is retired. ${done.sessionsEnded} sessions were ended: everyone logs in again.`);
+        io.out(`Restored ${resolve(into)} from the set ${manifest.name} (backed up ${manifest.finishedAt}): the server database, the directory and ${databases}.`);
+        io.out(`Each has a new instance ID, and the one it was a backup of is retired. ${done.sessionsEnded} ${done.sessionsEnded === 1 ? "session was" : "sessions were"} ended: everyone logs in again.`);
         if (done.synced) {
           io.out("It synced with other servers. Once it starts, its changes wait for a sync that can't come: take changes now on its Servers page, and remove the servers that are gone.");
         }

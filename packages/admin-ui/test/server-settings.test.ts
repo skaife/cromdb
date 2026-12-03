@@ -119,8 +119,8 @@ describe("the status page's words", () => {
 
   it("say why a database was skipped, and what of it is kept", () => {
     const copy = { databaseId: "p", name: "Paging", cause: "read-only" as const, state: "rewound" as const, reason: "This copy went back.", kept: 7, sets: ["a", "b"] };
-    expect(skippedDatabaseWarning(copy)).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.');
-    expect(skippedDatabaseWarning({ ...copy, state: "retired", kept: 1 })).toBe('Warning - Skipped: "Paging" is read-only (retired). Its last backup is kept until it is restored.');
+    expect(skippedDatabaseWarning(copy)).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until a backup includes it again, once it is restored or gets a new copy.');
+    expect(skippedDatabaseWarning({ ...copy, state: "retired", kept: 1 })).toBe('Warning - Skipped: "Paging" is read-only (retired). Its last backup is kept until a backup includes it again, once it is restored or gets a new copy.');
     expect(skippedDatabaseWarning({ ...copy, state: "backup", kept: 0, sets: [] })).toBe('Warning - Skipped: "Paging" is read-only (a backup copy). No backup set holds it.');
     const closed = { ...copy, cause: "unavailable" as const, state: null, reason: "level 2 database; this server opens level 4 only" };
     expect(skippedDatabaseWarning(closed)).toBe('Warning - Skipped: "Paging" couldn\'t be opened (level 2 database; this server opens level 4 only). Its last 7 backups are kept until it is fixed.');

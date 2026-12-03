@@ -261,7 +261,7 @@ async function smoke(): Promise<void> {
     step("backing up the stopped server with the backup command");
     const command = docker(["run", "--rm", "--network", "host", "-v", `${volume}:/data`, ...backupMounts, image, "backup"], { allowFail: true });
     check(command.status === 0, `the backup command exited ${command.status}:\n${command.stdout}\n${command.stderr}`);
-    check(/Backed up to \/backups\/\S+: 1 databases, /.test(command.stdout), `the backup command said:\n${command.stdout}`);
+    check(/Backed up to \/backups\/\S+: 1 database, /.test(command.stdout), `the backup command said:\n${command.stdout}`);
     check(sets().length === 2, `the backups volume holds ${JSON.stringify(sets())}`);
 
     step("restoring the first set into a new volume, and starting a server on it");

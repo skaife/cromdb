@@ -190,7 +190,7 @@ describe("the cromdb-server program, stopped", () => {
     const read = await again.api("GET", `/api/v0/databases/${databaseId}/documents/${document.body.id}`);
     expect(read.status).toBe(200);
     expect(read.body.content).toEqual({ title: "Kept" });
-    expect(running.output()).toContain("1 databases");
+    expect(running.output()).toMatch(/1 database(?!s)/);
   }
 
   // Windows has no signals: kill ends the process at once.

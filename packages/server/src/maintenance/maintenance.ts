@@ -236,7 +236,8 @@ export class Maintenance {
       await serverDb.saveMaintenance(record);
     }
     if (finished) {
-      log(`Maintenance finished: ${Object.keys(databases).length} databases in ${now().getTime() - startedAt.getTime()} ms`);
+      const count = Object.keys(databases).length;
+      log(`Maintenance finished: ${count} ${count === 1 ? "database" : "databases"} in ${now().getTime() - startedAt.getTime()} ms`);
     }
     return record ?? { lastRunAt: startedAt.toISOString(), databases };
   }

@@ -7,6 +7,7 @@
 // shows up without a reload.
 
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { api } from "../../api/client.ts";
 import type { Schemas } from "../../api/schema.ts";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
@@ -194,7 +195,10 @@ export function ServersPage() {
               <li>Whatever only it holds is lost, unless a backup of it survives.</li>
               {asking.server.directoryHome ? <li>It is the directory's home: you can make this server the home next.</li> : null}
             </ul>
-            <p>Remove a server only when it is gone for good. One that is only offline syncs again when it is back.</p>
+            <p>
+              Remove a server only when it is gone for good. One that is only offline syncs again when it is back. <Link to="/server/servers/lost">When a server is lost</Link> says
+              what removing each server loses.
+            </p>
           </ConfirmDialog>
         );
       case "offer": {
@@ -537,6 +541,9 @@ export function ServersPage() {
           </p>
         ) : null}
       </div>
+      <p className="small">
+        A server lost for good, or a copy here that went back: see <Link to="/server/servers/lost">When a server is lost</Link>, with the databases at risk.
+      </p>
       <p className="muted small">
         To add a server, set it up with "cromdb-server setup --join" and this server's address (or CROMDB_JOIN in Docker): its request shows up here. Behind a reverse proxy, let it pass
         bodies up to 32 MB under /api/v0/peer/; see the <a href={GUIDE}>guide</a>.

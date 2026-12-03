@@ -473,8 +473,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
     const began = (made: Parts) => {
       (made as Parts & { start(): void }).start();
+      const people = made.directory.index.size;
+      const databases = made.databases.list().length;
       log(
-        `${settings.serverName} is listening on ${url} (public URL ${settings.publicUrl}), fingerprint ${fingerprint(publicKey)}; ${made.directory.index.size} people, ${made.databases.list().length} databases`,
+        `${settings.serverName} is listening on ${url} (public URL ${settings.publicUrl}), fingerprint ${fingerprint(publicKey)}; ${people} ${people === 1 ? "person" : "people"}, ${databases} ${databases === 1 ? "database" : "databases"}`,
       );
     };
     let closing = false;

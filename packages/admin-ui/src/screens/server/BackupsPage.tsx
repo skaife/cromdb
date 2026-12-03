@@ -70,7 +70,7 @@ const inParentheses = (reason: string) => `(${reason.trim().replace(/\.$/, "") |
 
 /** Why new sets skip a database, and what is kept of it. */
 export function skippedDatabaseWarning(database: SkippedDatabase): string {
-  const until = database.cause === "read-only" ? "until it is restored" : database.cause === "unavailable" ? "until it is fixed" : "until a backup includes it again";
+  const until = database.cause === "read-only" ? "until a backup includes it again, once it is restored or gets a new copy" : database.cause === "unavailable" ? "until it is fixed" : "until a backup includes it again";
   const kept = database.kept === 0 ? "No backup set holds it." : database.kept === 1 ? `Its last backup is kept ${until}.` : `Its last ${database.kept} backups are kept ${until}.`;
   const what =
     database.cause === "read-only"

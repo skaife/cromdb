@@ -283,7 +283,7 @@ describe("cromdb-server backup", () => {
         for (let n = 0; n < 2; n++) {
           const made = await runMain(["backup", "--data", t.dataDir, "--to", into.path]);
           expectExit(made, 0);
-          expect(made.io.lines).toContainEqual(expect.stringMatching(/^Backed up to .+: 1 databases, \d+\.\d MB, 0 skipped, \d+\.\d s$/));
+          expect(made.io.lines).toContainEqual(expect.stringMatching(/^Backed up to .+: 1 database, \d+\.\d MB, 0 skipped, \d+\.\d s$/));
         }
         // From CROMDB_BACKUPS when --to isn't given.
         expectExit(await runMain(["backup", "--data", t.dataDir], scriptedIo({ env: { CROMDB_BACKUPS: into.path } })), 0);

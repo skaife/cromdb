@@ -327,7 +327,7 @@ describe("Status and Servers", () => {
     start("/server/status", { "GET /api/v0/server/status": { body: { ...STATUS, backups: { ...STATUS.backups, skippedDatabases: [PAGING, OLD] } } } });
     const warnings = await screen.findByRole("region", { name: "Warnings" });
     expect(within(warnings).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      'Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.',
+      'Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until a backup includes it again, once it is restored or gets a new copy.',
       'Warning - Skipped: "Old inventory" couldn\'t be opened (level 2 database; this server opens level 4 only). Its last backup is kept until it is fixed.',
     ]);
   });
@@ -504,6 +504,70 @@ describe("Servers", () => {
   });
 });
 
+describe("When a server is lost", () => {
+  const holder = (serverId: string, name: string) => ({ serverId, name, publicUrl: `https://${name}.example.org`, instanceId: `i-${serverId}` });
+  const home = (serverId: string, name: string, extra: Record<string, unknown> = {}) => ({ serverId, name, publicUrl: null, here: serverId === "a", state: serverId === "a" ? "home" : "elsewhere", kind: "start", generation: 1, removed: false, waitingFor: [], ...extra });
+  const catalogEntry = (databaseId: string, name: string, holders: ReturnType<typeof holder>[], at: ReturnType<typeof home>) => ({
+    databaseId,
+    name,
+    createdAt: "2026-11-30T10:00:00.000Z",
+    createdBy: "p-ada",
+    here: holders.some((h) => h.serverId === "a"),
+    home: at,
+    holders,
+  });
+  const CATALOG = {
+    databases: [
+      catalogEntry("d-1", "Sales tickets", [holder("a", "office-1"), holder("b", "office-2")], home("a", "office-1")),
+      catalogEntry("d-2", "Notes", [holder("a", "office-1")], home("a", "office-1")),
+      catalogEntry("d-3", "Paging", [holder("c", "office-3")], home("c", "office-3")),
+    ],
+  };
+
+  it("shows the databases at risk, the copies here, and what losing each server would mean", async () => {
+    start("/server/servers/lost", { "GET /api/v0/server/servers": { body: SERVERS }, "GET /api/v0/server/databases": { body: CATALOG } });
+    expect(await screen.findByRole("heading", { level: 1, name: "When a server is lost" })).toBeTruthy();
+    const risky = await screen.findByRole("table", { name: "Databases on one server only" });
+    expect(within(risky).getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual(["NotesThis server", "Pagingoffice-3"]);
+    expect(within(risky).getByRole("link", { name: "Notes" }).getAttribute("href")).toBe("/databases/d-2/replicas");
+    const here = screen.getByRole("table", { name: "The databases this server holds, and the other servers that hold them" });
+    const rows = within(here).getAllByRole("row").slice(1) as HTMLElement[];
+    expect(rows.map((row) => row.textContent)).toEqual(["Sales ticketsoffice-2This serverGet a new copy…", "NotesOnly hereThis server"]);
+    expect(within(rows[1] as HTMLElement).queryByRole("button")).toBeNull();
+    const losing = screen.getByRole("table", { name: "What losing each other server would mean" });
+    expect(within(losing).getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual([
+      "office-2Nothing is lost: every database it holds is on another server too, and it is the home of none.",
+      'office-3Only it holds "Paging"; it is the home of "Paging".',
+    ]);
+  });
+
+  it("says when every database is on two servers", async () => {
+    start("/server/servers/lost", { "GET /api/v0/server/servers": { body: SERVERS }, "GET /api/v0/server/databases": { body: { databases: [CATALOG.databases[0]] } } });
+    expect(await screen.findByText("Every database is on at least two servers: losing one server loses none of them.")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Databases on one server only" })).toBeNull();
+  });
+
+  it("gets a new copy of a copy here, after saying what that does", async () => {
+    const fake = start("/server/servers/lost", {
+      "GET /api/v0/server/servers": { body: SERVERS },
+      "GET /api/v0/server/databases": { body: CATALOG },
+      "POST /api/v0/server/databases/d-1/new-copy": { body: { delivery: "now", from: "b", fromName: "office-2" } },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Get a new copy: Sales tickets" }));
+    const dialog = screen.getByRole("alertdialog", { name: 'Get a new copy of "Sales tickets"?' });
+    expect(dialog.textContent).toContain("office-2 retires this server's copy and gives it a new one");
+    await user.click(within(dialog).getByRole("button", { name: "Get a new copy" }));
+    expect(await screen.findByText(/^A new copy of "Sales tickets" from office-2 is in place\. The old file is kept for 30 days/)).toBeTruthy();
+    expect(fake.sent.filter((sent) => sent.method === "POST").map((sent) => sent.url)).toEqual(["/api/v0/server/databases/d-1/new-copy"]);
+  });
+
+  it("is linked from the Servers page", async () => {
+    start("/server/servers", { "GET /api/v0/server/servers": { body: SERVERS } });
+    expect((await screen.findByRole("link", { name: "When a server is lost" })).getAttribute("href")).toBe("/server/servers/lost");
+  });
+});
+
 describe("A server joining a deployment", () => {
   const JOINING = {
     state: "waiting",
@@ -554,7 +618,7 @@ describe("Backups", () => {
     expect((rows[1] as HTMLElement).textContent).not.toContain("Kept:");
     expect((rows[2] as HTMLElement).textContent).toContain('Kept: holds the last backups of "Paging", which is read-only');
     const skipped = screen.getByRole("region", { name: "Skipped databases" });
-    expect(within(skipped).getByRole("listitem").textContent).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until it is restored.');
+    expect(within(skipped).getByRole("listitem").textContent).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until a backup includes it again, once it is restored or gets a new copy.');
   });
 
   it("starts a backup, follows it while it runs, then says what it made and lists it", async () => {

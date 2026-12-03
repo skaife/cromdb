@@ -1077,6 +1077,17 @@ td.row-actions {
   margin-top: 4px;
 }
 
+/* Numbered steps in a page's own words: "When a server is lost" */
+.steps {
+  margin: 0 0 8px;
+  padding-left: 24px;
+  max-width: 72ch;
+}
+
+.steps li + li {
+  margin-top: 6px;
+}
+
 .kept-note {
   display: block;
   font-weight: 400;

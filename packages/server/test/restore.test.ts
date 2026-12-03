@@ -78,8 +78,8 @@ describe("cromdb-server restore", () => {
       renameSync(t.dataDir, `${t.dataDir}-old`);
       const restored = await runMain(["restore", "--data", t.dataDir, "--from", set]);
       expectExit(restored, 0);
-      expect(restored.io.lines).toContain(`Restored ${t.dataDir} from the set ${name} (backed up ${listSets(t.backupsDir)[0]?.finishedAt}): the server database, the directory and 1 databases.`);
-      expect(restored.io.lines).toContain("Each has a new instance ID, and the one it was a backup of is retired. 1 sessions were ended: everyone logs in again.");
+      expect(restored.io.lines).toContain(`Restored ${t.dataDir} from the set ${name} (backed up ${listSets(t.backupsDir)[0]?.finishedAt}): the server database, the directory and 1 database.`);
+      expect(restored.io.lines).toContain("Each has a new instance ID, and the one it was a backup of is retired. 1 session was ended: everyone logs in again.");
     });
 
     // The same server: its identity, people and documents.
@@ -128,7 +128,7 @@ describe("cromdb-server restore", () => {
     try {
       const checked = await runMain(["restore", "--check", "--from", set]);
       expectExit(checked, 0);
-      expect(checked.io.lines[0]).toMatch(new RegExp(`^The set ${name} is whole and restores: the server database, the directory and 1 databases, as backed up `));
+      expect(checked.io.lines[0]).toMatch(new RegExp(`^The set ${name} is whole and restores: the server database, the directory and 1 database, as backed up `));
 
       const busy = await runMain(["restore", "--data", t.dataDir, "--from", set]);
       expectExit(busy, 1);
