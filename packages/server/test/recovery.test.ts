@@ -5,10 +5,14 @@
 
 import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { RECOVERY_ROUTES } from "../src/http/recovery-routes.js";
 import { fakeHarness, missingCoverage, ONLY_ON_FAULTS, startTestServer, type LoginHarness, type TestBrowser, type TestServer } from "./harness.js";
 import { expectExit, runMain, tempDir } from "./helpers.js";
+
+// Every test here makes backups or recovers from a copy: about 3 s each on
+// a Windows runner, past the default 5 s now and then.
+vi.setConfig({ testTimeout: 30_000 });
 
 const SERVER = { id: "cromdb-server" };
 
