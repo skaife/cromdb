@@ -19,6 +19,12 @@ The first version, in progress.
   else saved first, theirs in the draft and mine and base kept, with the
   changed fields and `restore()`; a document gone saved as a new one,
   under the old one's parent unless told otherwise (error `PARENT_GONE`
-  when that parent is gone too); a background check for changes elsewhere. One state per document in an
-  app.
+  when that parent is gone too); a background check for changes
+  elsewhere. One state per document in an app.
 - `useNewDocument()`: a draft for a new document.
+- Unsaved work kept in the tab's storage across a refresh, a session that
+  ended and signing in again, restored with `draftRestored` (and the
+  "someone else saved first" state when the document moved on meanwhile);
+  removed by a save, `discard()` and `logout()`, and for everyone else
+  when a different person signs in. A warning before leaving the page with
+  unsaved work.

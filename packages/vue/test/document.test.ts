@@ -42,6 +42,7 @@ const puts = (server: FakeServer) => server.requests.filter((request) => request
 
 afterEach(() => {
   vi.useRealTimers();
+  sessionStorage.clear();
 });
 
 describe("useDocument: the draft", () => {
@@ -152,9 +153,23 @@ describe("useDocument: one state per document in an app", () => {
     await settle();
     shown.value = [true, false];
     await settle();
-    // Nothing held it any more: a fresh load, the edit gone.
-    expect(results[0]?.draft.value?.notes).toBe("first");
+    // Nothing held it any more: a fresh load, and the edit back from the tab's storage.
+    expect(results[0]?.draft.value?.notes).toBe("shared");
+    expect(results[0]?.draftRestored.value).toBe(true);
     expect(server.requests.filter((request) => request.method === "GET" && request.path.endsWith("/documents/a1"))).toHaveLength(2);
+  });
+
+  it("starts afresh when nothing holds it any more and drafts are off", async () => {
+    const server = serverWithAddress();
+    const { results, shown } = mountAll([() => useDocument<Address>("db1", "a1", { draft: false })], { server });
+    await settle();
+    results[0]!.draft.value!.notes = "mine";
+    shown.value = [false];
+    await settle();
+    shown.value = [true];
+    await settle();
+    expect(results[0]?.draft.value?.notes).toBe("first");
+    expect(results[0]?.draftKept.value).toBe(false);
   });
 
   it("follows the document ID", async () => {

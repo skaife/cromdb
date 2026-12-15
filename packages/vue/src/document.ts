@@ -15,12 +15,20 @@
 // checkEvery seconds while the tab is in view, and when it comes back);
 // changedElsewhere says what was found. The draft is never touched by that,
 // unless reloadWhenClean asks for it on a draft with no changes.
+//
+// Unsaved work is kept in the tab's storage (see drafts.ts): 300 ms after
+// the last change, and at once when the page is hidden or left, or a call
+// finds the session ended. Opened again (after a refresh, or coming back
+// from the login page), the document gets its draft back and draftRestored
+// says so; if someone saved meanwhile, the "someone saved first" flow starts
+// at once. A save, discard() and logout remove it.
 
-import { CromDBError, type CromDBClient, type DocumentAccess, type StoredDocument } from "@cromdb/client";
+import { CromDBError, type DocumentAccess, type StoredDocument } from "@cromdb/client";
 import { computed, effectScope, ref, shallowRef, toValue, watch, type ComputedRef, type EffectScope, type MaybeRefOrGetter, type Ref } from "vue";
 import {
   changesBetween,
   copyValue,
+  isPlainObject,
   pendingChanges,
   putValue,
   sameValue,
@@ -29,7 +37,9 @@ import {
   type FieldOf,
   type Snapshot,
 } from "./fields.js";
+import { draftKey, draftRoom, readDraft, removeDraft, warnBeforeLeaving, writeDraft } from "./drafts.js";
 import { sharedState, useCromDBContext, type CromDBContext } from "./plugin.js";
+import { sessionState } from "./session.js";
 import { asError, latestOnly, onEnd, onTabReturn, tabHidden, type ComposableError } from "./util.js";
 
 export interface DocumentOptions {
@@ -43,6 +53,10 @@ export interface DocumentOptions {
   readonly checkOnFocus?: boolean;
   /** When a check finds a newer version and the draft has no changes, load it. Default false. */
   readonly reloadWhenClean?: boolean;
+  /** Keep unsaved work in the tab's storage. Default true (unless the app's drafts option is false). The first user of a document decides. */
+  readonly draft?: boolean;
+  /** Ask before the page is left (closed, reloaded, navigated away) while there is unsaved work. Default true. */
+  readonly warnOnUnload?: boolean;
 }
 
 /** The "someone else saved first" state. */
@@ -87,6 +101,10 @@ export interface EditedDocument<T extends object> {
   readonly stale: Readonly<Ref<Stale<T> | null>>;
   /** Unsaved work: the draft has changes, or stale has changes still to look at. */
   readonly unsavedWork: ComputedRef<boolean>;
+  /** The draft came back from the tab's storage ("Unsaved changes restored"). False again after a save or discard(). */
+  readonly draftRestored: Readonly<Ref<boolean>>;
+  /** Unsaved work is being kept in the tab's storage. False when there is none, it is turned off, or the draft is too big. */
+  readonly draftKept: Readonly<Ref<boolean>>;
   /** Saves the draft. True when saved. */
   save(): Promise<boolean>;
   /** Puts the draft back to the document, and ends stale. */
@@ -126,6 +144,8 @@ interface DocumentState<T extends object> {
   readonly changedElsewhere: Ref<false | "changed" | "gone">;
   readonly stale: Ref<Stale<T> | null>;
   readonly unsavedWork: ComputedRef<boolean>;
+  readonly draftRestored: Ref<boolean>;
+  readonly draftKept: Ref<boolean>;
   readonly options: { computed: string[]; noRestore: string[] };
   readonly actions: Pick<EditedDocument<T>, "save" | "discard" | "reload" | "remove" | "restore" | "markEdited" | "saveAsNew" | "dismiss">;
 }
@@ -154,7 +174,34 @@ function snapshotOf<T extends object>(document: StoredDocument<T>): Snapshot<T> 
   return { content: copyValue(document.content), readers: [...document.readers], writers: [...document.writers] };
 }
 
-function makeState<T extends object>(client: CromDBClient, db: string, id: string, options: DocumentOptions): DocumentState<T> {
+/** A document's draft as kept in the tab's storage. */
+interface KeptDraft {
+  readonly savedAt: string;
+  /** The version the draft was edited on (theirs, while someone saved first); null when it was gone. */
+  readonly baseVersion: string | null;
+  /** That version, for comparing; null when it had to be dropped to fit. */
+  readonly base: Snapshot<object> | null;
+  readonly parentId: string | null;
+  readonly draft: Snapshot<object>;
+  readonly marked: string[];
+  readonly markedAny: boolean;
+  readonly stale?: { readonly reason: "changed" | "gone"; readonly mine: Snapshot<object>; readonly base: Snapshot<object> | null; readonly changes: FieldChange[] };
+}
+
+const isSnapshot = (value: unknown): value is Snapshot<object> =>
+  isPlainObject(value) && isPlainObject(value["content"]) && Array.isArray(value["readers"]) && Array.isArray(value["writers"]);
+
+/** A kept draft, if value is one. */
+function asKeptDraft(value: unknown): KeptDraft | null {
+  if (!isPlainObject(value) || !isSnapshot(value["draft"]) || !Array.isArray(value["marked"])) return null;
+  if (value["base"] !== null && !isSnapshot(value["base"])) return null;
+  const stale = value["stale"];
+  if (stale !== undefined && !(isPlainObject(stale) && isSnapshot(stale["mine"]) && Array.isArray(stale["changes"]))) return null;
+  return value as unknown as KeptDraft;
+}
+
+function makeState<T extends object>(context: CromDBContext, db: string, id: string, options: DocumentOptions): DocumentState<T> {
+  const client = context.client;
   const document = shallowRef<StoredDocument<T> | null>(null);
   const draft = ref<T | null>(null) as Ref<T | null>;
   const readers = ref<string[]>([]);
@@ -174,6 +221,21 @@ function makeState<T extends object>(client: CromDBClient, db: string, id: strin
   const restoredSince = new Set<string>();
   const loads = latestOnly();
   const checks = latestOnly();
+  const session = sessionState(context);
+  const room = draftRoom(context);
+  const keeping = room.storage !== null && options.draft !== false;
+  const draftRestored = ref(false);
+  const draftKept = ref(keeping);
+  /** The parent a document had when it was gone before this page could load it (from its kept draft). */
+  let keptParent: string | null = null;
+  /** The load finished: the document is here, or gone. */
+  let loaded = false;
+  /** The tab's storage was looked at for a draft: until then nothing is written over it. */
+  let lookedForDraft = false;
+  const key = computed(() => {
+    const person = session.person.value;
+    return keeping && person !== null ? draftKey(room, person.personId, db, { id }) : null;
+  });
 
   const dirty = computed(() => {
     const current = document.value;
@@ -204,25 +266,26 @@ function makeState<T extends object>(client: CromDBClient, db: string, id: strin
     const signal = loads.start();
     loading.value = true;
     try {
-      const loaded = await client.getDocument<T>(db, id, { signal });
+      const found = await client.getDocument<T>(db, id, { signal });
       if (!loads.current(signal)) return;
-      show(loaded);
+      show(found);
       stale.value = null;
       error.value = null;
+      loadDone();
     } catch (thrown) {
       if (!loads.current(signal)) return;
       error.value = asError(thrown);
       if (thrown instanceof CromDBError && thrown.status === 404) {
         document.value = null;
         draft.value = null;
+        loadDone();
       }
     } finally {
       if (loads.current(signal)) loading.value = false;
     }
   }
 
-  async function goneFlow(mine: Snapshot<T>): Promise<void> {
-    const base = document.value === null ? null : snapshotOf(document.value);
+  async function goneFlow(mine: Snapshot<T>, base: Snapshot<T> | null = document.value === null ? null : snapshotOf(document.value)): Promise<void> {
     stale.value = { reason: "gone", mine, base, theirs: null, changes: [], pending: [], canSaveAsNew: null };
     changedElsewhere.value = "gone";
     error.value = goneError();
@@ -234,8 +297,7 @@ function makeState<T extends object>(client: CromDBClient, db: string, id: strin
     }
   }
 
-  function changedFlow(mine: Snapshot<T>, theirs: StoredDocument<T>): void {
-    const base = document.value === null ? null : snapshotOf(document.value);
+  function changedFlow(mine: Snapshot<T>, theirs: StoredDocument<T>, base: Snapshot<T> | null = document.value === null ? null : snapshotOf(document.value)): void {
     const changes = changesBetween(base, mine, snapshotOf(theirs), rules());
     restoredSince.clear();
     show(theirs);
@@ -303,7 +365,7 @@ function makeState<T extends object>(client: CromDBClient, db: string, id: strin
 
   async function check(): Promise<void> {
     const current = document.value;
-    if (current === null || loading.value || saving.value || stale.value?.reason === "gone") return;
+    if (current === null || loading.value || saving.value || stale.value?.reason === "gone" || session.sessionEnded.value) return;
     const signal = checks.start();
     try {
       const latest = await client.getDocument<T>(db, id, { signal });
@@ -317,6 +379,115 @@ function makeState<T extends object>(client: CromDBClient, db: string, id: strin
       if (checks.current(signal) && thrown instanceof CromDBError && thrown.status === 404) changedElsewhere.value = "gone";
     }
   }
+
+  function putDraft(snapshot: Snapshot<T>): void {
+    draft.value = copyValue(snapshot.content);
+    readers.value = [...snapshot.readers];
+    writers.value = [...snapshot.writers];
+  }
+
+  function parentOf(): string | null {
+    const old = document.value;
+    // The old document's parent, unless it was top-level (its own parent).
+    if (old !== null) return old.parentId !== old.id ? old.parentId : null;
+    return keptParent;
+  }
+
+  function loadDone(): void {
+    loaded = true;
+    restoreDraft();
+  }
+
+  /** Once the document is loaded (or gone) and the person known: brings a kept draft back. */
+  function restoreDraft(): void {
+    const where = key.value;
+    if (lookedForDraft || !loaded || where === null) return;
+    lookedForDraft = true;
+    const kept = asKeptDraft(readDraft(room, where));
+    // Typed before the draft could be looked at: what was typed now wins.
+    if (kept === null || dirty.value || stale.value !== null) return;
+    const mine = kept.draft as Snapshot<T>;
+    const base = kept.base as Snapshot<T> | null;
+    marked.clear();
+    for (const field of kept.marked) marked.add(field);
+    markedAny = kept.markedAny;
+    const current = document.value;
+    if (current === null) {
+      keptParent = kept.parentId;
+      putDraft(mine);
+      void goneFlow(mine, (kept.stale?.base ?? base) as Snapshot<T> | null);
+    } else if (current.version !== kept.baseVersion) {
+      changedFlow(mine, current, base);
+    } else {
+      putDraft(mine);
+      if (kept.stale?.reason === "changed") {
+        const changes = kept.stale.changes;
+        restoredSince.clear();
+        for (const change of changes) if (change.restored) restoredSince.add(change.field);
+        stale.value = { reason: "changed", mine: kept.stale.mine as Snapshot<T>, base: kept.stale.base as Snapshot<T> | null, theirs: current, changes, pending: pendingChanges(changes), canSaveAsNew: null };
+      }
+    }
+    draftRestored.value = true;
+  }
+
+  function keptDraft(whole: boolean): KeptDraft {
+    const current = document.value;
+    const now = stale.value;
+    return {
+      savedAt: new Date().toISOString(),
+      baseVersion: current?.version ?? null,
+      base: whole && current !== null ? snapshotOf(current) : null,
+      parentId: parentOf(),
+      draft: draftSnapshot(),
+      marked: [...marked],
+      markedAny,
+      ...(now === null ? {} : { stale: { reason: now.reason, mine: now.mine, base: whole ? now.base : null, changes: [...now.changes] } }),
+    };
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Writes the draft to the tab's storage now, or removes it when there is nothing unsaved. */
+  function persist(): void {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    const where = key.value;
+    if (where === null || !lookedForDraft) return;
+    if (unsavedWork.value) {
+      draftKept.value = writeDraft(room, where, keptDraft(true), () => keptDraft(false));
+    } else {
+      removeDraft(room, where);
+      draftKept.value = !room.closed;
+    }
+  }
+
+  if (keeping) {
+    watch(key, restoreDraft);
+    watch([draft, readers, writers, stale, document], () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(persist, 300);
+    }, { deep: true });
+    onEnd(room.addFlusher(persist));
+    // Written at once when the last user goes (a route change), not 300 ms later.
+    onEnd(persist);
+  }
+  onEnd(
+    room.addPersonSwitch(() => {
+      // Another person's work is never shown: start again as them.
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      stale.value = null;
+      restoredSince.clear();
+      marked.clear();
+      markedAny = false;
+      keptParent = null;
+      draftRestored.value = false;
+      loaded = false;
+      lookedForDraft = false;
+      document.value = null;
+      draft.value = null;
+      void load();
+    }),
+  );
 
   const checkEvery = options.checkEvery ?? 60;
   if (checkEvery !== false && checkEvery > 0) {
@@ -343,14 +514,26 @@ function makeState<T extends object>(client: CromDBClient, db: string, id: strin
     changedElsewhere,
     stale,
     unsavedWork,
+    draftRestored,
+    draftKept,
     options: merged,
     actions: {
-      save,
+      async save() {
+        const saved = await save();
+        if (saved) {
+          draftRestored.value = false;
+          persist();
+        }
+        return saved;
+      },
       discard() {
         if (document.value !== null) show(document.value);
+        else draft.value = null;
         stale.value = null;
         restoredSince.clear();
         error.value = null;
+        draftRestored.value = false;
+        persist();
       },
       reload: load,
       async remove() {
@@ -362,6 +545,8 @@ function makeState<T extends object>(client: CromDBClient, db: string, id: strin
           draft.value = null;
           stale.value = null;
           error.value = null;
+          draftRestored.value = false;
+          persist();
           return true;
         } catch (thrown) {
           error.value = asError(thrown);
@@ -379,10 +564,7 @@ function makeState<T extends object>(client: CromDBClient, db: string, id: strin
         const current = stale.value;
         if (current === null || current.reason !== "gone" || saving.value) return null;
         saving.value = true;
-        const old = document.value;
-        // The old document's parent, unless it was top-level (its own parent).
-        const kept = old !== null && old.parentId !== old.id ? old.parentId : null;
-        const parentId = saveOptions.parentId === undefined ? kept : saveOptions.parentId;
+        const parentId = saveOptions.parentId === undefined ? parentOf() : saveOptions.parentId;
         try {
           const mine = draftSnapshot();
           const created = await client.createDocument<T>(db, {
@@ -395,6 +577,8 @@ function makeState<T extends object>(client: CromDBClient, db: string, id: strin
           document.value = null;
           draft.value = null;
           error.value = null;
+          draftRestored.value = false;
+          persist();
           return created;
         } catch (thrown) {
           const parentRefused =
@@ -426,7 +610,7 @@ export function holdDocument<T extends object>(context: CromDBContext, db: strin
   let entry = held.get(key);
   if (entry === undefined) {
     const scope = context.scope.run(() => effectScope()) as EffectScope;
-    const state = scope.run(() => makeState<T>(context.client, db, id, options)) as DocumentState<T>;
+    const state = scope.run(() => makeState<T>(context, db, id, options)) as DocumentState<T>;
     entry = { state: state as unknown as DocumentState<object>, scope, users: 0 };
     held.set(key, entry);
   } else {
@@ -497,7 +681,7 @@ export function useDocument<T extends object = Record<string, unknown>>(
       return (state.actions[name] as (...a: unknown[]) => unknown)(...args);
     }) as DocumentState<T>["actions"][K];
 
-  return {
+  const edited: EditedDocument<T> = {
     document: follow((state) => state.document, null),
     draft: follow((state) => state.draft, null),
     readers: follow((state) => state.readers, []),
@@ -511,6 +695,8 @@ export function useDocument<T extends object = Record<string, unknown>>(
     changedElsewhere: follow((state) => state.changedElsewhere, false),
     stale: follow((state) => state.stale, null),
     unsavedWork: computed(() => current.value?.unsavedWork.value ?? false),
+    draftRestored: follow((state) => state.draftRestored, false),
+    draftKept: follow((state) => state.draftKept, false),
     save: act("save"),
     discard: act("discard"),
     reload: act("reload"),
@@ -520,6 +706,8 @@ export function useDocument<T extends object = Record<string, unknown>>(
     saveAsNew: act("saveAsNew"),
     dismiss: act("dismiss"),
   };
+  if (options.warnOnUnload !== false) warnBeforeLeaving(draftRoom(context), edited.unsavedWork, edited.draftKept);
+  return edited;
 }
 
 export interface NewDocumentOptions<T extends object> {
@@ -529,6 +717,12 @@ export interface NewDocumentOptions<T extends object> {
   readonly initial?: () => T;
   readonly readers?: readonly string[];
   readonly writers?: readonly string[];
+  /** Names this form's kept draft, when a page has more than one new document in one database. Default: parentId, or none. */
+  readonly draftKey?: string;
+  /** Keep unsaved work in the tab's storage. Default true (unless the app's drafts option is false). */
+  readonly draft?: boolean;
+  /** Ask before the page is left while there is unsaved work. Default true. */
+  readonly warnOnUnload?: boolean;
 }
 
 export interface NewDocument<T extends object> {
@@ -541,6 +735,10 @@ export interface NewDocument<T extends object> {
   /** The document made by the last save. */
   readonly created: Readonly<Ref<StoredDocument<T> | null>>;
   readonly unsavedWork: ComputedRef<boolean>;
+  /** The draft came back from the tab's storage. False again after a save or discard(). */
+  readonly draftRestored: Readonly<Ref<boolean>>;
+  /** Unsaved work is being kept in the tab's storage. */
+  readonly draftKept: Readonly<Ref<boolean>>;
   /** Makes the document. The new document, or null when refused. */
   save(): Promise<StoredDocument<T> | null>;
   /** Puts the draft back to how it started. */
@@ -551,7 +749,8 @@ export function useNewDocument<T extends object = Record<string, unknown>>(
   databaseId: MaybeRefOrGetter<string | null | undefined>,
   options: NewDocumentOptions<T> = {},
 ): NewDocument<T> {
-  const { client } = useCromDBContext();
+  const context = useCromDBContext();
+  const { client } = context;
   const start = (): T => copyValue(options.initial?.() ?? ({} as T));
   const initial = start();
   const draft = ref(start()) as Ref<T>;
@@ -561,6 +760,71 @@ export function useNewDocument<T extends object = Record<string, unknown>>(
   const error = shallowRef<ComposableError | null>(null);
   const created = shallowRef<StoredDocument<T> | null>(null);
   const dirty = computed(() => !sameValue(draft.value, initial));
+  const session = sessionState(context);
+  const room = draftRoom(context);
+  const keeping = room.storage !== null && options.draft !== false;
+  const draftRestored = ref(false);
+  const draftKept = ref(keeping);
+  const key = computed(() => {
+    const db = toValue(databaseId);
+    const person = session.person.value;
+    if (!keeping || person === null || db === null || db === undefined || db === "") return null;
+    return draftKey(room, person.personId, db, { newName: options.draftKey ?? options.parentId ?? "" });
+  });
+  /** The key whose kept draft was looked at: nothing is written over a key before that. */
+  let lookedAt: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const reset = () => {
+    draft.value = start();
+    readers.value = options.readers === undefined ? undefined : [...options.readers];
+    writers.value = options.writers === undefined ? undefined : [...options.writers];
+  };
+  function persist(): void {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    const where = key.value;
+    if (where === null || where !== lookedAt) return;
+    if (dirty.value) {
+      const kept = { savedAt: new Date().toISOString(), draft: copyValue(draft.value), readers: readers.value ?? null, writers: writers.value ?? null };
+      draftKept.value = writeDraft(room, where, kept);
+    } else {
+      removeDraft(room, where);
+      draftKept.value = !room.closed;
+    }
+  }
+  if (keeping) {
+    watch(
+      key,
+      (where) => {
+        if (where === null || where === lookedAt) return;
+        lookedAt = where;
+        const kept: unknown = readDraft(room, where);
+        if (dirty.value || !isPlainObject(kept) || !isPlainObject(kept["draft"])) return;
+        draft.value = kept["draft"] as T;
+        const list = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : undefined);
+        readers.value = list(kept["readers"]) ?? readers.value;
+        writers.value = list(kept["writers"]) ?? writers.value;
+        draftRestored.value = true;
+      },
+      { immediate: true },
+    );
+    watch([draft, readers, writers], () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(persist, 300);
+    }, { deep: true });
+    onEnd(room.addFlusher(persist));
+    onEnd(persist);
+  }
+  onEnd(
+    room.addPersonSwitch(() => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      lookedAt = null;
+      draftRestored.value = false;
+      reset();
+    }),
+  );
+  if (options.warnOnUnload !== false) warnBeforeLeaving(room, dirty, draftKept);
 
   return {
     draft,
@@ -571,6 +835,8 @@ export function useNewDocument<T extends object = Record<string, unknown>>(
     error,
     created,
     unsavedWork: dirty,
+    draftRestored,
+    draftKept,
     async save() {
       const db = toValue(databaseId);
       if (db === null || db === undefined || db === "" || saving.value) return null;
@@ -585,6 +851,8 @@ export function useNewDocument<T extends object = Record<string, unknown>>(
         created.value = document;
         draft.value = start();
         error.value = null;
+        draftRestored.value = false;
+        persist();
         return document;
       } catch (thrown) {
         error.value = asError(thrown);
@@ -594,10 +862,10 @@ export function useNewDocument<T extends object = Record<string, unknown>>(
       }
     },
     discard() {
-      draft.value = start();
-      readers.value = options.readers === undefined ? undefined : [...options.readers];
-      writers.value = options.writers === undefined ? undefined : [...options.writers];
+      reset();
       error.value = null;
+      draftRestored.value = false;
+      persist();
     },
   };
 }

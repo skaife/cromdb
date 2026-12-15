@@ -10,7 +10,7 @@ export interface CromDBOptions {
   readonly baseUrl?: string;
   /** Milliseconds to keep trying a call the server answers with a temporary 503. Default 30 000. */
   readonly retryFor?: number;
-  /** For the editing composables (not built yet): keep unsaved work in the tab's storage. Default true. */
+  /** Keep unsaved work in the tab's storage (sessionStorage), so a refresh or a new sign-in loses nothing. Default true. */
   readonly drafts?: boolean;
   /** The fetch to use, for tests. Default: the global one. */
   readonly fetch?: typeof fetch;
@@ -20,6 +20,8 @@ export interface CromDBOptions {
 export interface CromDBContext {
   readonly client: CromDBClient;
   readonly drafts: boolean;
+  /** The server's address, as drafts are keyed by it. */
+  readonly server: string;
   /** Where shared state lives: it outlasts any one component, and stops with the app. */
   readonly scope: EffectScope;
   /** Shared state, made the first time a composable asks for it. */
@@ -37,7 +39,8 @@ export function createCromDB(options: CromDBOptions = {}): Plugin & { readonly c
   return {
     client,
     install(app: App) {
-      const context: CromDBContext = { client, drafts: options.drafts ?? true, scope: effectScope(true), shared: new Map() };
+      const server = (options.baseUrl ?? globalThis.location?.origin ?? "").replace(/\/+$/, "");
+      const context: CromDBContext = { client, drafts: options.drafts ?? true, server, scope: effectScope(true), shared: new Map() };
       app.provide(CROMDB_KEY, context);
       app.onUnmount(() => context.scope.stop());
     },

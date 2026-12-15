@@ -3,9 +3,15 @@
 // never having signed in: only a person who was signed in can have a session
 // end. While it has ended, coming back to the tab asks again, so signing in
 // in another tab brings this one back without a reload.
+//
+// Unsaved drafts are written to the tab's storage before the session is
+// marked ended, and kept: that is what they are for. logout() removes every
+// draft in the tab; a different person signing in removes the drafts of
+// everyone else.
 
 import { CromDBError, type Me } from "@cromdb/client";
 import { computed, onScopeDispose, ref, type ComputedRef, type Ref } from "vue";
+import { draftRoom } from "./drafts.js";
 import { sharedState, useCromDBContext, type CromDBContext } from "./plugin.js";
 import { asError, onTabReturn, type ComposableError } from "./util.js";
 
@@ -20,9 +26,9 @@ export interface Session {
   readonly error: Readonly<Ref<ComposableError | null>>;
   /** The person was signed in, and a call was then refused because the session ended. */
   readonly sessionEnded: Readonly<Ref<boolean>>;
-  /** Goes to sign in, and back to returnTo afterwards (default: the current page). */
+  /** Goes to sign in, and back to returnTo afterwards (default: the current page). Drafts are kept for the way back. */
   login(returnTo?: string): void;
-  /** Ends the session. The page is left. */
+  /** Ends the session, and removes every draft in the tab. The page is left. */
   logout(): void;
   /** Asks the server again who is signed in. */
   recheck(): Promise<void>;
@@ -46,8 +52,12 @@ export function sessionState(context: CromDBContext): SessionState {
     const sessionEnded = ref(false);
     const signedIn = computed(() => person.value !== null && !sessionEnded.value);
 
+    const drafts = draftRoom(context);
     const stopListening = context.client.onSessionEnded(() => {
-      if (person.value !== null) sessionEnded.value = true;
+      if (person.value === null) return;
+      // Written before anything changes, so nothing typed is lost.
+      drafts.flushAll();
+      sessionEnded.value = true;
     });
 
     let asking: Promise<void> | undefined;
@@ -55,7 +65,10 @@ export function sessionState(context: CromDBContext): SessionState {
       asking ??= (async () => {
         loading.value = true;
         try {
-          person.value = await context.client.getMe();
+          const me = await context.client.getMe();
+          const before = person.value?.personId ?? null;
+          drafts.personIs(me.personId, before);
+          person.value = me;
           sessionEnded.value = false;
           error.value = null;
         } catch (thrown) {
@@ -91,8 +104,19 @@ export function useSession(): Session {
     loading: state.loading,
     error: state.error,
     sessionEnded: state.sessionEnded,
-    login: (returnTo) => context.client.login(returnTo),
-    logout: () => context.client.logout(),
+    login(returnTo) {
+      const drafts = draftRoom(context);
+      drafts.flushAll();
+      drafts.leaving = "login";
+      context.client.login(returnTo);
+    },
+    logout() {
+      const drafts = draftRoom(context);
+      // Before the form posts: the drafts must not outlast the person's session in this tab.
+      drafts.clearAll();
+      drafts.leaving = "logout";
+      context.client.logout();
+    },
     recheck: state.recheck,
   };
 }

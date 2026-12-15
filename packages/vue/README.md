@@ -5,12 +5,12 @@
 > What works: Vue 3 composables for an app that uses a CromDB Server: the
 > person signed in and a session that ends, the databases, people's names,
 > lists of documents in pages, editing and making documents (with the case
-> where someone else saved first), and resolving a document's conflict.
-> They run on [`@cromdb/client`](../client/README.md).
+> where someone else saved first), unsaved work kept in the tab across a
+> refresh or a new sign-in, a warning before leaving a page with unsaved
+> work, and resolving a document's conflict. They run on
+> [`@cromdb/client`](../client/README.md).
 >
-> Not yet: keeping unsaved work across a refresh and warning before
-> leaving a page with it (planned next), then components. Server-side
-> rendering (Nuxt) isn't supported.
+> Not yet: components. Server-side rendering (Nuxt) isn't supported.
 >
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
@@ -30,7 +30,9 @@ createApp(App).use(createCromDB()).mount("#app");
 
 `createCromDB(options)` takes `baseUrl` (default: the page's own origin)
 and `retryFor` (milliseconds to keep trying a call the server answers with
-a temporary 503, default 30 000), as the client does. The app is served
+a temporary 503, default 30 000), as the client does, and `drafts`
+(default true; false keeps no unsaved work in the tab, see
+[Unsaved work kept in the tab](#unsaved-work-kept-in-the-tab)). The app is served
 from the server's own address; see
 [Serving an app beside the server](../client/README.md#serving-an-app-beside-the-server).
 
@@ -54,7 +56,9 @@ call is then refused because the session ended (a 401); `person` stays as
 it was. Someone who never signed in is just not `signedIn`. While the
 session has ended, coming back to the tab asks again, so signing in in
 another tab brings this one back. `login(returnTo?)` and `logout()` leave
-the page. Also `loading`, `error` and `recheck()`.
+the page: `login()` keeps the tab's drafts for the way back, and
+`logout()` removes every draft in the tab first. Also `loading`, `error`
+and `recheck()`.
 
 ## useDatabases()
 
@@ -182,7 +186,40 @@ While a document is open, its version is checked every 60 seconds while
 the tab is in view (`checkEvery`, seconds, or false), and when the tab
 comes back (`checkOnFocus`, default true). `changedElsewhere` turns to
 `changed` or `gone`; the draft isn't touched. With `reloadWhenClean:
-true`, a newer version is loaded when the draft has no changes.
+true`, a newer version is loaded when the draft has no changes. The check
+stops while the session has ended.
+
+### Unsaved work kept in the tab
+
+Unsaved work is kept in the tab's own storage (`sessionStorage`): 300 ms
+after the last change, and at once when the tab is hidden or the page is
+left, and when a call finds the session ended. Opened again, after a
+refresh or on the way back from signing in, the document gets its draft
+back and `draftRestored` turns true, for the app to say "Unsaved changes
+restored". If someone saved the document meanwhile, the "someone else
+saved first" state starts at once; if it was deleted, `stale.reason` is
+`gone` and `saveAsNew()` still keeps the old parent.
+
+Each tab keeps its own drafts, so tabs can't overwrite each other's. A
+draft belongs to the person signed in: when a different person signs in
+in the tab, everyone else's drafts are removed, never shown. A save,
+`discard()`, `remove()` and `logout()` remove a draft; a session that ends
+doesn't. A draft is also kept after the last component using the document
+goes, so call `discard()` when the person chooses to leave without
+saving.
+
+A draft too big for the tab's storage (or over 2 MiB) is kept without the
+version it was edited on (changes are then compared with theirs alone); if
+it still doesn't fit, nothing is kept and `draftKept` turns false, for the
+app to say so. Where the tab has no storage, `draftKept` is false and
+everything else works. `draft: false` keeps none for one document.
+
+While there is unsaved work, leaving the page (closing the tab, a reload,
+another site) asks first, unless `warnOnUnload: false`. Leaving through
+`login()` doesn't ask when the draft is kept, nor through `logout()`. A
+form with `draft: false` loses its work on the way to sign in: for it,
+have the person sign in in another tab; coming back to this one picks the
+new session up, the draft as it was.
 
 ## useNewDocument(databaseId, options?)
 
@@ -194,7 +231,11 @@ const { draft, save, dirty, created } = useNewDocument<Address>("addresses", {
 
 A draft for a document not made yet. `save()` makes it (with `parentId`,
 `readers` and `writers` from the options) and returns it, or null with
-`error` when refused; the draft then starts again.
+`error` when refused; the draft then starts again. Unsaved work is kept
+in the tab as for `useDocument`, named by `draftKey` (default: the
+`parentId`), so a page with two new documents in one database gives each
+its own `draftKey`. Also `draftRestored`, `draftKept`, and the `draft`
+and `warnOnUnload` options.
 
 ## useConflict(databaseId, documentId)
 
