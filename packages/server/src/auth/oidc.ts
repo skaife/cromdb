@@ -206,13 +206,17 @@ export class OidcClient {
    * id_token_hint, so no ID token is kept). Undefined when the provider has
    * no such endpoint or can't be reached.
    */
-  async endSessionUrl(postLogoutRedirectUri: string): Promise<URL | undefined> {
+  async endSessionUrl(postLogoutRedirectUri: string, state?: string): Promise<URL | undefined> {
     try {
       const config = await this.#config();
       if (config.serverMetadata().end_session_endpoint === undefined) {
         return undefined;
       }
-      return client.buildEndSessionUrl(config, { client_id: this.#options.clientId, post_logout_redirect_uri: postLogoutRedirectUri });
+      return client.buildEndSessionUrl(config, {
+        client_id: this.#options.clientId,
+        post_logout_redirect_uri: postLogoutRedirectUri,
+        ...(state === undefined ? {} : { state }),
+      });
     } catch {
       return undefined;
     }

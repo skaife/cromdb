@@ -4,6 +4,7 @@
 // it is running. The server reads settings and people at start, so changes
 // take effect at its next start.
 
+import { originWarnings } from "../auth/origins.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Driver } from "@cromdb/driver";
@@ -153,6 +154,9 @@ export async function config(io: Io, dataDir: string, args: readonly string[], f
       }
       await db.saveSettings(settings);
       io.out(`Set ${key} = ${isSettingKey(key) ? showSetting(settings, key) : ""}. ${RESTART}`);
+      if (key === "allowedOrigins") {
+        for (const warning of originWarnings(settings.publicUrl, settings.allowedOrigins)) io.err(`Warning: ${warning.message}`);
+      }
       return 0;
     });
   }

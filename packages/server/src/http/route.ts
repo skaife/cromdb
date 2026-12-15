@@ -4,6 +4,7 @@
 
 import type { Sessions } from "../auth/sessions.js";
 import type { LoginStates } from "../auth/login-states.js";
+import type { LogoutReturns } from "../auth/logout-returns.js";
 import type { OidcClient } from "../auth/oidc.js";
 import type { Backups } from "../backups/backups.js";
 import type { Databases } from "../databases.js";
@@ -29,6 +30,20 @@ export const PEER_PREFIX = "/api/v0/peer/";
 
 export function isPeerPath(path: string): boolean {
   return path.startsWith(PEER_PREFIX);
+}
+
+/** The API's paths. */
+export const API_PREFIX = "/api/v0/";
+
+/**
+ * Whether web apps on the allowed origins (the allowedOrigins setting) may
+ * call a route with the person's session: the API's routes but the
+ * server-admin and peer ones, and logging out (a form the app's page sends).
+ * The server-admin routes stay reachable only from the server's own pages.
+ */
+export function appsMayCall(route: Pick<Route, "path" | "auth" | "operationId">): boolean {
+  if (route.auth === "serverAdmin" || route.auth === "peer" || isPeerPath(route.path)) return false;
+  return route.path.startsWith(API_PREFIX) || route.operationId === "logout";
 }
 
 export interface ResponseDoc {
@@ -69,6 +84,8 @@ export interface Services {
   readonly databases: Databases;
   readonly sessions: Sessions;
   readonly loginStates: LoginStates;
+  /** Logouts on their way back to an app on another address. */
+  readonly logoutReturns: LogoutReturns;
   readonly oidc: OidcClient;
   readonly cookies: CookieNames;
   /** Cookies get Secure, and __Host-/__Secure- names, when the public URL is https. */
@@ -159,10 +176,24 @@ export function allResponses(route: Route): Readonly<Record<number, ResponseDoc>
     add(401, error("PEER_UNAUTHENTICATED: no link token, or one this server doesn't know. PEER_REVOKED: the link was revoked, or the calling server removed."));
     add(429, error("RATE_LIMITED: too many failed token checks from this address in the last minute; try again after Retry-After seconds."));
   } else if (route.auth !== "none") {
-    add(401, error("UNAUTHENTICATED: no session, or it has expired."));
+    add(
+      401,
+      error(
+        appsMayCall(route)
+          ? 'UNAUTHENTICATED: no session, or it has expired. details.reason "CROSS_SITE": the call came from an app on an allowed origin that is another site than this server, so the browser sent no session cookie; logging in again won\'t help.'
+          : "UNAUTHENTICATED: no session, or it has expired.",
+      ),
+    );
   }
   if (changes && !peer) {
-    add(403, error("BAD_ORIGIN: the request doesn't come from this server's pages (Origin, Sec-Fetch-Site)."));
+    add(
+      403,
+      error(
+        appsMayCall(route)
+          ? "BAD_ORIGIN: the request doesn't come from this server's pages or from an app on an allowed origin (Origin, Sec-Fetch-Site)."
+          : "BAD_ORIGIN: the request doesn't come from this server's pages (Origin, Sec-Fetch-Site).",
+      ),
+    );
   }
   if (route.auth === "serverAdmin") {
     add(403, error("ACCESS_DENIED: only server admins may do this (details.reason \"serverAdmin\")."));

@@ -74,6 +74,21 @@ describe("the browser routes", () => {
   });
 });
 
+describe("back from the login service's logout", () => {
+  it("goes to / without a state this server gave", async () => {
+    const h = await fakeHarness();
+    const t = await startTestServer(h);
+    try {
+      const back = await t.browser().request("/auth/logged-out?state=unknown");
+      expect(back.status).toBe(303);
+      expect(back.headers.get("location")).toBe("/");
+    } finally {
+      await t.close();
+      await h.close();
+    }
+  });
+});
+
 afterAll(() => {
   const browserRoutes = ROUTES.filter((route) => route.tag === "browser");
   // A first login while the directory waits for its first sync needs two

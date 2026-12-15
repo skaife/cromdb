@@ -56,6 +56,7 @@ describe("setup from flags", () => {
       updateCheck: false,
       backupKeep: 7,
       syncIntervalSeconds: 60,
+      allowedOrigins: [],
     });
     expect(state.secret).toBe("s3cret");
     expect(state.identity).toMatchObject({ createdAt: "2026-11-19T12:00:00.000Z", directoryDatabaseId: state.databaseId });

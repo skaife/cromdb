@@ -13,6 +13,7 @@ import type { Driver } from "@cromdb/driver";
 import { createLevel4Driver } from "@cromdb/driver-level-4";
 import { resolve } from "node:path";
 import { LoginStates } from "./auth/login-states.js";
+import { LogoutReturns } from "./auth/logout-returns.js";
 import { Backups, fileSystemSpace, type Space } from "./backups/backups.js";
 import { OidcClient, type Fetch } from "./auth/oidc.js";
 import { SESSION_FLUSH_MS, Sessions } from "./auth/sessions.js";
@@ -290,6 +291,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         }, SESSION_FLUSH_MS);
         flushTimer.unref();
         const loginStates = new LoginStates();
+        const logoutReturns = new LogoutReturns();
         const oidc = new OidcClient({
           issuer: settings.oidcIssuer,
           clientId: settings.oidcClientId,
@@ -357,6 +359,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             databases,
             sessions,
             loginStates,
+            logoutReturns,
             oidc,
             cookies,
             secure,
@@ -434,6 +437,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         databases: stub,
         sessions: { use: () => undefined } as unknown as Sessions,
         loginStates: stub,
+        logoutReturns: stub,
         oidc: stub,
         cookies,
         secure,

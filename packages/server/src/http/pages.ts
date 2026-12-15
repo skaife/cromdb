@@ -42,8 +42,17 @@ export const OUTCOME_STATUS: Readonly<Record<LoginOutcome, number>> = {
   "sync-pending": 409,
 };
 
-/** One sentence for a login that didn't end in a session. Details are in the server log only. */
-export function loginRefusedPage(serverName: string, outcome: LoginOutcome): string {
-  const again = outcome === "invalid" || outcome === "unavailable" || outcome === "sync-pending" ? '\n<p><a href="/auth/login?returnTo=%2F">Log in</a></p>' : '\n<p><a href="/">Home</a></p>';
-  return page(`${serverName}: not logged in`, `<p>${escapeHtml(MESSAGES[outcome])}</p>${again}`);
+/**
+ * One sentence for a login that didn't end in a session. Details are in the
+ * server log only. returnTo is where the login was to go back to, already
+ * checked (safeReturnTo): an app on another address gets a link back to it.
+ */
+export function loginRefusedPage(serverName: string, outcome: LoginOutcome, returnTo = "/"): string {
+  const toApp = !returnTo.startsWith("/");
+  const again = outcome === "invalid" || outcome === "unavailable" || outcome === "sync-pending";
+  const links = [
+    again ? `<a href="/auth/login?returnTo=${toApp ? escapeHtml(encodeURIComponent(returnTo)) : "%2F"}">Log in</a>` : undefined,
+    toApp ? `<a href="${escapeHtml(returnTo)}">Back to the app</a>` : again ? undefined : '<a href="/">Home</a>',
+  ].filter((link) => link !== undefined);
+  return page(`${serverName}: not logged in`, `<p>${escapeHtml(MESSAGES[outcome])}</p>\n<p>${links.join(" ")}</p>`);
 }

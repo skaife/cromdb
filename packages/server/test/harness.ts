@@ -42,8 +42,14 @@ export const seen = new Set<string>();
  * documented headers are there. Records it for the coverage check.
  */
 export function checkResponse(method: string, path: string, response: Response, text: string): void {
-  const route = routeFor(method, path);
   const where = `${method} ${path} -> ${response.status}`;
+  if (method === "OPTIONS" && path.startsWith("/api/v0/") && !path.startsWith("/api/v0/peer/")) {
+    // A CORS preflight (cors.ts): no body, whatever the origin.
+    expect(response.status, where).toBe(204);
+    expect(text, where).toBe("");
+    return;
+  }
+  const route = routeFor(method, path);
   if (route === undefined && response.status === 200 && !path.startsWith("/api/") && !path.startsWith("/auth/")) {
     // The admin UI's page or one of its files (static.test.ts checks those).
     return;

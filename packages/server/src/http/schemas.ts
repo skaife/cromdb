@@ -347,6 +347,8 @@ export const ServerSettings: Schema = object({
   backupKeep: integer,
   /** How often, in seconds, this server syncs over each link it runs with another server, 10 to 3600. */
   syncIntervalSeconds: integer,
+  /** Web apps on other addresses whose pages may call the API with the person's session: exact origins such as https://app.example.org, at most 50. */
+  allowedOrigins: { type: "array", items: { type: "string", minLength: 1, maxLength: 2000 } },
 });
 
 export const ServerSettingsChange: Schema = object(
@@ -355,7 +357,8 @@ export const ServerSettingsChange: Schema = object(
     /** Use a plain http publicUrl or oidcIssuer that leaves this machine anyway. */
     allowPlainHttp: boolean,
   },
-  [...(ServerSettings["required"] as string[])],
+  // allowedOrigins may be left out: it is then kept as saved.
+  (ServerSettings["required"] as string[]).filter((key) => key !== "allowedOrigins"),
 );
 
 export const ServerSettingsView: Schema = object({
@@ -363,6 +366,11 @@ export const ServerSettingsView: Schema = object({
   saved: ServerSettings,
   /** As in effect now: the live settings take effect when saved, the rest at restart. */
   running: ServerSettings,
+  /** About the saved allowedOrigins: otherSite (browsers won't send the session cookie with its calls), plainHttp (its pages can be changed on the way). Saving is allowed with them. */
+  allowedOriginWarnings: {
+    type: "array",
+    items: object({ origin: string, reason: { type: "string", enum: ["otherSite", "plainHttp"] }, message: string }),
+  },
   /** The settings that take effect only at restart. */
   restartKeys: { type: "array", items: string },
   clientSecretSet: boolean,

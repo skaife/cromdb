@@ -29,6 +29,7 @@ const settings: Settings = {
   updateCheck: true,
   backupKeep: 14,
   syncIntervalSeconds: 30,
+  allowedOrigins: ["https://app.example.com"],
 };
 
 describe("email addresses", () => {
@@ -107,6 +108,9 @@ describe("settings typed as text", () => {
     expect(parseSettingText("updateCheck", "yes")).toEqual({ ok: true, value: true });
     expect(parseSettingText("updateCheck", " No ")).toEqual({ ok: true, value: false });
     expect(parseSettingText("updateCheck", "maybe")).toEqual({ ok: false, problem: "updateCheck must be yes or no" });
+     expect(parseSettingText("allowedOrigins", "https://a.example.com, http://localhost:5173")).toEqual({ ok: true, value: ["https://a.example.com", "http://localhost:5173"] });
+    expect(parseSettingText("allowedOrigins", "")).toEqual({ ok: true, value: [] });
+    for (const bad of ["*", "https://a.example.com/path", "https://a.example.com https://a.example.com"]) expect(parseSettingText("allowedOrigins", bad).ok, bad).toBe(false);
   });
 });
 
@@ -128,6 +132,7 @@ describe("stored settings", () => {
       updateCheck: _u,
       backupKeep: _k,
       syncIntervalSeconds: _y,
+      allowedOrigins: _o,
       ...rest
     } = settingsContent(settings);
     expect(readSettings(rest)).toEqual({
@@ -145,6 +150,7 @@ describe("stored settings", () => {
         updateCheck: false,
         backupKeep: 7,
         syncIntervalSeconds: 60,
+        allowedOrigins: [],
       },
     });
   });
@@ -165,6 +171,9 @@ describe("stored settings", () => {
       ["syncIntervalSeconds", "60"],
     ] as const) {
       expect(readSettings({ ...settingsContent(settings), [key]: value }), `${key} ${value}`).toEqual({ ok: false, problem: expect.stringContaining(key) });
+    }
+    for (const value of ["https://app.example.com", ["https://App.example.com"], ["*"], null]) {
+      expect(readSettings({ ...settingsContent(settings), allowedOrigins: value }), JSON.stringify(value)).toEqual({ ok: false, problem: expect.stringContaining("allowedOrigins") });
     }
   });
 
@@ -195,5 +204,15 @@ describe("stored settings", () => {
     expect(settingsProblems(settings)).toEqual([]);
     expect(settingsProblems({ ...settings, publicUrl: "http://db.example.com" })).toHaveLength(1);
     expect(settingsProblems({ ...settings, publicUrl: "http://db.example.com", tls: null })).toEqual([]);
+  });
+
+  it("never list the server's own address as an app", () => {
+    expect(settingsProblems({ ...settings, allowedOrigins: ["https://db.example.com"] })).toEqual([expect.stringContaining("this server's own address")]);
+    expect(settingsProblems({ ...settings, allowedOrigins: ["https://db.example.com:8443", "http://db.example.com"] })).toEqual([]);
+  });
+
+  it("show the allowed origins as a list", () => {
+    expect(showSetting(settings, "allowedOrigins")).toBe('["https://app.example.com"]');
+    expect(showSetting({ ...settings, allowedOrigins: [] }, "allowedOrigins")).toBe("[]");
   });
 });

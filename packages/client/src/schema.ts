@@ -274,6 +274,7 @@ export interface Schemas {
     updateCheck: boolean;
     backupKeep: number;
     syncIntervalSeconds: number;
+    allowedOrigins: string[];
   };
   ServerSettingsChange: {
     serverName: string;
@@ -294,11 +295,17 @@ export interface Schemas {
     updateCheck: boolean;
     backupKeep: number;
     syncIntervalSeconds: number;
+    allowedOrigins?: string[];
     allowPlainHttp?: boolean;
   };
   ServerSettingsView: {
     saved: Schemas["ServerSettings"];
     running: Schemas["ServerSettings"];
+    allowedOriginWarnings: ({
+      origin: string;
+      reason: "otherSite" | "plainHttp";
+      message: string;
+    })[];
     restartKeys: string[];
     clientSecretSet: boolean;
     clientSecretWaiting: boolean;

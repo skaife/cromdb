@@ -37,6 +37,9 @@ directly.
 - A Docker image of one server (see Docker below).
 - Login through the OpenID Connect provider (see Login below), sessions, and
   logout.
+- Web apps served from other addresses of the same site can call the API
+  with the person's session, once a server admin lists them (see Apps on
+  other addresses below).
 - The API under `/api/v0` for the person logged in, people, invitations,
   databases, their access lists, documents and conflicts (see The API
   below), described by `GET /api/v0/openapi.json`.
@@ -567,7 +570,9 @@ package's settings on GitHub.
 The server logs people in with the provider set up by `setup`, using the
 authorization code flow with PKCE (S256), state and nonce. Register at the
 provider the redirect URI `<public URL>/auth/callback` and the post-logout
-redirect URI `<public URL>/`, and give the client the `email` scope.
+redirect URI `<public URL>/`, and give the client the `email` scope. With
+apps on other addresses, register `<public URL>/auth/logged-out` as a
+post-logout redirect URI too (see Apps on other addresses).
 
 The server checks the ID token's signature against the provider's keys
 (RS256 or ES256 only), its issuer, audience, authorized party, expiry and
@@ -595,8 +600,8 @@ leaves this machine is saved only after a question (`allowPlainHttp`).
 
 - **At once:** `serverName`, `sessionIdleMinutes` and `sessionMaxDays`
   (sessions already open are judged by the new lengths from their next
-  request), the three maintenance settings, `updateCheck` and
-  `backupKeep`.
+  request), the three maintenance settings, `updateCheck`, `backupKeep`,
+  `syncIntervalSeconds` and `allowedOrigins`.
 - **At the next start:** `publicUrl`, `listen`, `tls`, `trustProxy`,
   `oidcIssuer`, `oidcClientId` and the client secret. The settings page
   marks each of these "restart", and says when one is saved but not yet in
@@ -626,6 +631,61 @@ they survive a restart.
 The time a session was last used is written at most every 15 minutes, and
 at shutdown. After a crash a session can end up to 15 minutes early, never
 late.
+
+## Apps on other addresses
+
+A web app can be served by another server and still call this one's API
+from the person's browser, with the person's session: for example the app
+at `https://app.home.example.org` and CromDB at
+`https://db.home.example.org`. The browser sends CromDB's session cookie
+with the app's calls only when the two are on the same site: the same
+scheme, and the same registrable domain (`home.example.org` and
+`example.org` both count as `example.org`). Another port on the same host
+is the same site too, so a development server on `http://localhost:5173`
+calling CromDB on `http://localhost:8080` works.
+
+A server admin lists each app's address in `allowedOrigins`, on the
+admin UI's Settings page or with
+`cromdb-server config set allowedOrigins "https://app.home.example.org"`
+(several separated by commas or spaces; `""` empties the list). Each is
+exact: scheme, host and port, no path, no `*`. The list takes effect at
+once, and is this server's own: with two or more servers, list the app on
+each server it calls.
+
+- The server answers CORS for a listed origin on `/api/v0/`: its exact
+  origin in `Access-Control-Allow-Origin`, with credentials, `ETag` and
+  `Retry-After` readable, errors included. A preflight is kept 10 minutes,
+  so an origin taken off the list stops working soon. An origin that isn't
+  listed gets no CORS headers, and its changes are refused (`403`
+  `BAD_ORIGIN`) as before.
+- Never for the server-admin routes (settings, people, invitations,
+  servers, backups, restart and the rest): those answer only the server's
+  own pages, even for a server admin using a listed app. Nor for the routes
+  other servers call.
+- Login and logout come back to the app. `/auth/login?returnTo=` takes an
+  absolute URL on a listed origin; `POST /auth/logout?returnTo=` does too,
+  and then goes through the login service's logout and back by
+  `<public URL>/auth/logged-out`, which must be registered at the login
+  service as a post-logout redirect URI. Any other address returns to `/`.
+- An app on another site gets no cookie, so every call it makes is `401`.
+  The server says so in the answer (`details.reason` `CROSS_SITE`), so the
+  app can tell the person instead of sending them to log in again and
+  again. Apps on other sites need API tokens, which come later.
+
+When the list is saved, the server warns about an app on another site
+(sign-in won't reach it), and about plain `http://` next to `https://` or
+off this machine (a page can be changed on the way, scripts included).
+
+**What listing an origin means.** Every script on that origin acts as the
+person signed in to CromDB in that browser, with all their access to
+databases, reading and writing. A cross-site scripting hole in the app is
+one in CromDB for its users. List only apps you run and trust, served over
+`https://`.
+
+CromDB works under one public name, its public URL: the login callback,
+the cookie and the checks on where a request comes from all use it. Other
+names for the same server are not supported, and listing one as an app
+does not make the admin UI work there.
 
 ## The API
 
@@ -744,7 +804,9 @@ A database you can't see (not in any of its lists, or in `noAccess`) is
 Changes need `If-Match` with the version from `ETag`; a version that is no
 longer current is `412` (`STALE_VERSION`). Every request that
 changes something must come from the server's own pages: its `Origin` must
-be the public URL's (or, without `Origin`, `Sec-Fetch-Site: same-origin`).
+be the public URL's (or, without `Origin`, `Sec-Fetch-Site: same-origin`),
+or a listed app's on the routes apps may call (see Apps on other
+addresses).
 Request bodies must be `application/json`, at most 1 MB. Errors are
 `{ "error": { "code", "message", "details"? } }`.
 

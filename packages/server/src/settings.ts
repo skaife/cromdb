@@ -3,8 +3,11 @@
 
 import { isIP } from "node:net";
 import type { JsonObject, JsonValue } from "@cromdb/driver";
+import { isLoopbackHost, isOriginList, parseAllowedOrigins } from "./auth/origins.js";
 import { isTimeZone } from "./maintenance/schedule.js";
 import { nameProblem } from "./text.js";
+
+export { isLoopbackHost };
 
 export interface TlsFiles {
   /** Absolute path of the certificate chain, PEM. */
@@ -39,6 +42,11 @@ export interface Settings {
   readonly backupKeep: number;
   /** How often, in seconds, this server syncs over each link it runs with another server. */
   readonly syncIntervalSeconds: number;
+  /**
+   * The web apps on other addresses whose pages may call the API with the
+   * person's session: exact origins, as browsers send them in Origin.
+   */
+  readonly allowedOrigins: readonly string[];
 }
 
 export const SETTING_KEYS = [
@@ -57,6 +65,7 @@ export const SETTING_KEYS = [
   "updateCheck",
   "backupKeep",
   "syncIntervalSeconds",
+  "allowedOrigins",
 ] as const satisfies readonly (keyof Settings)[];
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
@@ -71,6 +80,7 @@ export const LIVE_SETTING_KEYS = [
   "updateCheck",
   "backupKeep",
   "syncIntervalSeconds",
+  "allowedOrigins",
 ] as const satisfies readonly SettingKey[];
 
 export function isLiveSetting(key: SettingKey): boolean {
@@ -115,18 +125,6 @@ export type Checked<T> = { readonly ok: true; readonly value: T } | { readonly o
 
 const ok = <T>(value: T): Checked<T> => ({ ok: true, value });
 const bad = (problem: string): Checked<never> => ({ ok: false, problem });
-
-/** Whether a URL host is this machine: localhost or a loopback address. */
-export function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
-  if (host === "localhost" || host.endsWith(".localhost")) {
-    return true;
-  }
-  if (isIP(host) === 4) {
-    return host.startsWith("127.");
-  }
-  return host === "::1";
-}
 
 /**
  * An absolute http or https URL with no query, fragment or user name; path
@@ -229,6 +227,8 @@ export function parseSettingText(key: Exclude<SettingKey, "tls">, text: string):
       return checkInteger(text, key, BACKUP_KEEP);
     case "syncIntervalSeconds":
       return checkInteger(text, key, SYNC_INTERVAL_SECONDS);
+    case "allowedOrigins":
+      return parseAllowedOrigins(text);
     case "maintenanceTimeZone": {
       const zone = text.trim();
       if (zone === LOCAL_TIME_ZONE) {
@@ -244,6 +244,10 @@ export function settingsProblems(settings: Settings): string[] {
   const problems: string[] = [];
   if (settings.tls !== null && !settings.publicUrl.startsWith("https:")) {
     problems.push("The server serves HTTPS itself (tls is set), so publicUrl must start with https://");
+  }
+  const own = new URL(settings.publicUrl).origin;
+  if (settings.allowedOrigins.includes(own)) {
+    problems.push(`allowedOrigins lists ${own}, this server's own address, which is always allowed: leave it out`);
   }
   return problems;
 }
@@ -284,6 +288,8 @@ export function readSettings(content: JsonObject): Checked<Settings> {
   ) {
     tls = { certFile: field(tlsValue, "certFile") as string, keyFile: field(tlsValue, "keyFile") as string };
   }
+  const originsValue = field(content, "allowedOrigins");
+  const allowedOrigins = originsValue === undefined ? [] : isOriginList(originsValue) ? originsValue : undefined;
   const trustProxy = field(content, "trustProxy");
   const updateCheck = field(content, "updateCheck");
   const values = {
@@ -302,6 +308,7 @@ export function readSettings(content: JsonObject): Checked<Settings> {
     updateCheck: updateCheck === undefined ? false : typeof updateCheck === "boolean" ? updateCheck : undefined,
     backupKeep: number("backupKeep", DEFAULT_BACKUP_KEEP, BACKUP_KEEP),
     syncIntervalSeconds: number("syncIntervalSeconds", DEFAULT_SYNC_INTERVAL_SECONDS, SYNC_INTERVAL_SECONDS),
+    allowedOrigins,
   };
   const missing = Object.entries(values)
     .filter(([, value]) => value === undefined)
@@ -330,6 +337,7 @@ export function settingsContent(settings: Settings): JsonObject {
     updateCheck: settings.updateCheck,
     backupKeep: settings.backupKeep,
     syncIntervalSeconds: settings.syncIntervalSeconds,
+    allowedOrigins: [...settings.allowedOrigins],
   };
 }
 

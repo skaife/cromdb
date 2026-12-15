@@ -79,7 +79,7 @@ export function openApiDocument(routes: readonly Route[], info: { version: strin
       title: "CromDB Server",
       version: info.version,
       description:
-        "The CromDB Server API. Version 0: shapes may change in any 0.x release. Every request that changes something must come from this server's own pages (Origin), and bodies are JSON.",
+        "The CromDB Server API. Version 0: shapes may change in any 0.x release. Every request that changes something must come from this server's own pages (Origin), or from a web app on an allowed origin (the allowedOrigins setting) on the routes apps may call, which also get CORS answers; bodies are JSON.",
     },
     jsonSchemaDialect: "https://json-schema.org/draft/2020-12/schema",
     tags: [

@@ -86,6 +86,8 @@ export function settingsOf(form: Form, saved: ServerSettings): ServerSettings {
     updateCheck: form.updateCheck,
     backupKeep: whole(form.backupKeep),
     syncIntervalSeconds: whole(form.syncIntervalSeconds),
+    // Not on the page yet: kept as saved.
+    allowedOrigins: saved.allowedOrigins,
   };
 }
 

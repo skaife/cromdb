@@ -157,9 +157,9 @@ function sessionCookie(services: Services, value: string, maxAge: number): strin
   return serializeCookie(services.cookies.session, value, { path: "/", maxAge, secure: services.secure });
 }
 
-function refused(services: Services, outcome: LoginOutcome, reason: string, cookies: readonly string[] = []): Reply {
+function refused(services: Services, outcome: LoginOutcome, reason: string, cookies: readonly string[] = [], returnTo = "/"): Reply {
   services.log(`Login refused (${outcome}): ${reason}`);
-  return { status: OUTCOME_STATUS[outcome], html: loginRefusedPage(services.settings.serverName, outcome), cookies };
+  return { status: OUTCOME_STATUS[outcome], html: loginRefusedPage(services.settings.serverName, outcome, safeReturnTo(returnTo, services.settings.allowedOrigins)), cookies };
 }
 
 async function login(context: Context): Promise<Reply> {
@@ -174,7 +174,7 @@ async function login(context: Context): Promise<Reply> {
     }
     throw error;
   }
-  const id = services.loginStates.add({ ...values, returnTo: safeReturnTo(context.query["returnTo"]) }, services.now());
+  const id = services.loginStates.add({ ...values, returnTo: safeReturnTo(context.query["returnTo"], services.settings.allowedOrigins) }, services.now());
   return { status: 302, location: url.href, cookies: [loginCookie(services, id, LOGIN_STATE_SECONDS)] };
 }
 
@@ -194,13 +194,13 @@ async function callback(context: Context): Promise<Reply> {
     identity = await services.oidc.finish(context.rawQuery, state);
   } catch (error) {
     if (error instanceof LoginError) {
-      return refused(services, error.refusal, error.message, clear);
+      return refused(services, error.refusal, error.message, clear, state.returnTo);
     }
     throw error;
   }
   const admission = await admit(services.directory, identity, services.now(), services.peers.writesHeld(services.peers.directoryDatabaseId));
   if (!admission.ok) {
-    return refused(services, admission.refusal, admission.reason, clear);
+    return refused(services, admission.refusal, admission.reason, clear, state.returnTo);
   }
   const { personId } = admission.entry.person;
   const token = await services.sessions.create(personId);
@@ -208,14 +208,35 @@ async function callback(context: Context): Promise<Reply> {
   return { status: 302, location: state.returnTo, cookies: [...clear, sessionCookie(services, token, services.sessions.maxAgeSeconds)] };
 }
 
+/** Where the login service's logout sends the browser back to, on its way to an app on another address. */
+const LOGGED_OUT_PATH = "/auth/logged-out";
+
 async function logout(context: Context): Promise<Reply> {
   const { services } = context;
   for (const id of context.sessionIds) {
     await services.sessions.end(id);
   }
+  const cookies = [sessionCookie(services, "", 0)];
+  const returnTo = safeReturnTo(context.query["returnTo"], services.settings.allowedOrigins);
+  if (!returnTo.startsWith("/")) {
+    // Back to an app on an allowed origin: through the login service's
+    // logout when it has one, then on from /auth/logged-out.
+    const state = services.logoutReturns.add(returnTo, services.now());
+    const provider = await services.oidc.endSessionUrl(`${services.settings.publicUrl}${LOGGED_OUT_PATH}`, state);
+    if (provider === undefined) services.logoutReturns.take(state, services.now());
+    return { status: 303, location: provider?.href ?? returnTo, cookies };
+  }
   const home = `${services.settings.publicUrl}/`;
   const provider = await services.oidc.endSessionUrl(home);
-  return { status: 303, location: provider?.href ?? "/", cookies: [sessionCookie(services, "", 0)] };
+  return { status: 303, location: provider?.href ?? "/", cookies };
+}
+
+/** Back from the login service's logout: on to the app the logout came from, if it is still allowed. */
+function loggedOut(context: Context): Reply {
+  const { services } = context;
+  const state = context.query["state"];
+  const returnTo = typeof state === "string" && state !== "" ? services.logoutReturns.take(state, services.now()) : undefined;
+  return { status: 303, location: returnTo === undefined ? "/" : safeReturnTo(returnTo, services.settings.allowedOrigins) };
 }
 
 // ---------------------------------------------------------------------------
@@ -233,7 +254,12 @@ const SERVER_ROUTES: readonly Route[] = [
     summary: "Starts a login: sends the browser to the login service.",
     tag: "browser",
     auth: "none",
-    query: { returnTo: { type: "string", description: "A path on this server to return to; anything else returns to /" } },
+    query: {
+      returnTo: {
+        type: "string",
+        description: "Where to return to: a path on this server, or an absolute URL on one of the allowed origins (allowedOrigins); anything else returns to /",
+      },
+    },
     responses: {
       302: { description: "To the login service, with the login cookie set.", redirect: true, setsCookie: true },
       502: { description: "The login service can't be reached: an HTML page.", html: true },
@@ -269,8 +295,32 @@ const SERVER_ROUTES: readonly Route[] = [
     summary: "Ends the session, then sends the browser to the login service to end its session too.",
     tag: "browser",
     auth: "none",
-    responses: { 303: { description: "To the login service's logout, or to / without one; the session cookie is removed.", redirect: true, setsCookie: true } },
+    query: {
+      returnTo: {
+        type: "string",
+        description:
+          "An absolute URL on one of the allowed origins (allowedOrigins) to end up at: the login service's logout then returns to /auth/logged-out, which goes on to it. Anything else ends up at this server's /.",
+      },
+    },
+    responses: {
+      303: {
+        description: "To the login service's logout, or without one to returnTo or /; the session cookie is removed.",
+        redirect: true,
+        setsCookie: true,
+      },
+    },
     handler: logout,
+  },
+  {
+    method: "get",
+    path: LOGGED_OUT_PATH,
+    operationId: "loggedOut",
+    summary: "Where the login service's logout returns the browser to on its way to an app on another address: goes on to it.",
+    tag: "browser",
+    auth: "none",
+    query: { state: { type: "string", description: "The state this server gave the login service's logout; used once, within 10 minutes." } },
+    responses: { 303: { description: "To the app the logout came from, if its origin is still allowed; otherwise to /.", redirect: true } },
+    handler: loggedOut,
   },
   {
     method: "get",

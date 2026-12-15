@@ -4,6 +4,7 @@
 
 import { isAbsolute } from "node:path";
 import { BackupNoSpaceError, BackupsOffError, type Backups } from "../backups/backups.js";
+import { checkAllowedOrigins, originWarnings } from "../auth/origins.js";
 import { RestoreError } from "../backups/restore.js";
 import { compareSetNames } from "../backups/sets.js";
 import { checkIssuer } from "../oidc-discovery.js";
@@ -42,10 +43,16 @@ function invalid(key: string, problem: string, details: Record<string, unknown> 
 function asText(key: Exclude<SettingKey, "tls">, value: unknown): string {
   if (key === "maintenanceTimeZone" && value === null) return LOCAL_TIME_ZONE;
   if (key === "trustProxy" || key === "updateCheck") return value === true ? "yes" : "no";
+  if (key === "allowedOrigins") return (value as readonly string[]).join(" ");
   return String(value);
 }
 
-type Body = Omit<Settings, "tls"> & { readonly tls: TlsFiles | null; readonly allowPlainHttp?: boolean };
+type Body = Omit<Settings, "tls" | "allowedOrigins"> & {
+  readonly tls: TlsFiles | null;
+  /** Left out: kept as saved (an admin UI from before the setting). */
+  readonly allowedOrigins?: readonly string[];
+  readonly allowPlainHttp?: boolean;
+};
 
 /**
  * The settings in a request body, checked exactly as "config set" checks
@@ -58,6 +65,12 @@ async function checkedSettings(context: Context, body: Body): Promise<Settings> 
   const values: Record<string, unknown> = {};
   for (const key of SETTING_KEYS) {
     if (key === "tls") continue;
+    if (key === "allowedOrigins") {
+      const checked = checkAllowedOrigins(body.allowedOrigins ?? saved.allowedOrigins);
+      if (!checked.ok) throw invalid(key, checked.problem);
+      values[key] = checked.value;
+      continue;
+    }
     const checked = parseSettingText(key, asText(key, body[key]));
     if (!checked.ok) throw invalid(key, checked.problem);
     values[key] = checked.value;
@@ -88,7 +101,7 @@ async function checkedSettings(context: Context, body: Body): Promise<Settings> 
     }
   }
   const problems = settingsProblems(settings);
-  if (problems.length > 0) throw invalid("publicUrl", problems.join(" "));
+  if (problems.length > 0) throw invalid(problems.some((problem) => problem.startsWith("allowedOrigins")) ? "allowedOrigins" : "publicUrl", problems.join(" "));
   if (settings.oidcIssuer !== saved.oidcIssuer) {
     try {
       await checkIssuer(settings.oidcIssuer, context.services.admin.fetch);
@@ -106,6 +119,7 @@ function viewOf(context: Context) {
   return {
     saved: settingsContent(admin.saved),
     running: settingsContent(running),
+    allowedOriginWarnings: originWarnings(admin.saved.publicUrl, admin.saved.allowedOrigins),
     restartKeys: SETTING_KEYS.filter((key) => !isLiveSetting(key)),
     clientSecretSet: admin.clientSecretSet,
     clientSecretWaiting: admin.clientSecretWaiting,
@@ -168,7 +182,7 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
     path: "/api/v0/server/settings",
     operationId: "saveServerSettings",
     summary:
-      "Saves every setting but the client secret, checked as config set checks them. Server name, session lengths, maintenance and the update check take effect at once; the rest at the next restart.",
+      "Saves every setting but the client secret, checked as config set checks them. Server name, session lengths, maintenance, the update check, backups kept, the sync interval and the allowed origins take effect at once; the rest at the next restart. allowedOrigins may be left out to keep it as saved.",
     tag: "administration",
     auth: "serverAdmin",
     ifMatch: true,

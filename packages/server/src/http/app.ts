@@ -1,11 +1,14 @@
 // The HTTP application. Every route comes from the route table (routes.ts).
 //
-// In order, for every request: security headers and the request log; the
-// body (a body needs application/json, 415, and must fit the limit, 413);
-// the session from its cookie. Then, for a route: a session if it needs one
-// (401); Origin on anything but GET (403 BAD_ORIGIN); server admin if it
-// needs it (403); query and body against their schemas (400); If-Match if
-// it needs it (428). Then the handler. Paths outside the route table go to
+// In order, for every request: security headers and the request log; CORS
+// for apps on the allowed origins (cors.ts), which answers their preflights;
+// the body (a body needs application/json, 415, and must fit the limit,
+// 413); the session from its cookie. Then, for a route: a session if it
+// needs one (401, with details.reason "CROSS_SITE" when a listed app on
+// another site called without the cookie); Origin on anything but GET, this
+// server's own or, on the routes apps may call, a listed one (403
+// BAD_ORIGIN); server admin if it needs it (403); query and body against
+// their schemas (400); If-Match if it needs it (428). Then the handler. Paths outside the route table go to
 // the admin UI (static.ts), and what it doesn't answer is a JSON 404.
 //
 // The routes other servers call, under /api/v0/peer/, differ: they take
@@ -18,9 +21,10 @@ import { originAllowed, publicOrigin } from "../auth/checks.js";
 import { parseCookies, serializeCookie } from "../auth/cookies.js";
 import type { PersonEntry } from "../directory/directory.js";
 import { PeerError } from "../peers/peers.js";
+import { cors, CORS_ANSWER_HEADERS } from "./cors.js";
 import { ApiError } from "./errors.js";
 import { RETRY_AFTER } from "./schemas.js";
-import { allResponses, DIRECTORY_WRITES, expressPath, holdsWrites, isPeerPath, JOINING_ROUTES, type Context, type Reply, type Route, type Services } from "./route.js";
+import { allResponses, appsMayCall, DIRECTORY_WRITES, expressPath, holdsWrites, isPeerPath, JOINING_ROUTES, type Context, type Reply, type Route, type Services } from "./route.js";
 import { adminUiHandler, NOTHING_CSP, pageCsp, type AdminUi } from "./static.js";
 import { checkBody, checkQuery } from "./validate.js";
 
@@ -168,7 +172,13 @@ function parseIfMatch(value: string | undefined): string {
 
 function handlerFor(route: Route, services: Services, expectedOrigin: string, joining: boolean): RequestHandler {
   const peerRoute = isPeerPath(route.path);
+  const forApps = appsMayCall(route);
   return async (req, res) => {
+    const listed = forApps ? services.settings.allowedOrigins : [];
+    const origin = req.headers.origin;
+    if (!forApps) {
+      for (const header of CORS_ANSWER_HEADERS) res.removeHeader(header);
+    }
     const local = locals(res);
     if (joining && !JOINING_ROUTES.includes(route.operationId)) {
       throw new ApiError("JOINING", "This server is waiting to join a deployment");
@@ -186,10 +196,19 @@ function handlerFor(route: Route, services: Services, expectedOrigin: string, jo
       // A cookie that names no live session is removed.
       const cookies = local.sessionIds.length > 0 ? [serializeCookie(services.cookies.session, "", { path: "/", maxAge: 0, secure: services.secure })] : [];
       for (const cookie of cookies) res.append("Set-Cookie", cookie);
+      if (origin !== undefined && listed.includes(origin) && req.get("sec-fetch-site") === "cross-site") {
+        // The browser keeps the session cookie from an app on another site:
+        // logging in again would come back to the same answer.
+        throw new ApiError(
+          "UNAUTHENTICATED",
+          `The app on ${origin} is on another site than this server, so the browser doesn't send the sign-in cookie with its calls. Apps on other sites can't use this server's sign-in.`,
+          { reason: "CROSS_SITE" },
+        );
+      }
       throw new ApiError("UNAUTHENTICATED", "Log in first");
     }
-    if (route.method !== "get" && !peerRoute && !originAllowed({ origin: req.headers.origin, secFetchSite: req.get("sec-fetch-site") }, expectedOrigin)) {
-      throw new ApiError("BAD_ORIGIN", "The request must come from this server's own pages");
+    if (route.method !== "get" && !peerRoute && !originAllowed({ origin, secFetchSite: req.get("sec-fetch-site") }, expectedOrigin, listed)) {
+      throw new ApiError("BAD_ORIGIN", forApps ? "The request must come from this server's own pages, or from an app on an allowed origin" : "The request must come from this server's own pages");
     }
     if (route.auth === "serverAdmin" && local.person?.person.serverAdmin !== true) {
       throw new ApiError("ACCESS_DENIED", "Only server admins may do this", { reason: "serverAdmin" });
@@ -236,6 +255,7 @@ export function createApp(options: AppOptions): Express {
   app.set("query parser", "simple");
   app.use(securityHeaders);
   app.use(requestLog(services.log));
+  app.use(cors(options.routes, () => services.settings.allowedOrigins));
   app.use(jsonOnly);
   const peerJson = express.json({ limit: PEER_BODY_LIMIT_BYTES, strict: true, type: "application/json" });
   const json = express.json({ limit: BODY_LIMIT_BYTES, strict: true, type: "application/json" });

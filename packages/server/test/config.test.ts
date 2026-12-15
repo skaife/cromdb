@@ -59,6 +59,7 @@ describe("config", () => {
       "updateCheck = false",
       "backupKeep = 7",
       "syncIntervalSeconds = 60",
+      "allowedOrigins = []",
       "oidcClientSecret = (set)",
     ]);
   });
@@ -82,6 +83,20 @@ describe("config", () => {
     expect(bad.io.errors[0]).toContain("from 5 to");
     expectExit(await run(["config", "set", "nope", "1"]), 2);
     expectExit(await run(["config", "set", "serverName"]), 2);
+  });
+
+  it("sets the allowed origins as one list, with warnings", async () => {
+    const set = await run(["config", "set", "allowedOrigins", "http://localhost:5173, https://shop.example.com"]);
+    expectExit(set, 0);
+    expect(set.io.lines[0]).toBe('Set allowedOrigins = ["http://localhost:5173","https://shop.example.com"]. Restart the server for the change to take effect.');
+    expect(set.io.errors).toEqual([expect.stringMatching(/^Warning: https:\/\/shop\.example\.com is https while this server is plain http/)]);
+    expect((await run(["config", "get", "allowedOrigins"])).io.lines).toEqual(['["http://localhost:5173","https://shop.example.com"]']);
+    const own = await run(["config", "set", "allowedOrigins", "http://localhost:8080"]);
+    expectExit(own, 1);
+    expect(own.io.errors[0]).toContain("this server's own address");
+    expectExit(await run(["config", "set", "allowedOrigins", "*"]), 1);
+    expectExit(await run(["config", "set", "allowedOrigins", ""]), 0);
+    expect((await run(["config", "get", "allowedOrigins"])).io.lines).toEqual(["[]"]);
   });
 
   it("re-checks the provider when the issuer changes", async () => {

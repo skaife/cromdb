@@ -51,6 +51,60 @@ describe("returnTo", () => {
   });
 });
 
+describe("returnTo to an app on an allowed origin", () => {
+  const allowed = ["https://app.example.org", "http://localhost:5173"];
+
+  it("keeps an absolute URL on a listed origin, as given", () => {
+    for (const ok of ["https://app.example.org/", "https://app.example.org/notes?x=1#top", "http://localhost:5173/a/b", "https://app.example.org/%2F%2Fevil.example"]) {
+      expect(safeReturnTo(ok, allowed), ok).toBe(ok);
+    }
+  });
+
+  it("turns anything else into /", () => {
+    for (const bad of [
+      "https://app.example.org",
+      "https://app.example.org.evil.example/",
+      "https://evil.example/https://app.example.org/",
+      "https://app.example.org@evil.example/",
+      "https://user:pw@app.example.org/",
+      "https://user@app.example.org/",
+      "https://APP.example.org/",
+      "https://app.example.org:443/",
+      "https://app.example.org./",
+      "http://app.example.org/",
+      "https://app.example.org:8443/",
+      "http://localhost:5174/",
+      "https://app.example.org/\\evil",
+      "https://app.example.org/ x",
+      "https://app.example.org/\n",
+      " https://app.example.org/",
+      "javascript:alert(1)//https://app.example.org/",
+      "data:text/html,https://app.example.org/",
+      "//app.example.org/",
+    ]) {
+      expect(safeReturnTo(bad, allowed), JSON.stringify(bad)).toBe("/");
+    }
+    expect(safeReturnTo("https://app.example.org/", []), "nothing listed").toBe("/");
+  });
+
+  it("never gives a URL off the listed origins, whatever it is given", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.string(), fc.webUrl(), fc.string().map((s) => `https://app.example.org${s}`), fc.string().map((s) => `https://app.example.org/${s}`), fc.string().map((s) => `/${s}`)),
+        (value) => {
+          const result = safeReturnTo(value, allowed);
+          if (result.startsWith("/")) {
+            expect(new URL(result, "https://db.example.org").origin).toBe("https://db.example.org");
+          } else {
+            expect(result).toBe(value);
+            expect(allowed).toContain(new URL(result).origin);
+          }
+        },
+      ),
+    );
+  });
+});
+
 describe("the Origin check", () => {
   it("wants the public origin, or same-origin without Origin", () => {
     const expected = "https://db.example";
@@ -63,6 +117,16 @@ describe("the Origin check", () => {
     expect(originAllowed({ secFetchSite: "same-origin" }, expected)).toBe(true);
     expect(originAllowed({ secFetchSite: "same-site" }, expected)).toBe(false);
     expect(originAllowed({}, expected)).toBe(false);
+  });
+  it("also takes a listed origin, never a same-site request without Origin", () => {
+    const expected = "https://db.example.org";
+    const listed = ["https://app.example.org"];
+    expect(originAllowed({ origin: "https://app.example.org", secFetchSite: "same-site" }, expected, listed)).toBe(true);
+    expect(originAllowed({ origin: "https://db.example.org" }, expected, listed)).toBe(true);
+    expect(originAllowed({ origin: "https://blog.example.org", secFetchSite: "same-site" }, expected, listed)).toBe(false);
+    expect(originAllowed({ origin: "https://app.example.org" }, expected)).toBe(false);
+    expect(originAllowed({ secFetchSite: "same-site" }, expected, listed)).toBe(false);
+    expect(originAllowed({ origin: "null" }, expected, listed)).toBe(false);
   });
 });
 

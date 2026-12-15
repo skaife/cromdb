@@ -20,6 +20,7 @@ const SAVED: ServerSettings = {
   updateCheck: false,
   backupKeep: 7,
   syncIntervalSeconds: 60,
+  allowedOrigins: [],
 };
 
 const settings = fc.record({
@@ -38,6 +39,7 @@ const settings = fc.record({
   updateCheck: fc.boolean(),
   backupKeep: fc.integer({ min: 1, max: 365 }),
   syncIntervalSeconds: fc.integer({ min: 10, max: 3600 }),
+  allowedOrigins: fc.constantFrom<string[]>([], ["https://app.example.org"]),
 });
 
 describe("the server settings form", () => {

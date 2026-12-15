@@ -336,6 +336,7 @@ async function ask(io: Io, flags: SetupFlags): Promise<Answers> {
     updateCheck: false,
     backupKeep: DEFAULT_BACKUP_KEEP,
     syncIntervalSeconds: DEFAULT_SYNC_INTERVAL_SECONDS,
+    allowedOrigins: [],
   };
   const problems = settingsProblems(settings);
   if (problems.length > 0) {
