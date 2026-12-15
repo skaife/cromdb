@@ -27,8 +27,9 @@ is in the server's README under The admin UI
   (`npm run build` at the root). Set `CROMDB_SCREENS` to a folder to save a
   screenshot of each screen.
 - `npm run gen:api`: writes `src/api/schema.ts`, the API's types, from the
-  server's route table. Run it after changing a route; a test fails while
-  the file differs from what the route table gives.
+  server's route table, with the generator in `@cromdb/client`
+  (`packages/client/scripts`). Run it after changing a route; a test fails
+  while the file differs from what the route table gives.
 
 ## Browsers
 

@@ -36,9 +36,9 @@ jobs:
       # program test runs the build).
       - run: npm test
 
-  # Installs the packed package into a new project, as a user would get it.
-  # better-sqlite3 ships a different native binary for each OS, so this runs
-  # on all three.
+  # Installs the packed packages (the engine and the browser client) into new
+  # projects, as a user would get them. better-sqlite3 ships a different
+  # native binary for each OS, so this runs on all three.
   package:
     strategy:
       fail-fast: false
@@ -54,6 +54,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node packages/engine/scripts/check-package.mjs
+      - run: node packages/client/scripts/check-package.mjs
 
   # The demo in demo/: three replica processes syncing over HTTP. It uses the
   # built package through "cromdb", so it runs after the build.

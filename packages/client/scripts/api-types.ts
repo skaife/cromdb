@@ -1,6 +1,7 @@
-// Writes src/api/schema.ts from the server's openapi.json: a type for each
-// named schema, and for each API operation its method, path, inputs and
-// responses. Pure: the caller gets the document and writes the file.
+// Writes a schema.ts from the server's openapi.json: a type for each named
+// schema, and for each API operation its method, path, inputs and responses.
+// Pure: the caller gets the document and writes the file. The admin UI and
+// @cromdb/client each keep their own generated copy.
 //
 // It knows the JSON Schema keywords the server's schemas use, and throws on
 // any other, so a schema it can't express fails here instead of being typed
@@ -103,8 +104,17 @@ interface Parameter {
   readonly schema: Json;
 }
 
-/** The whole of src/api/schema.ts for an openapi.json. */
-export function generate(document: JsonObject): string {
+export interface GenerateOptions {
+  /** The command that writes the file again, named in its first lines. */
+  readonly command?: string;
+  /** Operations whose path starts with one of these are left out. */
+  readonly leaveOut?: readonly string[];
+}
+
+/** The whole of a schema.ts for an openapi.json. */
+export function generate(document: JsonObject, options: GenerateOptions = {}): string {
+  const command = options.command ?? "npm run gen:api -w @cromdb/admin-ui";
+  const leaveOut = options.leaveOut ?? [];
   const components = get(document, "components");
   const schemas = isObject(components) ? get(components, "schemas") : undefined;
   const paths = get(document, "paths");
@@ -112,7 +122,7 @@ export function generate(document: JsonObject): string {
 
   const out: string[] = [
     "// Generated from the server's openapi.json by scripts/gen-api.ts. Don't edit it:",
-    '// after changing the route table, run "npm run gen:api -w @cromdb/admin-ui".',
+    `// after changing the route table, run "${command}".`,
     "// A test fails while it differs from what the route table gives.",
     "",
     "export interface Schemas {",
@@ -124,7 +134,7 @@ export function generate(document: JsonObject): string {
 
   const operations: { id: string; method: string; path: string; ifMatch: boolean; text: string[] }[] = [];
   for (const path of Object.keys(paths)) {
-    if (!path.startsWith("/api/")) continue;
+    if (!path.startsWith("/api/") || leaveOut.some((prefix) => path.startsWith(prefix))) continue;
     const item = get(paths, path);
     if (!isObject(item)) continue;
     for (const method of Object.keys(item)) {
@@ -187,3 +197,6 @@ export function generate(document: JsonObject): string {
   out.push("}", "");
   return out.join("\n");
 }
+
+/** How @cromdb/client writes its src/schema.ts. */
+export const CLIENT_OPTIONS: GenerateOptions = { command: "npm run gen:api -w @cromdb/client", leaveOut: ["/api/v0/peer/"] };

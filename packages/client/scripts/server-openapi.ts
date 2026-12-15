@@ -1,6 +1,7 @@
-// The server's openapi.json, from its built route table. The admin UI doesn't
-// depend on the server package (the server depends on it, to serve it), so
-// this reaches the server's build in the repository directly.
+// The server's openapi.json, from its built route table. Neither the admin UI
+// nor @cromdb/client depends on the server package (the server depends on
+// the admin UI, to serve it), so this reaches the server's build in the
+// repository directly.
 
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
