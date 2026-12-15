@@ -7,6 +7,10 @@ export interface FakeDocument {
   version: string;
   content: Record<string, unknown>;
   createdAt: string;
+  readers?: string[];
+  writers?: string[];
+  fieldTypes?: Record<string, "datetime">;
+  parentId?: string;
 }
 
 export interface FakeConflict {
@@ -34,6 +38,9 @@ export class FakeServer {
   /** Answers given before the real one, in order (a 503, say): for any request, or only for path. */
   readonly interruptions: (Answer & { path?: string })[] = [];
   readonly requests: Request[] = [];
+  /** Whether the person may make documents (the database's access). */
+  canCreate = true;
+  private versions = 1;
   /** While set, every answer waits for it. */
   hold: Promise<void> | undefined;
 
@@ -71,20 +78,24 @@ export class FakeServer {
     return list;
   }
 
-  static error(status: number, code: string, headers?: Record<string, string>): Answer {
-    return { status, json: { error: { code, message: `${code} (fake)` } }, ...(headers === undefined ? {} : { headers }) };
+  static error(status: number, code: string, headers?: Record<string, string>, details?: Record<string, unknown>): Answer {
+    return {
+      status,
+      json: { error: { code, message: `${code} (fake)`, ...(details === undefined ? {} : { details }) } },
+      ...(headers === undefined ? {} : { headers }),
+    };
   }
 
   private documentJson(document: FakeDocument) {
     return {
       id: document.id,
-      parentId: document.id,
+      parentId: document.parentId ?? document.id,
       version: document.version,
       deleted: false,
       content: document.content,
-      fieldTypes: {},
-      readers: ["*"],
-      writers: ["*"],
+      fieldTypes: document.fieldTypes ?? {},
+      readers: document.readers ?? ["*"],
+      writers: document.writers ?? ["*"],
       createdAt: document.createdAt,
       createdBy: "alice",
       updatedAt: document.createdAt,
@@ -140,6 +151,67 @@ export class FakeServer {
       this.conflicts.delete(id);
       return { status: 200, json: { editedThroughConflict: false } };
     }
+    const database = /^\/api\/v0\/databases\/([^/]+)$/.exec(request.path);
+    if (database !== null) {
+      const databaseId = decodeURIComponent(database[1] ?? "");
+      if (!this.databases.has(databaseId)) return FakeServer.error(404, "NOT_FOUND");
+      return { status: 200, json: { databaseId, name: databaseId, access: { visible: true, read: true, write: true, create: this.canCreate, admin: false } } };
+    }
+    const documents = /^\/api\/v0\/databases\/([^/]+)\/documents(?:\/([^/]+))?$/.exec(request.path);
+    if (documents !== null) {
+      const list = this.databases.get(decodeURIComponent(documents[1] ?? ""));
+      if (list === undefined) return FakeServer.error(404, "NOT_FOUND");
+      const body = request.body as { content: Record<string, unknown>; fieldTypes?: Record<string, "datetime">; readers?: string[]; writers?: string[]; parentId?: string };
+      if (documents[2] === undefined) {
+        if (request.method !== "POST") return FakeServer.error(404, "NOT_FOUND");
+        if (!this.canCreate) return FakeServer.error(403, "ACCESS_DENIED");
+        // As the server: a parent that isn't there (or can't be read) is refused.
+        if (body.parentId !== undefined && !list.some((candidate) => candidate.id === body.parentId)) {
+          return FakeServer.error(400, "INVALID_INPUT", undefined, { path: "/parentId" });
+        }
+        const made: FakeDocument = {
+          id: `new${list.length}`,
+          version: this.nextVersion(),
+          content: body.content,
+          createdAt: new Date(0).toISOString(),
+          ...(body.fieldTypes === undefined ? {} : { fieldTypes: body.fieldTypes }),
+          ...(body.readers === undefined ? {} : { readers: body.readers }),
+          ...(body.writers === undefined ? {} : { writers: body.writers }),
+          ...(body.parentId === undefined ? {} : { parentId: body.parentId }),
+        };
+        list.push(made);
+        return { status: 201, json: this.documentJson(made), headers: { etag: `"${made.version}"` } };
+      }
+      const id = decodeURIComponent(documents[2]);
+      const index = list.findIndex((candidate) => candidate.id === id);
+      const document = list[index];
+      if (document === undefined) return FakeServer.error(404, "NOT_FOUND");
+      if (request.method === "GET") return { status: 200, json: this.documentJson(document), headers: { etag: `"${document.version}"` } };
+      if (request.ifMatch !== document.version) return FakeServer.error(412, "STALE_VERSION");
+      if (request.method === "DELETE") {
+        list.splice(index, 1);
+        return { status: 200, json: { editedThroughConflict: false } };
+      }
+      this.saveDocument(document, body.content, { ...(body.fieldTypes === undefined ? {} : { fieldTypes: body.fieldTypes }), ...(body.readers === undefined ? {} : { readers: body.readers }), ...(body.writers === undefined ? {} : { writers: body.writers }) });
+      return { status: 200, json: { document: this.documentJson(document), editedThroughConflict: false }, headers: { etag: `"${document.version}"` } };
+    }
     return FakeServer.error(404, "NOT_FOUND");
+  }
+
+  private nextVersion(): string {
+    this.versions++;
+    return `v${this.versions}`;
+  }
+
+  /** Saves a document as someone would, with a new version. */
+  saveDocument(document: FakeDocument, content: Record<string, unknown>, more: Partial<Pick<FakeDocument, "readers" | "writers" | "fieldTypes">> = {}): void {
+    document.content = content;
+    document.version = this.nextVersion();
+    Object.assign(document, more);
+  }
+
+  /** A document by database and ID. */
+  document(db: string, id: string): FakeDocument | undefined {
+    return this.databases.get(db)?.find((candidate) => candidate.id === id);
   }
 }

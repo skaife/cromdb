@@ -1,0 +1,541 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ref, watch } from "vue";
+import { useDocument, useNewDocument, type DocumentOptions } from "../src/index.js";
+import { FakeServer } from "./fake-server.js";
+import { mount, mountAll, settle } from "./mount.js";
+
+interface Address {
+  city: string;
+  zip: string;
+  notes?: string;
+  due?: Date;
+}
+
+const ZIPS: Record<string, string> = { Oslo: "0150", Bergen: "5003", Tromsø: "9008" };
+
+function serverWithAddress(): FakeServer {
+  const server = new FakeServer();
+  server.databases.set("db1", [{ id: "a1", version: "v1", content: { city: "Oslo", zip: "0150", notes: "first" }, createdAt: new Date(0).toISOString() }]);
+  return server;
+}
+
+/** A form: useDocument, and the zip computed from the city as an app would, by a watch on the draft. */
+function addressForm(options: DocumentOptions = { computed: ["/zip"] }) {
+  const edited = useDocument<Address>("db1", "a1", options);
+  watch(
+    () => edited.draft.value?.city,
+    (city) => {
+      if (edited.draft.value !== null && city !== undefined) edited.draft.value.zip = ZIPS[city] ?? "";
+    },
+  );
+  return edited;
+}
+
+/** Bob saves the document on the server. */
+function bobSaves(server: FakeServer, content: Record<string, unknown>, more: { readers?: string[] } = {}): void {
+  const document = server.document("db1", "a1");
+  if (document === undefined) throw new Error("no a1");
+  server.saveDocument(document, content, more);
+}
+
+const puts = (server: FakeServer) => server.requests.filter((request) => request.method === "PUT");
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("useDocument: the draft", () => {
+  it("is a copy: edits change only the draft until save()", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    expect(result.draft.value).toEqual({ city: "Oslo", zip: "0150", notes: "first" });
+    expect(result.dirty.value).toBe(false);
+    result.draft.value!.city = "Bergen";
+    await settle();
+    expect(result.draft.value?.zip).toBe("5003");
+    expect(result.document.value?.content.city).toBe("Oslo");
+    expect(result.dirty.value).toBe(true);
+    expect(result.unsavedWork.value).toBe(true);
+    expect(await result.save()).toBe(true);
+    expect(puts(server)[0]).toMatchObject({ ifMatch: "v1", body: { content: { city: "Bergen", zip: "5003", notes: "first" } } });
+    expect(result.document.value?.version).toBe("v2");
+    expect(result.dirty.value).toBe(false);
+    expect(server.document("db1", "a1")?.content.city).toBe("Bergen");
+  });
+
+  it("keeps what was typed while a save was on its way", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.notes = "second";
+    let release = () => undefined as void;
+    server.hold = new Promise((resolve) => (release = resolve));
+    const saving = result.save();
+    expect(result.saving.value).toBe(true);
+    result.draft.value!.notes = "third";
+    server.hold = undefined;
+    release();
+    expect(await saving).toBe(true);
+    expect(result.document.value?.content.notes).toBe("second");
+    expect(result.draft.value?.notes).toBe("third");
+    expect(result.dirty.value).toBe(true);
+  });
+
+  it("saves readers and writers, and Dates as datetimes", async () => {
+    const { result, server } = mount(() => useDocument<Address>("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    result.readers.value = ["alice"];
+    result.draft.value!.due = new Date("2026-12-24T09:00:00.000Z");
+    expect(await result.save()).toBe(true);
+    expect(puts(server)[0]?.body).toMatchObject({ readers: ["alice"], fieldTypes: { "/due": "datetime" }, content: { due: "2026-12-24T09:00:00.000Z" } });
+    expect(result.draft.value?.due).toBeInstanceOf(Date);
+    expect(result.dirty.value).toBe(false);
+  });
+
+  it("discard() puts the draft back; reload() loads it again", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.notes = "x";
+    result.discard();
+    expect(result.draft.value?.notes).toBe("first");
+    bobSaves(server, { city: "Tromsø", zip: "9008" });
+    result.draft.value!.notes = "y";
+    await result.reload();
+    expect(result.draft.value).toEqual({ city: "Tromsø", zip: "9008" });
+    expect(result.dirty.value).toBe(false);
+  });
+
+  it("remove() deletes the version loaded; refused when someone saved meanwhile", async () => {
+    const first = mount(() => useDocument("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    bobSaves(first.server, { city: "Bergen" });
+    expect(await first.result.remove()).toBe(false);
+    expect(first.result.error.value).toMatchObject({ code: "STALE_VERSION" });
+    expect(first.result.changedElsewhere.value).toBe("changed");
+    await first.result.reload();
+    expect(await first.result.remove()).toBe(true);
+    expect(first.server.document("db1", "a1")).toBeUndefined();
+    expect(first.result.document.value).toBeNull();
+  });
+
+  it("says NOT_FOUND for a document that isn't there", async () => {
+    const { result } = mount(() => useDocument("db1", "nope"), { server: serverWithAddress() });
+    await settle();
+    expect(result.error.value).toMatchObject({ code: "NOT_FOUND" });
+    expect(result.draft.value).toBeNull();
+    expect(await result.save()).toBe(false);
+  });
+
+  it("keeps the draft and starts nothing when the session has ended (401)", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.notes = "unsaved";
+    server.person = null;
+    expect(await result.save()).toBe(false);
+    expect(result.error.value).toMatchObject({ status: 401 });
+    expect(result.stale.value).toBeNull();
+    expect(result.draft.value?.notes).toBe("unsaved");
+  });
+});
+
+describe("useDocument: one state per document in an app", () => {
+  it("shares the draft between components, and keeps it while any of them is shown", async () => {
+    const server = serverWithAddress();
+    const { results, shown } = mountAll([() => useDocument<Address>("db1", "a1"), () => useDocument<Address>("db1", "a1")], { server });
+    await settle();
+    expect(server.requests.filter((request) => request.path.endsWith("/documents/a1"))).toHaveLength(1);
+    results[0]!.draft.value!.notes = "shared";
+    expect(results[1]?.draft.value?.notes).toBe("shared");
+    shown.value = [false, true];
+    await settle();
+    expect(results[1]?.draft.value?.notes).toBe("shared");
+    shown.value = [false, false];
+    await settle();
+    shown.value = [true, false];
+    await settle();
+    // Nothing held it any more: a fresh load, the edit gone.
+    expect(results[0]?.draft.value?.notes).toBe("first");
+    expect(server.requests.filter((request) => request.method === "GET" && request.path.endsWith("/documents/a1"))).toHaveLength(2);
+  });
+
+  it("follows the document ID", async () => {
+    const server = serverWithAddress();
+    server.addDocuments("db1", 1);
+    const id = ref<string | null>("a1");
+    const { result } = mount(() => useDocument<Record<string, unknown>>("db1", id), { server });
+    await settle();
+    expect(result.draft.value?.["city"]).toBe("Oslo");
+    id.value = "d1";
+    await settle();
+    expect(result.draft.value?.["n"]).toBe(1);
+    id.value = null;
+    await settle();
+    expect(result.draft.value).toBeNull();
+    expect(await result.save()).toBe(false);
+  });
+});
+
+describe("useDocument: someone else saved first", () => {
+  it("loads theirs into the draft and keeps mine and base read-only, with the changes", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.city = "Bergen";
+    result.draft.value!.notes = "mine";
+    await settle();
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "bob's" });
+    expect(await result.save()).toBe(false);
+    const stale = result.stale.value!;
+    expect(stale.reason).toBe("changed");
+    expect(stale.mine.content).toEqual({ city: "Bergen", zip: "5003", notes: "mine" });
+    expect(stale.base?.content).toEqual({ city: "Oslo", zip: "0150", notes: "first" });
+    expect(stale.theirs?.version).toBe("v2");
+    expect(result.draft.value).toEqual({ city: "Oslo", zip: "0150", notes: "bob's" });
+    expect(result.document.value?.version).toBe("v2");
+    expect(stale.changes.map((change) => [change.field, change.edited, change.mine, change.theirs])).toEqual([
+      ["/city", true, "Bergen", "Oslo"],
+      ["/notes", true, "mine", "bob's"],
+      ["/zip", false, "5003", "0150"],
+    ]);
+    expect(stale.pending.map((change) => change.field)).toEqual(["/city", "/notes"]);
+    expect(result.dirty.value).toBe(false);
+    expect(result.unsavedWork.value).toBe(true);
+    expect(result.error.value).toBeNull();
+  });
+
+  it("restore() puts mine back as typing would, so computed fields recalculate", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.city = "Bergen";
+    await settle();
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "bob's" });
+    await result.save();
+    result.restore("/city");
+    await settle();
+    expect(result.draft.value).toEqual({ city: "Bergen", zip: "5003", notes: "bob's" });
+    expect(result.stale.value?.changes.find((change) => change.field === "/city")?.restored).toBe(true);
+    expect(result.stale.value?.pending).toEqual([]);
+    expect(await result.save()).toBe(true);
+    expect(result.stale.value).toBeNull();
+    expect(server.document("db1", "a1")?.content).toEqual({ city: "Bergen", zip: "5003", notes: "bob's" });
+  });
+
+  it("restores a field mine removed by removing it, and readers as a list", async () => {
+    const { result, server } = mount(() => useDocument<Address>("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    delete result.draft.value!.notes;
+    result.readers.value = ["alice"];
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "bob's" }, { readers: ["bob"] });
+    await result.save();
+    const changes = result.stale.value!.changes;
+    expect(changes.map((change) => [change.field, change.presence])).toEqual([
+      ["readers", "both"],
+      ["/notes", "theirsOnly"],
+    ]);
+    result.restore("/notes");
+    result.restore("readers");
+    expect(result.draft.value).toEqual({ city: "Oslo", zip: "0150" });
+    expect(result.readers.value).toEqual(["alice"]);
+  });
+
+  it("restoring a field theirs doesn't have adds it so watches see it", async () => {
+    const { result, server } = mount(() => useDocument<Address>("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    const seen: (string | undefined)[] = [];
+    watch(
+      () => result.draft.value?.notes,
+      (notes) => seen.push(notes),
+    );
+    result.draft.value!.notes = "mine";
+    await settle();
+    bobSaves(server, { city: "Oslo", zip: "0150" });
+    await result.save();
+    await settle();
+    expect(result.stale.value?.changes.map((change) => [change.field, change.presence])).toEqual([["/notes", "mineOnly"]]);
+    result.restore("/notes");
+    await settle();
+    expect(result.draft.value?.notes).toBe("mine");
+    expect(seen).toEqual(["mine", undefined, "mine"]);
+  });
+
+  it("counts only marked fields once the app marks any, and never restores a noRestore field", async () => {
+    const { result, server } = mount(() => addressForm({ noRestore: ["/notes"] }), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.city = "Bergen";
+    result.markEdited("/city");
+    result.draft.value!.notes = "mine";
+    await settle();
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "bob's" });
+    await result.save();
+    const changes = result.stale.value!.changes;
+    expect(changes.map((change) => [change.field, change.edited, change.restorable])).toEqual([
+      ["/city", true, true],
+      ["/notes", false, false],
+      ["/zip", false, true],
+    ]);
+    expect(() => result.restore("/notes")).toThrow("/notes can't be restored");
+    expect(() => result.restore("/nothing")).toThrow("isn't among the changed fields");
+  });
+
+  it("without computed or marks, flags every changed field", async () => {
+    const { result, server } = mount(() => addressForm({}), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.city = "Bergen";
+    await settle();
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "bob's" });
+    await result.save();
+    expect(result.stale.value?.pending.map((change) => change.field)).toEqual(["/city", "/zip"]);
+  });
+
+  it("on a second 412, mine is the draft at that moment and base the theirs it started from", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.city = "Bergen";
+    await settle();
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "bob's" });
+    await result.save();
+    result.restore("/city");
+    await settle();
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "carol's" });
+    expect(await result.save()).toBe(false);
+    const stale = result.stale.value!;
+    expect(stale.mine.content).toEqual({ city: "Bergen", zip: "5003", notes: "bob's" });
+    expect(stale.base?.content).toEqual({ city: "Oslo", zip: "0150", notes: "bob's" });
+    expect(stale.theirs?.content).toEqual({ city: "Oslo", zip: "0150", notes: "carol's" });
+    // The restored city counts as the person's, the zip the app computed doesn't.
+    expect(stale.changes.map((change) => [change.field, change.edited, change.restored])).toEqual([
+      ["/city", true, false],
+      ["/zip", false, false],
+    ]);
+  });
+
+  it("dismiss() ends the state without changing the draft", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.notes = "mine";
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "bob's" });
+    await result.save();
+    result.dismiss();
+    expect(result.stale.value).toBeNull();
+    expect(result.draft.value?.notes).toBe("bob's");
+    expect(result.unsavedWork.value).toBe(false);
+  });
+});
+
+describe("useDocument: the document went", () => {
+  it("keeps mine in the draft, refuses to save it under the old ID, and saves it as a new document", async () => {
+    const { result, server } = mount(() => useDocument<Address>("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.notes = "mine";
+    server.databases.set("db1", []);
+    expect(await result.save()).toBe(false);
+    await settle();
+    const stale = result.stale.value!;
+    expect(stale.reason).toBe("gone");
+    expect(stale.mine.content.notes).toBe("mine");
+    expect(stale.canSaveAsNew).toBe(true);
+    expect(result.draft.value?.notes).toBe("mine");
+    expect(result.changedElsewhere.value).toBe("gone");
+    expect(result.unsavedWork.value).toBe(true);
+    expect(await result.save()).toBe(false);
+    expect(result.error.value).toMatchObject({ code: "GONE" });
+    expect(puts(server)).toHaveLength(1);
+    const created = await result.saveAsNew();
+    expect(created?.id).toBe("new0");
+    expect(created?.content).toEqual({ city: "Oslo", zip: "0150", notes: "mine" });
+    expect(server.requests.at(-1)).toMatchObject({ method: "POST", path: "/api/v0/databases/db1/documents" });
+    expect(result.stale.value).toBeNull();
+  });
+
+  it("saves as new under the old document's parent by default, another one when asked, or top-level with null", async () => {
+    for (const [choice, expected] of [
+      [undefined, "p0"],
+      [{ parentId: "p1" }, "p1"],
+      [{ parentId: null }, undefined],
+    ] as const) {
+      const server = serverWithAddress();
+      const list = server.databases.get("db1")!;
+      list.push({ id: "p0", version: "v1", content: {}, createdAt: "" }, { id: "p1", version: "v1", content: {}, createdAt: "" });
+      list[0]!.parentId = "p0";
+      const { result } = mount(() => useDocument<Address>("db1", "a1"), { server });
+      await settle();
+      list.splice(0, 1);
+      await result.save();
+      await settle();
+      const created = await result.saveAsNew(choice);
+      expect(created).not.toBeNull();
+      expect((server.requests.at(-1)?.body as { parentId?: string }).parentId).toBe(expected);
+      expect(created?.parentId).toBe(expected ?? created?.id);
+    }
+  });
+
+  it("sends no parent for a document that was top-level", async () => {
+    const { result, server } = mount(() => useDocument<Address>("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    server.databases.set("db1", []);
+    await result.save();
+    await settle();
+    await result.saveAsNew();
+    expect(server.requests.at(-1)?.body).not.toHaveProperty("parentId");
+  });
+
+  it("keeps the draft when the parent is gone too, and saves top-level when asked", async () => {
+    const server = serverWithAddress();
+    const list = server.databases.get("db1")!;
+    list.push({ id: "p0", version: "v1", content: {}, createdAt: "" });
+    list[0]!.parentId = "p0";
+    const { result } = mount(() => useDocument<Address>("db1", "a1"), { server });
+    await settle();
+    result.draft.value!.notes = "mine";
+    server.databases.set("db1", []);
+    await result.save();
+    await settle();
+    expect(await result.saveAsNew()).toBeNull();
+    expect(result.error.value).toMatchObject({ code: "PARENT_GONE", status: 400, details: { path: "/parentId", parentId: "p0" } });
+    expect(result.error.value?.cause).toMatchObject({ code: "INVALID_INPUT", details: { path: "/parentId" } });
+    expect(result.stale.value?.reason).toBe("gone");
+    expect(result.draft.value?.notes).toBe("mine");
+    const created = await result.saveAsNew({ parentId: null });
+    expect(created?.content.notes).toBe("mine");
+  });
+
+  it("says PARENT_GONE for a chosen parent too, and only for the parent", async () => {
+    const server = serverWithAddress();
+    const { result } = mount(() => useDocument<Address>("db1", "a1"), { server });
+    await settle();
+    server.databases.set("db1", []);
+    await result.save();
+    await settle();
+    expect(await result.saveAsNew({ parentId: "nope" })).toBeNull();
+    expect(result.error.value).toMatchObject({ code: "PARENT_GONE", details: { parentId: "nope" } });
+    server.interruptions.push(FakeServer.error(400, "INVALID_INPUT", undefined, { path: "/content/zip" }));
+    expect(await result.saveAsNew({ parentId: "nope" })).toBeNull();
+    expect(result.error.value).toMatchObject({ code: "INVALID_INPUT", details: { path: "/content/zip" } });
+    expect(result.stale.value?.reason).toBe("gone");
+  });
+
+  it("says when the person may not make documents", async () => {
+    const server = serverWithAddress();
+    server.canCreate = false;
+    const { result } = mount(() => useDocument<Address>("db1", "a1"), { server });
+    await settle();
+    server.databases.set("db1", []);
+    await result.save();
+    await settle();
+    expect(result.stale.value?.canSaveAsNew).toBe(false);
+    expect(await result.saveAsNew()).toBeNull();
+    expect(result.error.value).toMatchObject({ code: "ACCESS_DENIED" });
+  });
+
+  it("is found after a 412 too, when theirs can no longer be read", async () => {
+    const { result, server } = mount(() => useDocument<Address>("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.notes = "mine";
+    server.interruptions.push({ ...FakeServer.error(412, "STALE_VERSION"), path: "/api/v0/databases/db1/documents/a1" });
+    const saving = result.save();
+    server.databases.set("db1", []);
+    expect(await saving).toBe(false);
+    expect(result.stale.value?.reason).toBe("gone");
+    expect(result.draft.value?.notes).toBe("mine");
+  });
+});
+
+describe("useDocument: changed elsewhere", () => {
+  it("checks every 60 s while open and flags a newer version, never touching the draft", async () => {
+    vi.useFakeTimers();
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.notes = "mine";
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "bob's" });
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(result.changedElsewhere.value).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(result.changedElsewhere.value).toBe("changed");
+    expect(result.draft.value?.notes).toBe("mine");
+    expect(result.document.value?.version).toBe("v1");
+    server.databases.set("db1", []);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(result.changedElsewhere.value).toBe("gone");
+  });
+
+  it("checks when the tab comes back, and updates inConflict from what it reads", async () => {
+    const { result, server } = mount(() => useDocument("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    server.conflicts.set("a1", { version: "c1", versionIds: ["a1", "a1-x"] });
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(result.inConflict.value).toBe(true);
+    expect(result.changedElsewhere.value).toBe(false);
+  });
+
+  it("can be slower, or off, and skips while the tab is hidden", async () => {
+    vi.useFakeTimers();
+    const off = mount(() => useDocument("db1", "a1", { checkEvery: false, checkOnFocus: false }), { server: serverWithAddress() });
+    await settle();
+    await vi.advanceTimersByTimeAsync(600_000);
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    // The first load only.
+    expect(off.server.requests.filter((request) => request.path.endsWith("/documents/a1"))).toHaveLength(1);
+    const hidden = mount(() => useDocument("db1", "a1", { checkEvery: 10 }), { server: serverWithAddress() });
+    await settle();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(hidden.server.requests.filter((request) => request.path.endsWith("/documents/a1"))).toHaveLength(1);
+    visibility.mockRestore();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(hidden.server.requests.filter((request) => request.path.endsWith("/documents/a1"))).toHaveLength(2);
+  });
+
+  it("with reloadWhenClean, loads a newer version into a draft with no changes, and only then", async () => {
+    vi.useFakeTimers();
+    const { result, server } = mount(() => useDocument<Address>("db1", "a1", { reloadWhenClean: true }), { server: serverWithAddress() });
+    await settle();
+    bobSaves(server, { city: "Bergen", zip: "5003" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(result.changedElsewhere.value).toBe(false);
+    expect(result.draft.value).toEqual({ city: "Bergen", zip: "5003" });
+    result.draft.value!.notes = "mine";
+    bobSaves(server, { city: "Tromsø", zip: "9008" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(result.changedElsewhere.value).toBe("changed");
+    expect(result.draft.value?.city).toBe("Bergen");
+  });
+
+  it("stops checking when nothing holds the document", async () => {
+    vi.useFakeTimers();
+    const { server, shown } = mount(() => useDocument("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    shown.value = [false];
+    await settle();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(server.requests.filter((request) => request.path.endsWith("/documents/a1"))).toHaveLength(1);
+  });
+});
+
+describe("useNewDocument", () => {
+  it("makes the document from the draft, with parent, readers and writers", async () => {
+    const { result, server } = mount(() => useNewDocument<Address>("db1", { parentId: "a1", initial: () => ({ city: "", zip: "" }), readers: ["alice"] }), {
+      server: serverWithAddress(),
+    });
+    expect(result.dirty.value).toBe(false);
+    result.draft.value.city = "Oslo";
+    expect(result.dirty.value).toBe(true);
+    const created = await result.save();
+    expect(created?.content.city).toBe("Oslo");
+    expect(server.requests.at(-1)?.body).toMatchObject({ content: { city: "Oslo", zip: "" }, readers: ["alice"], parentId: "a1" });
+    expect(result.created.value?.id).toBe(created?.id);
+    expect(result.draft.value).toEqual({ city: "", zip: "" });
+  });
+
+  it("keeps the draft and says why when refused; discard() starts again", async () => {
+    const server = serverWithAddress();
+    server.canCreate = false;
+    const { result } = mount(() => useNewDocument<Address>("db1"), { server });
+    result.draft.value.city = "Oslo";
+    expect(await result.save()).toBeNull();
+    expect(result.error.value).toMatchObject({ code: "ACCESS_DENIED" });
+    expect(result.draft.value.city).toBe("Oslo");
+    result.discard();
+    expect(result.draft.value).toEqual({});
+    expect(result.error.value).toBeNull();
+  });
+});

@@ -15,3 +15,10 @@ The first version, in progress.
 - `useFind()`: lists in pages, refreshed when the app asks, or on focus or
   a timer when asked to.
 - `useConflict()`: reading and resolving a document's conflict.
+- `useDocument()`: a draft (working copy) saved on request; when someone
+  else saved first, theirs in the draft and mine and base kept, with the
+  changed fields and `restore()`; a document gone saved as a new one,
+  under the old one's parent unless told otherwise (error `PARENT_GONE`
+  when that parent is gone too); a background check for changes elsewhere. One state per document in an
+  app.
+- `useNewDocument()`: a draft for a new document.

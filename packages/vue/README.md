@@ -4,12 +4,13 @@
 >
 > What works: Vue 3 composables for an app that uses a CromDB Server: the
 > person signed in and a session that ends, the databases, people's names,
-> lists of documents in pages, and resolving a document's conflict. They
-> run on [`@cromdb/client`](../client/README.md).
+> lists of documents in pages, editing and making documents (with the case
+> where someone else saved first), and resolving a document's conflict.
+> They run on [`@cromdb/client`](../client/README.md).
 >
-> Not yet: editing a document (`useDocument`, `useNewDocument`, with
-> unsaved work kept across a refresh) is planned next, then components.
-> Server-side rendering (Nuxt) isn't supported.
+> Not yet: keeping unsaved work across a refresh and warning before
+> leaving a page with it (planned next), then components. Server-side
+> rendering (Nuxt) isn't supported.
 >
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
@@ -91,6 +92,109 @@ view) or `refreshEvery: seconds` (while the tab is in view) say otherwise.
 A refresh keeps the page, the filter and `selected`, a `Set` of IDs the app
 manages. A different database or filter goes back to page 1 and clears
 `selected`; an equal filter is the same filter. Also `loading` and `error`.
+
+## useDocument(databaseId, documentId, options?)
+
+```ts
+const { draft, save, dirty, stale, restore, changedElsewhere, unsavedWork } =
+  useDocument<Address>("addresses", () => props.id, { computed: ["/zip"] });
+
+// The zip follows the city: a watch on the draft, as for any computed field.
+watch(() => draft.value?.city, (city) => {
+  if (draft.value !== null && city !== undefined) draft.value.zip = zipFor(city);
+});
+```
+
+```html
+<input v-if="draft" v-model="draft.city" />
+<button :disabled="!dirty" @click="save">Save</button>
+```
+
+`draft` is the working copy of the document's content, and `readers` and
+`writers` of its lists: edits change only them until `save()`. `document`
+is the document as last loaded or saved; `dirty` says whether the draft
+differs from it. `discard()` puts the draft back, `reload()` loads the
+document again, `remove()` deletes it. Also `loading`, `saving`, `error`,
+`access` and `inConflict` (a conflict between servers; see `useConflict`).
+
+The same document used in several components of an app has one state, so
+a form and its parts see the same draft. The first user's options for the
+background check count; `computed` and `noRestore` of every user count.
+
+Fields are named by JSON Pointer into content (`"/city"`,
+`"/address/city"`), plus `"readers"` and `"writers"`. A list, a `Date` or
+a single value is one field; objects are compared field by field.
+
+### Someone else saved first
+
+When the document was saved by someone else after it was loaded, `save()`
+returns false, their version (theirs) is loaded into the draft, and
+`stale` holds:
+
+- `mine`: the person's unsaved version, read-only, and `base`, the version
+  they started from;
+- `theirs`: the version now in the draft;
+- `changes`: each field the person changed, with its `base`, `mine` and
+  `theirs` values, where it is (`presence`: `both`, `mineOnly`,
+  `theirsOnly`, or `baseOnly` when neither has it now), and whether theirs
+  already has the person's value (`sameAsTheirs`);
+- `pending`: the changes still to look at.
+
+The person puts their value back field by field with `restore(field)`.
+Nothing is merged for them, and there is no "restore all": fields depend
+on each other, and only a person can judge. `restore()` changes the draft
+as typing would, so the app's watches run and computed fields follow.
+`mine` is there for apps that want to merge in their own code. Saving
+again ends the state; if someone saved yet again, the draft at that moment
+becomes the new `mine`. `discard()` or `dismiss()` also end it.
+
+Only fields the person changed themselves count in `pending`, not fields
+the app computed from them. The composable can't tell those apart alone:
+list the computed fields in `computed`, or call `markEdited(field)` when
+the person types in a field (then only marked fields count). Fields
+listed in `noRestore` can't be put back. Every changed field is in
+`changes` either way, with `edited` saying whether it counts, for custom
+code.
+
+If the document was deleted, or the person can no longer read it,
+`stale.reason` is `gone`: the draft keeps the person's version, `save()`
+refuses (error `GONE`), and `saveAsNew()` makes a new document of it
+when `stale.canSaveAsNew` is true. The new document goes under the old
+one's parent (none if it was top-level); `saveAsNew({ parentId })` chooses
+another, and `saveAsNew({ parentId: null })` makes it top-level. If the
+parent can't be read either, the error is `PARENT_GONE` (the server's
+error is its `cause`) and the draft stays. What happens then is the app's
+choice: ask the person, or save top-level or under another parent by its
+own rules:
+
+```ts
+if (error.value?.code === "PARENT_GONE") await saveAsNew({ parentId: null });
+```
+
+A deleted document is never brought back under its old ID.
+
+`unsavedWork` is true while the draft has changes, or `stale` has changes
+still to look at: what a router's leave guard needs.
+
+### Changed elsewhere
+
+While a document is open, its version is checked every 60 seconds while
+the tab is in view (`checkEvery`, seconds, or false), and when the tab
+comes back (`checkOnFocus`, default true). `changedElsewhere` turns to
+`changed` or `gone`; the draft isn't touched. With `reloadWhenClean:
+true`, a newer version is loaded when the draft has no changes.
+
+## useNewDocument(databaseId, options?)
+
+```ts
+const { draft, save, dirty, created } = useNewDocument<Address>("addresses", {
+  initial: () => ({ city: "", zip: "" }),
+});
+```
+
+A draft for a document not made yet. `save()` makes it (with `parentId`,
+`readers` and `writers` from the options) and returns it, or null with
+`error` when refused; the draft then starts again.
 
 ## useConflict(databaseId, documentId)
 
