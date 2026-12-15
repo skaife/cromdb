@@ -1,7 +1,7 @@
 {
   "name": "cromdb-repo",
   "private": true,
-  "description": "The CromDB repository. The engine is in packages/engine and is published as cromdb. The driver packages in packages/driver and packages/driver-level-4, the browser client in packages/client, the server in packages/server and its admin UI in packages/admin-ui, are private.",
+  "description": "The CromDB repository. The engine is in packages/engine and is published as cromdb. The driver packages in packages/driver and packages/driver-level-4, the browser client in packages/client and its Vue composables in packages/vue, the server in packages/server and its admin UI in packages/admin-ui, are private.",
   "license": "MIT",
   "type": "module",
   "workspaces": [
@@ -9,6 +9,7 @@
     "packages/driver",
     "packages/driver-level-4",
     "packages/client",
+    "packages/vue",
     "packages/admin-ui",
     "packages/server"
   ],
@@ -16,9 +17,9 @@
     "node": ">=24.13.1"
   },
   "scripts": {
-    "build": "npm run build -w cromdb -w @cromdb/driver -w @cromdb/driver-level-4 -w @cromdb/client -w @cromdb/admin-ui -w @cromdb/server",
-    "typecheck": "npm run typecheck -w cromdb -w @cromdb/driver -w @cromdb/driver-level-4 -w @cromdb/client -w @cromdb/admin-ui -w @cromdb/server",
-    "test": "npm test -w cromdb -w @cromdb/driver -w @cromdb/driver-level-4 -w @cromdb/client -w @cromdb/admin-ui -w @cromdb/server",
+    "build": "npm run build -w cromdb -w @cromdb/driver -w @cromdb/driver-level-4 -w @cromdb/client -w @cromdb/vue -w @cromdb/admin-ui -w @cromdb/server",
+    "typecheck": "npm run typecheck -w cromdb -w @cromdb/driver -w @cromdb/driver-level-4 -w @cromdb/client -w @cromdb/vue -w @cromdb/admin-ui -w @cromdb/server",
+    "test": "npm test -w cromdb -w @cromdb/driver -w @cromdb/driver-level-4 -w @cromdb/client -w @cromdb/vue -w @cromdb/admin-ui -w @cromdb/server",
     "check-pins": "node scripts/check-pins.mjs",
     "test:keycloak": "npm run test:keycloak -w @cromdb/server --",
     "demo:reset": "npm run build && node demo/scripts/reset.ts",

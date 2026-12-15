@@ -1,0 +1,57 @@
+{
+  "name": "@cromdb/vue",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Vue 3 composables for apps that use a CromDB Server: live, component-bound state on @cromdb/client.",
+  "license": "MIT",
+  "author": "Scott Skaife <crom@skaife.org>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skaife/cromdb.git",
+    "directory": "packages/vue"
+  },
+  "homepage": "https://github.com/skaife/cromdb/tree/main/packages/vue#readme",
+  "bugs": {
+    "url": "https://github.com/skaife/cromdb/issues"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=24.13.1"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cromdb/client": "0.1.0"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.3",
+    "fast-check": "^4.10.2",
+    "jsdom": "^31.0.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.3",
+    "vue": "^3.5.47"
+  }
+}

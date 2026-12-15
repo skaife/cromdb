@@ -9,8 +9,9 @@ ARG NODE_IMAGE=node:24-trixie-slim
 
 # ---------------------------------------------------------------------------
 # Build: every package's dependencies, then the engine, the drivers, the
-# browser client, the admin UI and the server. The client isn't part of the
-# image; it is built here only because the build builds every workspace.
+# browser client and its Vue composables, the admin UI and the server. The
+# client and the composables aren't part of the image; they are built here
+# only because the build builds every workspace.
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /cromdb
@@ -23,6 +24,7 @@ COPY packages/engine/package.json packages/engine/
 COPY packages/driver/package.json packages/driver/
 COPY packages/driver-level-4/package.json packages/driver-level-4/
 COPY packages/client/package.json packages/client/
+COPY packages/vue/package.json packages/vue/
 COPY packages/admin-ui/package.json packages/admin-ui/
 COPY packages/server/package.json packages/server/
 RUN npm ci --ignore-scripts --no-audit --no-fund
@@ -49,6 +51,7 @@ COPY packages/engine/package.json packages/engine/
 COPY packages/driver/package.json packages/driver/
 COPY packages/driver-level-4/package.json packages/driver-level-4/
 COPY packages/client/package.json packages/client/
+COPY packages/vue/package.json packages/vue/
 COPY packages/admin-ui/package.json packages/admin-ui/
 COPY packages/server/package.json packages/server/
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
