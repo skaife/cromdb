@@ -16,6 +16,18 @@ export interface Mounted<T> {
   unmount(): void;
 }
 
+/** Every app started and not yet ended. */
+const running = new Set<{ unmount: () => void }>();
+
+/**
+ * Ends every app a test started. Call it after each test: an app left
+ * running keeps its timers and page listeners, and its drafts in the tab's
+ * storage, which would reach the next test.
+ */
+export function unmountAll(): void {
+  for (const app of [...running]) app.unmount();
+}
+
 /** One app with a child component per composable, so they share the app's state. */
 export function mountAll<T>(composables: (() => T)[], options: { server?: FakeServer; plugin?: Omit<CromDBOptions, "fetch" | "baseUrl"> } = {}): Mounted<T> {
   const server = options.server ?? new FakeServer();
@@ -38,7 +50,14 @@ export function mountAll<T>(composables: (() => T)[], options: { server?: FakeSe
   );
   app.use(createCromDB({ baseUrl: "https://cromdb.example", fetch: server.fetch, ...options.plugin }));
   app.mount(document.createElement("div"));
-  return { results, server, shown, unmount: () => app.unmount() };
+  const ending = {
+    unmount() {
+      if (!running.delete(ending)) return;
+      app.unmount();
+    },
+  };
+  running.add(ending);
+  return { results, server, shown, unmount: ending.unmount };
 }
 
 /** One app, one component running composable. */

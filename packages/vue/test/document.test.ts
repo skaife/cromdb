@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ref, watch } from "vue";
 import { useDocument, useNewDocument, type DocumentOptions } from "../src/index.js";
 import { FakeServer } from "./fake-server.js";
-import { mount, mountAll, settle } from "./mount.js";
+import { mount, mountAll, settle, unmountAll } from "./mount.js";
 
 interface Address {
   city: string;
@@ -41,6 +41,7 @@ function bobSaves(server: FakeServer, content: Record<string, unknown>, more: { 
 const puts = (server: FakeServer) => server.requests.filter((request) => request.method === "PUT");
 
 afterEach(() => {
+  unmountAll();
   vi.useRealTimers();
   sessionStorage.clear();
 });

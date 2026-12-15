@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCromDBClient, useDocument, useNewDocument, useSession } from "../src/index.js";
 import { DRAFT_MAX_CHARS, decodeDraft, encodeDraft } from "../src/drafts.js";
 import { FakeServer } from "./fake-server.js";
-import { mount as mountOne, mountAll as mountMany, settle } from "./mount.js";
+import { mount, mountAll, settle, unmountAll } from "./mount.js";
 
 interface Address {
   city: string;
@@ -11,19 +11,6 @@ interface Address {
   notes?: string;
   due?: Date;
 }
-
-/** Every app a test starts, ended after it: their page listeners mustn't reach the next test. */
-const apps: { unmount: () => void }[] = [];
-const mount: typeof mountOne = (composable, options) => {
-  const mounted = mountOne(composable, options);
-  apps.push(mounted);
-  return mounted;
-};
-const mountAll: typeof mountMany = (composables, options) => {
-  const mounted = mountMany(composables, options);
-  apps.push(mounted);
-  return mounted;
-};
 
 const SERVER = encodeURIComponent("https://cromdb.example");
 const keyFor = (person: string, id: string, db = "db1") => `cromdb.draft.v1|${SERVER}|${person}|${db}|${id}`;
@@ -59,7 +46,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const app of apps.splice(0)) app.unmount();
+  unmountAll();
   vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();

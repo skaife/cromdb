@@ -5,7 +5,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli/main.js";
 import { fingerprint } from "../src/peers/keys.js";
 import { scriptedIo, tempDir } from "./helpers.js";
@@ -14,6 +14,10 @@ import { PEER_ROUTES } from "../src/http/peer-routes.js";
 import { SERVERS_ROUTES } from "../src/http/servers-routes.js";
 import { nextRoundMs } from "../src/peers/peers.js";
 import { fakeHarness, missingCoverage, ONLY_ON_FAULTS, setupOutput, startTestServer, type LoginHarness, type TestBrowser, type TestServer } from "./harness.js";
+
+// Several servers syncing with each other: up to about 9 s for one test on
+// a Windows runner, past the default 5 s.
+vi.setConfig({ testTimeout: 30_000 });
 
 let h: LoginHarness;
 const started: TestServer[] = [];
