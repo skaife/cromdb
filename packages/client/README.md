@@ -16,8 +16,8 @@
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
 
-For Vue, `@cromdb/vue` (planned) will build live, component-bound state on
-this client.
+For Vue, [`@cromdb/vue`](../vue/README.md) builds live, component-bound
+state on this client.
 
 ## Use
 

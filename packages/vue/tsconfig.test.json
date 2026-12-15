@@ -1,5 +1,5 @@
 {
-  // The tests and the scripts, which run in Node.
+  // The tests and the scripts, which run in Node; and the browser tests' app.
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
@@ -9,5 +9,5 @@
     "erasableSyntaxOnly": true,
     "types": ["node"]
   },
-  "include": ["src", "test", "scripts", "vitest.config.ts"]
+  "include": ["src", "test", "scripts", "e2e", "vitest.config.ts", "playwright.config.ts"]
 }

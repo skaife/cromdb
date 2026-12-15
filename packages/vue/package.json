@@ -38,7 +38,8 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:browser": "vite build -c e2e/vite.config.ts && playwright test"
   },
   "dependencies": {
     "@cromdb/client": "0.1.0"
@@ -47,10 +48,12 @@
     "vue": "^3.5.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.64.1",
     "@types/node": "^26.6.3",
     "fast-check": "^4.10.2",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
+    "vite": "^8.3.8",
     "vitest": "^5.0.3",
     "vue": "^3.5.47"
   }

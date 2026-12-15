@@ -149,3 +149,5 @@ vite.config.ts.timestamp-*
 # The admin UI's browser test output
 /packages/admin-ui/test-results
 /packages/admin-ui/playwright-report
+/packages/vue/test-results
+/packages/vue/playwright-report

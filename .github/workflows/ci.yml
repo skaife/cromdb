@@ -182,6 +182,47 @@ jobs:
             packages/admin-ui/test-results
           if-no-files-found: ignore
 
+  # @cromdb/vue in Chromium and Firefox: its test app against a real server,
+  # and two servers of its own for a save that waits for sync (SYNC_PENDING).
+  vue-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # The browsers are cached by Playwright's version: on a hit only the
+      # system packages they need are installed.
+      - id: playwright
+        run: echo "version=$(npx playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        working-directory: packages/vue
+      - id: browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-firefox
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium firefox
+        working-directory: packages/vue
+      - if: steps.browsers.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium firefox
+        working-directory: packages/vue
+      - run: npm run test:browser -w @cromdb/vue
+        env:
+          CROMDB_SCREENS: ${{ github.workspace }}/vue-screens
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: vue-screens
+          path: |
+            vue-screens
+            packages/vue/test-results
+          if-no-files-found: ignore
+
   # The server's login scenarios and attack cases against real Keycloak, two
   # servers end to end (a person invited on one logs in and writes on the
   # other), the pinned image in Docker with the realms in

@@ -5,7 +5,7 @@ release may change the API; this file says what changed.
 
 ## 0.1.0 (not yet published)
 
-The first version, in progress.
+The first version.
 
 - `createCromDB()` and `useCromDBClient()`.
 - `useSession()`: the person signed in, and a session that ends.

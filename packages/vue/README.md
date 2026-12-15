@@ -257,3 +257,13 @@ that isn't in conflict, `conflict` is null and `error` has code
 `npm test` runs the tests against an in-memory stand-in for the server.
 `node scripts/check-package.mjs` packs this package and `@cromdb/client`,
 installs them with Vue into a new project, and uses them there.
+
+`npm run test:browser` runs the browser tests (Playwright, Chromium and
+Firefox) after `npm run build` at the root. They build a small address
+book on the composables (`e2e/app`, never published), serve it with
+`vite preview` beside a real server with a fake login service, and use it
+as two people at once: someone else saving first, a document deleted
+under someone editing it, a refresh, a session that ends mid-edit, and a
+server that holds a save until it has synced with another. The app is
+also a short example of the composables in use. Set `CROMDB_SCREENS` to a
+folder to save screenshots of the main moments.
