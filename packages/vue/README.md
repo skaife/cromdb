@@ -33,8 +33,13 @@ and `retryFor` (milliseconds to keep trying a call the server answers with
 a temporary 503, default 30 000), as the client does, and `drafts`
 (default true; false keeps no unsaved work in the tab, see
 [Unsaved work kept in the tab](#unsaved-work-kept-in-the-tab)). The app is served
-from the server's own address; see
-[Serving an app beside the server](../client/README.md#serving-an-app-beside-the-server).
+from the server's own address (see
+[Serving an app beside the server](../client/README.md#serving-an-app-beside-the-server)),
+or from another address of the same site that the server lists, with
+`baseUrl` set to the server's address (see
+[Running an app on another address](../client/README.md#running-an-app-on-another-address);
+a Vite dev server on `localhost:5173` calling CromDB on `localhost:8080`
+works once `http://localhost:5173` is listed).
 
 The composables find the app's client themselves. Call them in a
 component's `setup` (or in `app.runWithContext`). Where they take a
@@ -47,7 +52,7 @@ to destructure. A component's requests stop when it goes.
 ## useSession()
 
 ```ts
-const { person, signedIn, sessionEnded, login, logout } = useSession();
+const { person, signedIn, sessionEnded, crossSite, login, logout } = useSession();
 ```
 
 The person signed in (`person`, null if no one is), asked once for the
@@ -55,10 +60,21 @@ whole app. `sessionEnded` turns true when the person was signed in and a
 call is then refused because the session ended (a 401); `person` stays as
 it was. Someone who never signed in is just not `signedIn`. While the
 session has ended, coming back to the tab asks again, so signing in in
-another tab brings this one back. `login(returnTo?)` and `logout()` leave
-the page: `login()` keeps the tab's drafts for the way back, and
-`logout()` removes every draft in the tab first. Also `loading`, `error`
-and `recheck()`.
+another tab brings this one back. `login(returnTo?)` and
+`logout(returnTo?)` leave the page: `login()` keeps the tab's drafts for
+the way back, and `logout()` removes every draft in the tab first. An app
+on another address comes back to `returnTo` after either (default: the
+current page). Also `loading`, `error` and `recheck()`.
+
+`crossSite` turns true when the server answers `CROSS_SITE`: the app is on
+another site than the server, so the browser doesn't send it the session
+cookie, and signing in can't help. It isn't a session that ended. Say so
+instead of offering to sign in:
+
+```vue
+<p v-if="crossSite">This app can't reach CromDB from where it is served.</p>
+<button v-else-if="!signedIn" @click="login()">Sign in</button>
+```
 
 ## useDatabases()
 

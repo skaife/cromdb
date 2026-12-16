@@ -133,8 +133,33 @@ describe("useSession", () => {
     const logout = vi.spyOn(result.client, "logout").mockImplementation(() => undefined);
     result.session.login("/back");
     result.session.logout();
+    result.session.logout("/bye");
     expect(login).toHaveBeenCalledWith("/back");
-    expect(logout).toHaveBeenCalledOnce();
+    expect(logout.mock.calls).toEqual([[undefined], ["/bye"]]);
+  });
+
+  it("says crossSite when the server answers CROSS_SITE, not signed out and not ended", async () => {
+    const server = new FakeServer();
+    server.interruptions.push({ ...FakeServer.error(401, "UNAUTHENTICATED", {}, { reason: "CROSS_SITE" }), path: "/api/v0/me" });
+    const { result } = mount(() => useSession(), { server });
+    await settle();
+    expect(result.crossSite.value).toBe(true);
+    expect(result.signedIn.value).toBe(false);
+    expect(result.sessionEnded.value).toBe(false);
+    expect(result.error.value).toBeNull();
+    await result.recheck();
+    expect(result.crossSite.value).toBe(false);
+    expect(result.signedIn.value).toBe(true);
+  });
+
+  it("doesn't end the session for a CROSS_SITE from another call", async () => {
+    const { result, server } = mount(() => ({ session: useSession(), databases: useDatabases() }));
+    await settle();
+    server.interruptions.push({ ...FakeServer.error(401, "UNAUTHENTICATED", {}, { reason: "CROSS_SITE" }), path: "/api/v0/databases" });
+    await result.databases.refresh();
+    expect(result.databases.error.value).toMatchObject({ status: 401, code: "CROSS_SITE" });
+    expect(result.session.sessionEnded.value).toBe(false);
+    expect(result.session.signedIn.value).toBe(true);
   });
 });
 

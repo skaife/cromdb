@@ -1,15 +1,17 @@
 // The client: one object for an app to talk to a CromDB Server over its HTTP
 // API. Plain calls that each return once; no framework.
 //
-// Credentials are set in one place, authorize(). Today that is the person's
-// session cookie, so the app must be served from the server's own origin (a
-// reverse proxy, or a dev server's proxy). A 503 the server gives while it
+// Credentials are set in one place, authorize(): the person's session cookie.
+// An app on the server's own origin sends it to that origin only. An app on
+// another origin sends it with every call ("include"); the browser does so
+// only when the app is on the same site as the server, and the server
+// answers only apps on the origins it lists. A 503 the server gives while it
 // syncs, restores or joins is tried again after Retry-After, for up to
 // retryFor in all; those are refused before anything is written, so trying
 // again never writes twice. Nothing else is tried again.
 
 import { decodeContent, encodeContent, encodeWhere } from "./datetimes.js";
-import { CromDBError, errorFromAnswer, parseRetryAfter, TEMPORARY_CODES } from "./errors.js";
+import { CromDBError, CROSS_SITE, errorFromAnswer, parseRetryAfter, TEMPORARY_CODES } from "./errors.js";
 import { OPERATIONS, type Operations, type Schemas } from "./schema.js";
 
 export type { Schemas };
@@ -37,7 +39,7 @@ export interface CallOptions {
 }
 
 export interface ClientOptions {
-  /** Where the server is. Default: the page's own origin. */
+  /** Where the server is. Default: the page's own origin. On another origin, the server must list the page's origin in allowedOrigins. */
   readonly baseUrl?: string;
   /** Milliseconds to keep trying a call the server answers with a temporary 503. Default 30 000; 0 tries once. */
   readonly retryFor?: number;
@@ -113,7 +115,7 @@ export interface Conflict<T extends object> {
 
 export type Resolution<T extends object> = { readonly chooseId: string } | DocumentInput<T> | { readonly delete: true };
 
-/** Told when a call is refused because the person isn't signed in (401). */
+/** Told when a call is refused because the person isn't signed in (401), but not for CROSS_SITE. */
 export type SessionEndedListener = (event: { readonly operationId: OperationId; readonly error: CromDBError }) => void;
 
 /** At most this many people per people/cards call. */
@@ -160,13 +162,21 @@ export interface CromDBClient {
   getPersonCards(personIds: Iterable<string>, options?: CallOptions): Promise<Map<string, string | null>>;
   /** Any other operation of the API, by its operationId. */
   call<Id extends OperationId>(operationId: Id, input: Input<Id>, options?: CallOptions): Promise<Result<Success<Id>>>;
-  /** The address that signs the person in and comes back to returnTo (a path on this origin; default: the current page). */
+  /**
+   * The address that signs the person in and comes back to returnTo (default: the current page).
+   * On the server's own origin returnTo is a path. From another origin it is made a full address
+   * against the page, and the server must list that origin.
+   */
   loginUrl(returnTo?: string): string;
   /** Goes to sign in, and back to returnTo afterwards (default: the current page). The page is left. */
   login(returnTo?: string): void;
-  /** Ends the session: the page is left, for the login service's own logout. */
-  logout(): void;
-  /** Listens for any call refused because the person isn't signed in (401). Returns what stops listening. */
+  /**
+   * Ends the session: the page is left, for the login service's own logout. From another origin
+   * the browser then comes back to returnTo (default: the current page). On the server's own
+   * origin returnTo isn't used: the server's home page is where it ends.
+   */
+  logout(returnTo?: string): void;
+  /** Listens for any call refused because the person isn't signed in (401), but not for CROSS_SITE, as signing in again can't help there. Returns what stops listening. */
   onSessionEnded(listener: SessionEndedListener): () => void;
 }
 
@@ -198,9 +208,18 @@ function queryString(query: Readonly<Record<string, unknown>> | undefined): stri
   return text === "" ? "" : `?${text}`;
 }
 
-/** The one place credentials are set: the session cookie, sent to the same origin only. */
-function authorize(init: RequestInit): RequestInit {
-  return { ...init, credentials: "same-origin" };
+/**
+ * The one place credentials are set: the session cookie. Sent to the same
+ * origin only, unless the server is on another origin than the page.
+ */
+function authorize(init: RequestInit, crossOrigin: boolean): RequestInit {
+  return { ...init, credentials: crossOrigin ? "include" : "same-origin" };
+}
+
+/** The page's origin, or undefined where there is no page (or it has no origin of its own). */
+function pageOrigin(): string | undefined {
+  const origin = globalThis.location?.origin;
+  return origin === undefined || origin === "null" ? undefined : origin;
 }
 
 function aborted(signal: AbortSignal | undefined): unknown {
@@ -253,11 +272,21 @@ function currentPath(): string {
   return `${location.pathname}${location.search}${location.hash}`;
 }
 
+/** returnTo as a full address, made against the page (default: the page itself). */
+function absoluteReturnTo(returnTo: string | undefined): string {
+  const here = globalThis.location?.href;
+  if (here === undefined) throw new TypeError("A full returnTo is made against the page, and there is none");
+  return new URL(returnTo ?? here, here).href;
+}
+
 export function createClient(options: ClientOptions = {}): CromDBClient {
   const base = (options.baseUrl ?? defaultBaseUrl()).replace(/\/+$/, "");
   const retryFor = options.retryFor ?? 30_000;
   const fetchImpl: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const listeners = new Set<SessionEndedListener>();
+  // Worked out once: the server on another origin than the page.
+  const page = pageOrigin();
+  const crossOrigin = page !== undefined && new URL(base, page).origin !== page;
 
   function sessionEnded(operationId: OperationId, error: CromDBError): void {
     for (const listener of [...listeners]) {
@@ -287,7 +316,7 @@ export function createClient(options: ClientOptions = {}): CromDBClient {
           headers,
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           ...(signal === undefined ? {} : { signal }),
-        }),
+        }, crossOrigin),
       );
     } catch (error) {
       if (signal?.aborted === true) throw aborted(signal);
@@ -302,7 +331,8 @@ export function createClient(options: ClientOptions = {}): CromDBClient {
     }
     if (!response.ok) {
       const error = errorFromAnswer(response.status, parsed, parseRetryAfter(response.headers.get("retry-after")));
-      if (response.status === 401) sessionEnded(operationId, error);
+      // CROSS_SITE isn't a session that ended: signing in again comes back to the same answer.
+      if (response.status === 401 && error.code !== CROSS_SITE) sessionEnded(operationId, error);
       throw error;
     }
     const etag = response.headers.get("etag");
@@ -404,19 +434,20 @@ export function createClient(options: ClientOptions = {}): CromDBClient {
     },
     call,
     loginUrl(returnTo) {
-      return `${base}/auth/login?returnTo=${encodeURIComponent(returnTo ?? currentPath())}`;
+      const back = crossOrigin ? absoluteReturnTo(returnTo) : (returnTo ?? currentPath());
+      return `${base}/auth/login?returnTo=${encodeURIComponent(back)}`;
     },
     login(returnTo) {
       if (globalThis.location === undefined) throw new TypeError("login() needs a page to leave");
       globalThis.location.assign(client.loginUrl(returnTo));
     },
-    logout() {
+    logout(returnTo) {
       // A form, not fetch: the server answers with a redirect to the login
       // service, another origin, which the page itself must follow.
       if (globalThis.document === undefined) throw new TypeError("logout() needs a page to leave");
       const form = globalThis.document.createElement("form");
       form.method = "post";
-      form.action = `${base}/auth/logout`;
+      form.action = crossOrigin ? `${base}/auth/logout?returnTo=${encodeURIComponent(absoluteReturnTo(returnTo))}` : `${base}/auth/logout`;
       form.style.display = "none";
       globalThis.document.body.append(form);
       form.submit();

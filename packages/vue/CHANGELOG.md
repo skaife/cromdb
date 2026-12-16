@@ -9,6 +9,10 @@ The first version.
 
 - `createCromDB()` and `useCromDBClient()`.
 - `useSession()`: the person signed in, and a session that ends.
+  `crossSite` when the server answers `CROSS_SITE`, for an app on another
+  site; `logout(returnTo?)`.
+- Apps on another address of the same site, through `baseUrl` and the
+  client.
 - `useDatabases()`.
 - `usePersonName()`: names asked in batches and kept for the app, asked
   again while they catch up.

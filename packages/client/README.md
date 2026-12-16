@@ -6,12 +6,13 @@
 > the browser can use with any framework. It reads, makes, saves and
 > deletes documents, finds them in pages, reads and resolves conflicts,
 > looks up people's names, and signs people in and out, with datetimes as
-> `Date` both ways and the server's errors as one typed error.
+> `Date` both ways and the server's errors as one typed error. The app is
+> served from the server's own address, or from another address of the
+> same site that the server lists.
 >
-> Not yet: API tokens (the client uses the person's session cookie, so the
-> app must be served from the server's own address), calls from another
-> origin (CORS), signing in outside a browser, and server-side
-> rendering.
+> Not yet: API tokens (the client uses the person's session cookie, so an
+> app on another site can't sign in), signing in outside a browser, and
+> server-side rendering.
 >
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
@@ -48,7 +49,9 @@ try {
 
 `createClient(options)` takes:
 
-- `baseUrl`: where the server is. Default: the page's own origin.
+- `baseUrl`: where the server is. Default: the page's own origin. For a
+  server on another address, see
+  [Running an app on another address](#running-an-app-on-another-address).
 - `retryFor`: milliseconds to keep trying a call the server answers with a
   temporary 503 (below). Default 30 000; 0 tries once.
 - `fetch`: the fetch to use, for tests. Default: the global one.
@@ -72,9 +75,9 @@ that stops it.
 | `resolveConflict(db, id, conflictVersion, resolution)` | `{ chooseId }`, `{ content, readers?, writers? }` or `{ delete: true }`. |
 | `getPersonCards(ids)` | A `Map` of person ID to display name (`null` when a person has none yet). Asks 100 at a time. |
 | `call(operationId, input)` | Any other operation of the API, typed from its route table: `{ status, data, version }`. |
-| `loginUrl(returnTo?)`, `login(returnTo?)` | Signs in, then comes back to `returnTo`, a path on this origin (default: the current page). |
-| `logout()` | Ends the session. Both leave the page. |
-| `onSessionEnded(listener)` | Called on any 401. Returns a function that stops it. |
+| `loginUrl(returnTo?)`, `login(returnTo?)` | Signs in, then comes back to `returnTo` (default: the current page). |
+| `logout(returnTo?)` | Ends the session. Both leave the page. `returnTo` is used by an app on another address. |
+| `onSessionEnded(listener)` | Called on any 401 but `CROSS_SITE`. Returns a function that stops it. |
 
 A filter is `{ parentId?, topLevel?, orphaned?, inConflict?, where? }`.
 `where` names top-level fields that must equal its values; a `Date` there
@@ -95,7 +98,9 @@ Every refusal throws `CromDBError`, with the server's `status`, `code`
 (such as `NOT_FOUND`, `ACCESS_DENIED`, `STALE_VERSION`, `UNAUTHENTICATED`),
 `message` and `details`. With no answer at all, `status` is 0 and `code` is
 `NETWORK`; the call isn't tried again, since a lost answer may have
-followed a change that was made.
+followed a change that was made. An app on another site gets `CROSS_SITE`
+(status 401; see
+[Running an app on another address](#running-an-app-on-another-address)).
 
 While a server syncs after a start (`SYNC_PENDING`), a restore holds a
 database (`DATABASE_RESTORING`) or the server is joining a deployment
@@ -106,13 +111,78 @@ anything, so trying again never makes a change twice.
 
 ### Signing in and out
 
-The client sends the person's session cookie, so the app must be served
-from the server's own address, its public URL. `login()` leaves the page
-for the login service and comes back to it signed in. `logout()` posts a
-form, since the server answers with the login service's own logout page.
+The client sends the person's session cookie, so the app is served from
+the server's own address, its public URL, or from another address of the
+same site that the server lists. `login()` leaves the page for the login
+service and comes back to it signed in. `logout()` posts a form, since the
+server answers with the login service's own logout page.
 
 A 401 means the person isn't signed in, or the session ended. The client
-tells every `onSessionEnded` listener, then throws.
+tells every `onSessionEnded` listener, then throws. `CROSS_SITE` is the
+one 401 it doesn't tell them of, as signing in again can't help.
+
+## Running an app on another address
+
+An app can be served by another server and still call CromDB from the
+person's browser, with the person's session, when the two are on the same
+site: the same scheme and the same registrable domain, for example the app
+at `https://app.home.example.org` and CromDB at
+`https://db.home.example.org`. Another port on the same host is the same
+site too.
+
+1. Give the client the server's address:
+
+   ```ts
+   const client = createClient({ baseUrl: "https://db.home.example.org" });
+   ```
+
+2. A server admin lists the app's origin in the server's `allowedOrigins`:
+   on the admin UI's Settings page, under Apps on other addresses, or with
+   `cromdb-server config set allowedOrigins "https://app.home.example.org"`.
+   Each is exact: scheme, host and port, no path. With two or more servers,
+   list the app on each server it calls.
+
+3. Register `<public URL>/auth/logged-out` at the login service as a
+   post-logout redirect URI, beside `<public URL>/`. In Keycloak it goes in
+   the client's Valid post logout redirect URIs.
+
+When the server's origin isn't the page's, the client sends the session
+cookie with every call (`credentials: "include"`); on the server's own
+origin it sends it to that origin only. `loginUrl()` and `login()` send
+the page's full address as `returnTo`, and a path given is made a full
+address against the page, so the person comes back to the app signed in.
+`logout(returnTo?)` sends `returnTo` too (default: the current page): the
+server ends the session, goes through the login service's logout, and
+comes back to the app by `/auth/logged-out`.
+
+The browser sends CromDB's cookie only to an app on the same site. From
+another site every call is refused with `CROSS_SITE` (status 401). That
+isn't a session that ended: signing in again comes back to the same
+answer, so `onSessionEnded` isn't told. Tell the person the app can't use
+CromDB from where it is served. Apps on other sites need API tokens, which
+come later.
+
+Listing an origin lets every script on it act as the person signed in to
+CromDB. Read
+[Apps on other addresses](../server/README.md#apps-on-other-addresses) in
+the server's README before listing one.
+
+### While developing on another port
+
+A Vite dev server on `http://localhost:5173` calling CromDB on
+`http://localhost:8080` works once the dev address is listed, with no
+proxy, and the server's public URL stays `http://localhost:8080`:
+
+```ts
+const client = createClient({ baseUrl: "http://localhost:8080" });
+```
+
+```sh
+cromdb-server config set allowedOrigins "http://localhost:5173"
+```
+
+Use the same name for both: `localhost` and `127.0.0.1` are different
+sites, so the cookie isn't sent from one to the other.
 
 ## Serving an app beside the server
 
@@ -153,11 +223,14 @@ Build the app to live under its path (in Vite, `base: "/orders/"`). Keep
 the limits the [Docker guide](../../docker/README.md#behind-a-proxy) gives
 for `/api/v0/peer/` when servers sync.
 
-### While developing
+### While developing, through a proxy
 
-With Vite, send `/api` and `/auth` on to a server, and make that server's
-public URL the Vite address, since the server accepts changes only from
-pages at its public URL, and the login service returns there:
+Listing the dev server's address is simpler: see
+[While developing on another port](#while-developing-on-another-port).
+To serve the app from the server's own address instead, with Vite send
+`/api` and `/auth` on to a server, and make that server's public URL the
+Vite address, since the server accepts changes only from pages at its
+public URL and the origins it lists, and the login service returns there:
 
 ```ts
 // vite.config.ts

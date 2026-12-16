@@ -6,7 +6,7 @@ import { createClient, type CromDBClient } from "@cromdb/client";
 import { effectScope, hasInjectionContext, inject, type App, type EffectScope, type InjectionKey, type Plugin } from "vue";
 
 export interface CromDBOptions {
-  /** Where the server is. Default: the page's own origin. */
+  /** Where the server is. Default: the page's own origin. On another origin, the server must list the page's origin in allowedOrigins. */
   readonly baseUrl?: string;
   /** Milliseconds to keep trying a call the server answers with a temporary 503. Default 30 000. */
   readonly retryFor?: number;

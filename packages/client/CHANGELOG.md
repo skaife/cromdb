@@ -16,4 +16,9 @@ The first version.
 - Refusals throw `CromDBError` with the server's status, code, message and
   details. Temporary 503s (`SYNC_PENDING`, `DATABASE_RESTORING`,
   `JOINING`) are tried again after `Retry-After`, for up to `retryFor`.
-- `onSessionEnded()` hears every 401.
+- `onSessionEnded()` hears every 401 but `CROSS_SITE`.
+- Apps on another address of the same site, once the server lists them:
+  the session cookie is sent with every call when the server's origin
+  isn't the page's; `login()` and `loginUrl()` come back to the page's
+  full address; `logout(returnTo?)` comes back to the app. The server's
+  401 for an app on another site is the error code `CROSS_SITE`.

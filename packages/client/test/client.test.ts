@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createClient, CromDBError, type CromDBClient } from "../src/index.js";
+import { createClient, CromDBError, CROSS_SITE, type CromDBClient } from "../src/index.js";
 
 interface Sent {
   readonly url: string;
@@ -263,6 +263,40 @@ describe("a session that ended", () => {
     expect(second).toHaveBeenCalledOnce();
     expect(reported).toEqual([new Error("listener broke")]);
     microtask.mockRestore();
+  });
+});
+
+describe("an app on another site", () => {
+  const crossSite: Answer = { status: 401, json: { error: { code: "UNAUTHENTICATED", message: "another site", details: { reason: "CROSS_SITE" } } } };
+
+  it("gets CROSS_SITE for the server's 401 with that reason, with the server's message and details", async () => {
+    const { client } = clientWith(() => crossSite);
+    await expect(client.getMe()).rejects.toMatchObject({ status: 401, code: CROSS_SITE, message: "another site", details: { reason: "CROSS_SITE" } });
+    expect(CROSS_SITE).toBe("CROSS_SITE");
+  });
+
+  it("isn't told as a session that ended, as signing in again can't help", async () => {
+    const { client } = clientWith(() => crossSite);
+    const listener = vi.fn();
+    client.onSessionEnded(listener);
+    await expect(client.getDocument("db1", "doc1")).rejects.toMatchObject({ code: CROSS_SITE });
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("keeps the server's code for any other reason, or any other status", async () => {
+    const answers: Answer[] = [
+      { status: 401, json: { error: { code: "UNAUTHENTICATED", message: "m", details: { reason: "OTHER" } } } },
+      { status: 403, json: { error: { code: "ACCESS_DENIED", message: "m", details: { reason: "CROSS_SITE" } } } },
+      { status: 401, json: { error: { code: "SOMETHING_ELSE", message: "m", details: { reason: "CROSS_SITE" } } } },
+      { status: 401, json: { error: { code: "UNAUTHENTICATED", message: "m" } } },
+    ];
+    const { client } = clientWith((_request, index) => answers[index] ?? crossSite);
+    const listener = vi.fn();
+    client.onSessionEnded(listener);
+    const codes: string[] = [];
+    for (let index = 0; index < answers.length; index++) codes.push(await client.getMe().then(() => "none", (thrown: CromDBError) => thrown.code));
+    expect(codes).toEqual(["UNAUTHENTICATED", "ACCESS_DENIED", "SOMETHING_ELSE", "UNAUTHENTICATED"]);
+    expect(listener).toHaveBeenCalledTimes(3);
   });
 });
 

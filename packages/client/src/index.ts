@@ -28,5 +28,5 @@ export {
   type WhereValue,
 } from "./client.js";
 export { decodeContent, encodeContent, type FieldTypes } from "./datetimes.js";
-export { CromDBError, TEMPORARY_CODES } from "./errors.js";
+export { CromDBError, CROSS_SITE, TEMPORARY_CODES } from "./errors.js";
 export { escapeSegment, joinPointer, parsePointer } from "./pointer.js";
