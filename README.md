@@ -28,7 +28,7 @@ An embeddable, replicated, offline-first document database with vector-clock con
 
 CromDB Server serves CromDB databases over HTTP, with logins through an OpenID Connect provider such as Keycloak and an admin UI in the browser. It is published as a Docker image, `ghcr.io/skaife/cromdb-server`.
 
-The [Docker guide](docker/README.md) covers setting it up with Docker Compose, the login provider, HTTPS, backups and upgrades. Servers sync with each other: two or more make one deployment, sharing the people and the databases, through the replication built into the CromDB engine (published on npm as `cromdb`), with conflicts detected and kept, and recovery. Like the rest of CromDB, the server is 0.x and not for production use. More in [packages/server](packages/server/README.md).
+The [Docker guide](docker/README.md) covers setting it up with Docker Compose, the login provider, HTTPS, backups and upgrades. Servers sync with each other: two or more make one deployment, sharing the people and the databases, through the replication built into the CromDB engine (published on npm as `cromdb`), with conflicts detected and kept, and recovery. Web apps on other addresses of the same site can call it from the person's browser, once a server admin lists them. Like the rest of CromDB, the server is 0.x and not for production use. More in [packages/server](packages/server/README.md).
 
 **To try it:** two servers and a login provider in one command, on your own machine, with a short walkthrough: [docker/try](docker/try/README.md). It is for trying only, with known passwords and plain HTTP, and never for real data.
 

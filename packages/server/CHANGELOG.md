@@ -2,6 +2,24 @@
 
 CromDB Server, the `@cromdb/server` package and the `ghcr.io/skaife/cromdb-server` image. Each release is tagged `server-vX.Y.Z`. While it is 0.x, a release may change settings or behavior; this file says what to look out for.
 
+## 0.7.0
+
+Web apps on other addresses of the same site.
+
+To look out for:
+
+- An app on another address needs its origin listed in `allowedOrigins` on each server it calls.
+- For logout to come back to a page (an app on another address, or an app served under a path on the server's own address), register `<public URL>/auth/logged-out` at the login service as a post-logout redirect URI. A plain logout works as before, so setups without such apps need nothing new.
+- Listing an origin lets every script on it act as the person signed in. List only apps you run and trust, over https.
+
+New:
+
+- The `allowedOrigins` setting: the exact addresses (scheme, host, port) of web apps whose pages may call the API with the person's session. Set on the Settings page, under Apps on other addresses, or with `config set allowedOrigins`; it takes effect at once. Warnings for an app on another site (sign-in won't reach it) and for plain http.
+- CORS for listed origins on `/api/v0/`, errors included, with `ETag` and `Retry-After` readable. Never on the server-admin routes or the routes other servers call.
+- Login and logout come back to the app: `returnTo` may be an absolute URL on a listed origin, and logout goes through the login service and back by `/auth/logged-out`. Logout takes a path on this server too.
+- A listed app on another site gets `401` with `details.reason` `CROSS_SITE`, so it can say why instead of asking to log in again.
+- The Docker guide's "Apps on another address": host names, HTTPS, the list, the login service and what fails on another site.
+
 ## 0.6.0
 
 Servers that sync: two or more servers make one deployment.
