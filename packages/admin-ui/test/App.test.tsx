@@ -102,13 +102,16 @@ describe("the Databases list", () => {
   it("shows access as badges, who made each, and unavailable ones", async () => {
     start("/databases", { "GET /api/v0/me": { body: ADA }, "GET /api/v0/databases": { body: DATABASES } });
     const table = await screen.findByRole("table");
-    const rows = within(table).getAllByRole("row");
-    expect(rows.map((row) => row.textContent)).toEqual([
-      "NameWhereYour accessReplicasConflictsCreated",
-      expect.stringMatching(/^Sales ticketsHere \(home\)adminreadwritecreate.*12 by you$/),
-      expect.stringMatching(/^Suggestions boxHere \(home\)create\(depositor: can add, can't read back\).*15 by Carol Carter$/),
-      "Old inventory UnavailableLevel 2 database; this server hosts level 4 only",
-    ]);
+    // People's names come from their own request, which can answer after the table shows.
+    await waitFor(() => {
+      const rows = within(table).getAllByRole("row");
+      expect(rows.map((row) => row.textContent)).toEqual([
+        "NameWhereYour accessReplicasConflictsCreated",
+        expect.stringMatching(/^Sales ticketsHere \(home\)adminreadwritecreate.*12 by you$/),
+        expect.stringMatching(/^Suggestions boxHere \(home\)create\(depositor: can add, can't read back\).*15 by Carol Carter$/),
+        "Old inventory UnavailableLevel 2 database; this server hosts level 4 only",
+      ]);
+    });
     expect(within(table).getByRole("link", { name: "Sales tickets" }).getAttribute("href")).toBe("/databases/d-1/documents");
   });
 
