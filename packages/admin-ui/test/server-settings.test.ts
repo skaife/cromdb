@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { anythingWaiting, fieldOfPath, formOf, formProblems, httpsOf, settingsOf, waitingForRestart, type ServerSettings } from "../src/screens/server/server-settings.ts";
+import { anythingWaiting, fieldOfPath, formOf, formProblems, httpsOf, originProblemText, originRowOfPath, savedOrigins, settingsOf, waitingForRestart, type ServerSettings } from "../src/screens/server/server-settings.ts";
 import { keptNote, skippedDatabaseWarning, skippedWarning } from "../src/screens/server/BackupsPage.tsx";
 import { resultText, runSummary } from "../src/screens/server/StatusPage.tsx";
 
@@ -145,5 +145,32 @@ describe("the status page's words", () => {
         { databaseId: "c", what: "c", at, ok: false, error: "x" },
       ]),
     ).toBe("212 deletions removed, 1 file compacted, 1 database failed");
+  });
+});
+
+describe("the apps on other addresses", () => {
+  it("are saved trimmed, without empty rows", () => {
+    expect(savedOrigins([" https://a.example.org ", "", "  ", "http://localhost:5173"])).toEqual(["https://a.example.org", "http://localhost:5173"]);
+    expect(settingsOf({ ...formOf(SAVED), allowedOrigins: ["", "https://a.example.org"] }, SAVED).allowedOrigins).toEqual(["https://a.example.org"]);
+  });
+
+  it("take a refusal to the row it is about, counting only rows with an address", () => {
+    const rows = ["https://a.example.org", "", "https://b.example.org/x"];
+    expect(fieldOfPath("/allowedOrigins/1")).toBe("allowedOrigins");
+    expect(fieldOfPath("/allowedOrigins")).toBe("allowedOrigins");
+    expect(originRowOfPath("/allowedOrigins/0", rows)).toBe(0);
+    expect(originRowOfPath("/allowedOrigins/1", rows)).toBe(2);
+    expect(originRowOfPath("/allowedOrigins/2", rows)).toBeUndefined();
+    expect(originRowOfPath("/allowedOrigins", rows)).toBeUndefined();
+    expect(originRowOfPath("/publicUrl", rows)).toBeUndefined();
+  });
+
+  it("say what is wrong in the page's words", () => {
+    expect(originProblemText("allowedOrigins lists https://a.example.org twice")).toBe("https://a.example.org is in the list already.");
+    expect(originProblemText("allowedOrigins lists http://127.0.0.1:5321, this server's own address, which is always allowed: leave it out")).toBe(
+      "This is this server's own address, which is always allowed. Leave it out.",
+    );
+    expect(originProblemText("allowedOrigins may list at most 50 addresses")).toBe("At most 50 addresses can be listed.");
+    expect(originProblemText('allowedOrigins: "x" is not an address such as https://app.example.org')).toBe('"x" is not an address such as https://app.example.org.');
   });
 });

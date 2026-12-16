@@ -75,6 +75,31 @@ export function checkAllowedOrigins(values: readonly string[]): Checked<string[]
   return ok(origins);
 }
 
+/**
+ * The first problem with a list as given, and which entry it is about (its
+ * index), for a page to show at that entry: an entry that isn't an origin,
+ * a repeat, or the server's own address. Too many entries is about the list
+ * as a whole (no index).
+ */
+export function originListProblem(values: readonly string[], publicUrl: string): { readonly index?: number; readonly problem: string } | undefined {
+  const own = new URL(publicUrl).origin;
+  const seen: string[] = [];
+  for (const [index, value] of values.entries()) {
+    const checked = parseOrigin(value);
+    if (!checked.ok) return { index, problem: `allowedOrigins: ${checked.problem}` };
+    if (checked.value === own) return { index, problem: ownOriginProblem(own) };
+    if (seen.includes(checked.value)) return { index, problem: `allowedOrigins lists ${checked.value} twice` };
+    seen.push(checked.value);
+  }
+  if (values.length > MAX_ALLOWED_ORIGINS) return { problem: `allowedOrigins may list at most ${MAX_ALLOWED_ORIGINS} addresses` };
+  return undefined;
+}
+
+/** Why the server's own address can't be listed. */
+export function ownOriginProblem(own: string): string {
+  return `allowedOrigins lists ${own}, this server's own address, which is always allowed: leave it out`;
+}
+
 /** Whether a stored list is well formed: what readSettings accepts. */
 export function isOriginList(value: unknown): value is string[] {
   if (!Array.isArray(value)) return false;

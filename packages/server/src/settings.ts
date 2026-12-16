@@ -3,7 +3,7 @@
 
 import { isIP } from "node:net";
 import type { JsonObject, JsonValue } from "@cromdb/driver";
-import { isLoopbackHost, isOriginList, parseAllowedOrigins } from "./auth/origins.js";
+import { isLoopbackHost, isOriginList, ownOriginProblem, parseAllowedOrigins } from "./auth/origins.js";
 import { isTimeZone } from "./maintenance/schedule.js";
 import { nameProblem } from "./text.js";
 
@@ -247,7 +247,7 @@ export function settingsProblems(settings: Settings): string[] {
   }
   const own = new URL(settings.publicUrl).origin;
   if (settings.allowedOrigins.includes(own)) {
-    problems.push(`allowedOrigins lists ${own}, this server's own address, which is always allowed: leave it out`);
+    problems.push(ownOriginProblem(own));
   }
   return problems;
 }

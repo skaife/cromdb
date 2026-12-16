@@ -22,10 +22,12 @@ const SAVED = {
   updateCheck: false,
   backupKeep: 7,
   syncIntervalSeconds: 60,
+  allowedOrigins: [] as string[],
 };
 const VIEW = {
   saved: SAVED,
   running: SAVED,
+  allowedOriginWarnings: [] as { origin: string; reason: string; message: string }[],
   restartKeys: ["publicUrl", "listen", "tls", "trustProxy", "oidcIssuer", "oidcClientId"],
   clientSecretSet: true,
   clientSecretWaiting: false,
@@ -176,6 +178,52 @@ describe("Server settings", () => {
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await screen.findByText("maintenanceTimeZone must be an IANA time zone")).toBeTruthy();
     expect(box("Time zone").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("lists apps on other addresses, sends them without empty rows, and shows a refusal at its row", async () => {
+    const server = start("/server/settings", {
+      "PUT /api/v0/server/settings": {
+        status: 400,
+        body: { error: { code: "INVALID_INPUT", message: "allowedOrigins lists https://app.example.org twice", details: { path: "/allowedOrigins/1" } } },
+      },
+    });
+    const user = userEvent.setup();
+    const card = await screen.findByRole("group", { name: "Apps on other addresses" });
+    expect(card.textContent).toContain("No apps listed.");
+    const add = within(card).getByRole("button", { name: "Add an app" });
+    await user.click(add);
+    await user.keyboard("https://app.example.org");
+    await user.click(add);
+    await user.click(add);
+    await user.keyboard("https://app.example.org");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await within(card).findByText("https://app.example.org is in the list already.")).toBeTruthy();
+    expect(box("App address 3").getAttribute("aria-invalid")).toBe("true");
+    expect(box("App address 1").getAttribute("aria-invalid")).toBeNull();
+    const put = server.sent.find((s) => s.method === "PUT");
+    expect((put?.body as { allowedOrigins: string[] }).allowedOrigins).toEqual(["https://app.example.org", "https://app.example.org"]);
+    // Remove the empty row: focus stays in the list.
+    await user.click(within(card).getByRole("button", { name: "Remove app address 2" }));
+    expect(document.activeElement).toBe(box("App address 2"));
+  });
+
+  it("shows the server's warnings under the saved address they are about", async () => {
+    start("/server/settings", {
+      "GET /api/v0/server/settings": {
+        body: {
+          ...VIEW,
+          saved: { ...SAVED, allowedOrigins: ["https://app.office-1.example.org", "https://shop.example.com"] },
+          running: { ...SAVED, allowedOrigins: ["https://app.office-1.example.org", "https://shop.example.com"] },
+          allowedOriginWarnings: [{ origin: "https://shop.example.com", reason: "otherSite", message: "Sign-in won't reach an app on https://shop.example.com." }],
+        },
+        headers: { etag: '"settings-v1"' },
+      },
+    });
+    const card = await screen.findByRole("group", { name: "Apps on other addresses" });
+    expect(box("App address 2").getAttribute("aria-describedby")).not.toBeNull();
+    expect(box("App address 1").getAttribute("aria-describedby")).toBeNull();
+    expect(within(card).getByText("Sign-in won't reach an app on https://shop.example.com.")).toBeTruthy();
+    expect(card.textContent).not.toContain("restart");
   });
 
   it("asks before a plain http address, and saves it only when told to", async () => {

@@ -100,10 +100,15 @@ describe("the allowedOrigins setting", () => {
     ] as const) {
       const refused = await saveOrigins(origins);
       expect(refused.status, origins.join(" ")).toBe(400);
-      expect(refused.body.error.details.path).toBe("/allowedOrigins");
+      expect(refused.body.error.details.path).toBe(`/allowedOrigins/${origins.length - 1}`);
       expect(refused.body.error.message).toContain(words);
     }
-    expect((await saveOrigins(Array.from({ length: 51 }, (_, i) => `https://app${i}.example.org`))).status).toBe(400);
+    const tooMany = await saveOrigins(Array.from({ length: 51 }, (_, i) => `https://app${i}.example.org`));
+    expect(tooMany.status).toBe(400);
+    expect(tooMany.body.error.details.path).toBe("/allowedOrigins");
+    // The entry a problem is about, wherever it is in the list.
+    const second = await saveOrigins([APP, "https://app.example.org/path", "https://b.example.org"]);
+    expect(second.body.error.details.path).toBe("/allowedOrigins/1");
   });
 
   it("is kept as saved when a save leaves it out", async () => {

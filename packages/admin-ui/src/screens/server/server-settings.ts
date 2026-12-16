@@ -29,9 +29,14 @@ export interface Form {
   readonly backupKeep: string;
   readonly syncIntervalSeconds: string;
   readonly updateCheck: boolean;
+  /** The apps on other addresses, one per row as typed; empty rows are left out when saving. */
+  readonly allowedOrigins: readonly string[];
 }
 
 export type FieldName = keyof Form;
+
+/** The most addresses allowedOrigins may list (the server's limit). */
+export const MAX_ALLOWED_ORIGINS = 50;
 
 export function httpsOf(settings: Pick<ServerSettings, "tls" | "trustProxy">): Https {
   if (settings.tls !== null) return "server";
@@ -56,6 +61,7 @@ export function formOf(settings: ServerSettings): Form {
     backupKeep: String(settings.backupKeep),
     syncIntervalSeconds: String(settings.syncIntervalSeconds),
     updateCheck: settings.updateCheck,
+    allowedOrigins: [...settings.allowedOrigins],
   };
 }
 
@@ -86,8 +92,7 @@ export function settingsOf(form: Form, saved: ServerSettings): ServerSettings {
     updateCheck: form.updateCheck,
     backupKeep: whole(form.backupKeep),
     syncIntervalSeconds: whole(form.syncIntervalSeconds),
-    // Not on the page yet: kept as saved.
-    allowedOrigins: saved.allowedOrigins,
+    allowedOrigins: savedOrigins(form.allowedOrigins),
   };
 }
 
@@ -111,6 +116,38 @@ export function formProblems(form: Form): ReadonlyMap<FieldName, string> {
   return problems;
 }
 
+/** The rows to save: trimmed, empty ones left out. */
+export function savedOrigins(rows: readonly string[]): string[] {
+  return rows.map((row) => row.trim()).filter((row) => row !== "");
+}
+
+/**
+ * The row a refusal of allowedOrigins is about, from its details.path
+ * (/allowedOrigins/2 is the third address saved, which is the third
+ * non-empty row); undefined when it is about the list as a whole.
+ */
+export function originRowOfPath(path: unknown, rows: readonly string[]): number | undefined {
+  const match = typeof path === "string" ? /^\/allowedOrigins\/(\d+)$/.exec(path) : null;
+  if (match?.[1] === undefined) return undefined;
+  let entry = Number(match[1]);
+  for (const [row, text] of rows.entries()) {
+    if (text.trim() === "") continue;
+    if (entry === 0) return row;
+    entry -= 1;
+  }
+  return undefined;
+}
+
+/** A refusal of allowedOrigins in the page's words: the server's, without the setting's name. */
+export function originProblemText(message: string): string {
+  const twice = /^allowedOrigins lists (\S+) twice$/.exec(message);
+  if (twice !== null) return `${twice[1]} is in the list already.`;
+  if (/this server's own address/.test(message)) return "This is this server's own address, which is always allowed. Leave it out.";
+  if (/^allowedOrigins may list at most/.test(message)) return `At most ${MAX_ALLOWED_ORIGINS} addresses can be listed.`;
+  const rest = message.replace(/^allowedOrigins: /, "");
+  return /[.!?]$/.test(rest) ? rest : `${rest}.`;
+}
+
 /** The field a server refusal is about, from its details.path. */
 export function fieldOfPath(path: unknown): FieldName | undefined {
   switch (path) {
@@ -127,6 +164,7 @@ export function fieldOfPath(path: unknown): FieldName | undefined {
     case "/backupKeep":
     case "/syncIntervalSeconds":
     case "/updateCheck":
+    case "/allowedOrigins":
       return path.slice(1) as FieldName;
     case "/tls":
     case "/tls/certFile":
@@ -136,7 +174,7 @@ export function fieldOfPath(path: unknown): FieldName | undefined {
     case "/trustProxy":
       return "https";
     default:
-      return undefined;
+      return typeof path === "string" && path.startsWith("/allowedOrigins/") ? "allowedOrigins" : undefined;
   }
 }
 
@@ -158,6 +196,7 @@ export const FIELD_SETTINGS: Readonly<Record<FieldName, readonly SettingKey[]>> 
   backupKeep: ["backupKeep"],
   syncIntervalSeconds: ["syncIntervalSeconds"],
   updateCheck: ["updateCheck"],
+  allowedOrigins: ["allowedOrigins"],
 };
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkAllowedOrigins, isOriginList, MAX_ALLOWED_ORIGINS, originWarnings, parseAllowedOrigins, parseOrigin, siteOf } from "../src/auth/origins.js";
+import { checkAllowedOrigins, isOriginList, originListProblem, MAX_ALLOWED_ORIGINS, originWarnings, parseAllowedOrigins, parseOrigin, siteOf } from "../src/auth/origins.js";
 import { openToApps } from "../src/http/cors.js";
 import { appsMayCall } from "../src/http/route.js";
 import { ROUTES } from "../src/http/routes.js";
@@ -58,6 +58,19 @@ describe("the list", () => {
     expect(isOriginList(["https://a.example.org", 5])).toBe(false);
     expect(isOriginList("https://a.example.org")).toBe(false);
     expect(isOriginList(["*"])).toBe(false);
+  });
+});
+
+describe("a problem in the list", () => {
+  it("names the entry it is about", () => {
+    const server = "https://db.example.org";
+    expect(originListProblem(["https://a.example.org", "https://b.example.org"], server)).toBeUndefined();
+    expect(originListProblem(["https://a.example.org", "https://a.example.org/x"], server)?.index).toBe(1);
+    expect(originListProblem(["https://a.example.org", "HTTPS://A.example.org"], server)).toEqual({ index: 1, problem: "allowedOrigins lists https://a.example.org twice" });
+    expect(originListProblem(["https://db.example.org:443"], server)?.index).toBe(0);
+    expect(originListProblem(["https://db.example.org:443"], server)?.problem).toContain("this server's own address");
+    const many = Array.from({ length: MAX_ALLOWED_ORIGINS + 1 }, (_, i) => `https://a${i}.example.org`);
+    expect(originListProblem(many, server)).toEqual({ problem: `allowedOrigins may list at most ${MAX_ALLOWED_ORIGINS} addresses` });
   });
 });
 

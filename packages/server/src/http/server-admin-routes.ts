@@ -4,7 +4,7 @@
 
 import { isAbsolute } from "node:path";
 import { BackupNoSpaceError, BackupsOffError, type Backups } from "../backups/backups.js";
-import { checkAllowedOrigins, originWarnings } from "../auth/origins.js";
+import { checkAllowedOrigins, originListProblem, originWarnings } from "../auth/origins.js";
 import { RestoreError } from "../backups/restore.js";
 import { compareSetNames } from "../backups/sets.js";
 import { checkIssuer } from "../oidc-discovery.js";
@@ -66,7 +66,12 @@ async function checkedSettings(context: Context, body: Body): Promise<Settings> 
   for (const key of SETTING_KEYS) {
     if (key === "tls") continue;
     if (key === "allowedOrigins") {
-      const checked = checkAllowedOrigins(body.allowedOrigins ?? saved.allowedOrigins);
+      // A problem with one entry names it (/allowedOrigins/2), so a page can
+      // show it there.
+      const given = body.allowedOrigins ?? saved.allowedOrigins;
+      const found = originListProblem(given, String(values["publicUrl"]));
+      if (found !== undefined) throw invalid(found.index === undefined ? key : `${key}/${found.index}`, found.problem);
+      const checked = checkAllowedOrigins(given);
       if (!checked.ok) throw invalid(key, checked.problem);
       values[key] = checked.value;
       continue;
@@ -190,7 +195,7 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
     responses: {
       200: json("The settings as saved and as now in effect; ETag is their new version.", ServerSettingsView, { etag: true }),
       400: json(
-        'INVALID_INPUT: a setting can\'t be used (details.path names it). details.reason "plainHttp": an http:// address that leaves this machine, saved only with allowPlainHttp.',
+        'INVALID_INPUT: a setting can\'t be used (details.path names it; /allowedOrigins/2 names one entry of the list). details.reason "plainHttp": an http:// address that leaves this machine, saved only with allowPlainHttp.',
         ErrorBody,
       ),
     },

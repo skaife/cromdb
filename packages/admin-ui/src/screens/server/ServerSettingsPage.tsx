@@ -18,6 +18,7 @@ import { useRefreshMe } from "../../app/session.ts";
 import { usePageTitle } from "../../app/title.ts";
 import { useUnsavedChanges } from "../../app/useUnsavedChanges.tsx";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
+import { AllowedOrigins, type OriginProblem } from "./AllowedOrigins.tsx";
 import { RestartBanner } from "./RestartBanner.tsx";
 import {
   FIELD_SETTINGS,
@@ -25,6 +26,8 @@ import {
   formOf,
   formProblems,
   hourLabel,
+  originProblemText,
+  originRowOfPath,
   settingsOf,
   shownValue,
   anythingWaiting,
@@ -50,6 +53,7 @@ export function ServerSettingsPage() {
   const [stale, setStale] = useState(false);
   const [saving, setSaving] = useState(false);
   const [askPlainHttp, setAskPlainHttp] = useState<string | undefined>(undefined);
+  const [originProblem, setOriginProblem] = useState<OriginProblem | undefined>(undefined);
 
   const load = useCallback(() => {
     setStale(false);
@@ -58,6 +62,7 @@ export function ServerSettingsPage() {
         setLoaded({ kind: "ready", view: data, version: version ?? "" });
         setForm(formOf(data.saved));
         setProblems(new Map());
+        setOriginProblem(undefined);
       },
       (error: unknown) => setLoaded({ kind: "failed", message: errorMessage(error) }),
     );
@@ -94,6 +99,7 @@ export function ServerSettingsPage() {
     if (view === undefined || form === undefined || loaded.kind !== "ready") return;
     const found = formProblems(form);
     setProblems(found);
+    setOriginProblem(undefined);
     setMessage(undefined);
     if (found.size > 0) {
       setMessage({ kind: "error", text: "Some settings need fixing first; each says why." });
@@ -116,6 +122,9 @@ export function ServerSettingsPage() {
         setStale(true);
       } else if (error instanceof ApiError && error.code === "INVALID_INPUT" && error.details?.["reason"] === "plainHttp") {
         setAskPlainHttp(error.message);
+      } else if (error instanceof ApiError && error.code === "INVALID_INPUT" && fieldOfPath(error.details?.["path"]) === "allowedOrigins") {
+        setOriginProblem({ row: originRowOfPath(error.details?.["path"], form.allowedOrigins), text: originProblemText(error.message) });
+        setMessage({ kind: "error", text: "Not saved: an app's address can't be used, and says why." });
       } else if (error instanceof ApiError && error.code === "INVALID_INPUT" && fieldOfPath(error.details?.["path"]) !== undefined) {
         const field = fieldOfPath(error.details?.["path"]) as FieldName;
         setProblems(new Map([[field, error.message]]));
@@ -289,6 +298,14 @@ export function ServerSettingsPage() {
           <p className="muted small group-note">Changing the issuer is checked against its discovery document before it is saved.</p>
         </fieldset>
 
+        <AllowedOrigins
+          rows={form.allowedOrigins}
+          onChange={(allowedOrigins) => setForm({ ...form, allowedOrigins })}
+          warnings={view.allowedOriginWarnings}
+          problem={originProblem}
+          publicUrl={view.saved.publicUrl}
+        />
+
         <fieldset className="card settings-group">
           <legend>Sessions</legend>
           {row("sessionIdleMinutes", "Log out after idle (minutes)", text("sessionIdleMinutes", { inputMode: "numeric", className: "number-input" }), "From 5 minutes to 30 days.")}
@@ -356,6 +373,7 @@ export function ServerSettingsPage() {
           <button type="button" className="button" disabled={saving || !dirty} onClick={() => {
             setForm(formOf(view.saved));
             setProblems(new Map());
+            setOriginProblem(undefined);
             setMessage(undefined);
           }}>
             Discard changes
@@ -391,7 +409,7 @@ export function ServerSettingsPage() {
 }
 
 /** The fields typed as text (every one but the update check's checkbox). */
-type TextField = Exclude<FieldName, "updateCheck">;
+type TextField = Exclude<FieldName, "updateCheck" | "allowedOrigins">;
 
 interface ControlProps {
   readonly id: string;

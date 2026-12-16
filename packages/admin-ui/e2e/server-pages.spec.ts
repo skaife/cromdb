@@ -25,7 +25,7 @@ test("Settings shows every group, with the restart ones tagged and the secret ne
   const watched = await watch(page);
   await logIn(page, "ada");
   await openPage(page, "Settings", "Server settings");
-  for (const group of ["General", "Network and HTTPS", "Login", "Sessions", "Maintenance"]) {
+  for (const group of ["General", "Network and HTTPS", "Login", "Apps on other addresses", "Sessions", "Maintenance"]) {
     await expect(page.getByRole("group", { name: group })).toBeVisible();
   }
   await expect(field(page, "Server name")).toHaveValue("dev-server");
@@ -93,6 +93,76 @@ test("Settings says what is wrong at the setting, from the page and from the ser
   await checkScreen(page, info, "server-settings-problem", watched);
   await page.getByRole("button", { name: "Discard changes" }).click();
   await expect(field(page, "Time zone")).toHaveValue("");
+});
+
+test("Settings lists apps on other addresses, with the server's warnings, in effect at once", async ({ page }, info) => {
+  const watched = await watch(page);
+  await logIn(page, "ada");
+  await openPage(page, "Settings", "Server settings");
+  const card = page.getByRole("group", { name: "Apps on other addresses" });
+  await expect(card).toContainText("No apps listed.");
+  await expect(card).not.toContainText("restart");
+  await expect(card).toContainText("List only apps you run and trust, served over https.");
+  await expect(card).toContainText("works under that one address only");
+  // Add moves to the new field; typing there needs no mouse.
+  await card.getByRole("button", { name: "Add an app" }).click();
+  await expect(card.getByRole("textbox", { name: "App address 1" })).toBeFocused();
+  await page.keyboard.type("HTTP://127.0.0.1:5173/");
+  await card.getByRole("button", { name: "Add an app" }).click();
+  await expect(card.getByRole("textbox", { name: "App address 2" })).toBeFocused();
+  await page.keyboard.type("http://shop.example:3000");
+  await saveSettings(page);
+  // Saved as browsers send it, with the warnings under the address they are about.
+  await expect(card.getByRole("textbox", { name: "App address 1" })).toHaveValue("http://127.0.0.1:5173");
+  const shop = card.getByRole("textbox", { name: "App address 2" });
+  await expect(shop).toHaveAccessibleDescription(/plain http and leaves this machine.*another site than this server/);
+  await expect(card).toContainText("Apps on other sites need API tokens");
+  await checkScreen(page, info, "server-settings-apps", watched);
+  // In effect at once: the server answers the listed app's preflight.
+  const preflight = await page.request.fetch("/api/v0/me", { method: "OPTIONS", headers: { origin: "http://127.0.0.1:5173", "access-control-request-method": "GET" } });
+  expect(preflight.headers()["access-control-allow-origin"]).toBe("http://127.0.0.1:5173");
+  // Remove takes focus to the next address, then to Add; back as it was for the other tests.
+  await card.getByRole("button", { name: "Remove http://127.0.0.1:5173" }).click();
+  await expect(card.getByRole("textbox", { name: "App address 1" })).toBeFocused();
+  await expect(card.getByRole("textbox", { name: "App address 1" })).toHaveValue("http://shop.example:3000");
+  await card.getByRole("button", { name: "Remove http://shop.example:3000" }).click();
+  await expect(card.getByRole("button", { name: "Add an app" })).toBeFocused();
+  await saveSettings(page);
+  await expect(card).toContainText("No apps listed.");
+});
+
+test("Settings shows a refused app address at its row, and the limit of 50", async ({ page }, info) => {
+  const watched = await watch(page);
+  await logIn(page, "ada");
+  await openPage(page, "Settings", "Server settings");
+  const card = page.getByRole("group", { name: "Apps on other addresses" });
+  const add = card.getByRole("button", { name: "Add an app" });
+  for (const [index, text] of ["https://app.example.org", "", "https://app.example.org/notes"].entries()) {
+    await add.click();
+    await expect(card.getByRole("textbox", { name: `App address ${index + 1}` })).toBeFocused();
+    await page.keyboard.type(text);
+  }
+  await page.getByRole("button", { name: "Save settings" }).click();
+  // The empty row is left out, so the refused address is still the third row.
+  const third = card.getByRole("textbox", { name: "App address 3" });
+  await expect(third).toHaveAttribute("aria-invalid", "true");
+  await expect(third).toHaveAccessibleDescription(/must be only the scheme, host and port/);
+  await expect(card.getByRole("textbox", { name: "App address 1" })).not.toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("alert")).toContainText("an app's address can't be used");
+  watched.problems.splice(0);
+  await checkScreen(page, info, "server-settings-apps-problem", watched);
+  await third.fill(new URL(page.url()).origin);
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(third).toHaveAccessibleDescription(/this server's own address, which is always allowed/);
+  watched.problems.splice(0);
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(card).toContainText("No apps listed.");
+  // At 50 rows, Add stops and says why.
+  for (let i = 0; i < 50; i += 1) await add.click();
+  await expect(add).toBeDisabled();
+  await expect(card).toContainText("At most 50 addresses. Remove one to add another.");
+  await checkScreen(page, info, "server-settings-apps-full", watched);
+  await page.getByRole("button", { name: "Discard changes" }).click();
 });
 
 test("Settings asks before saving a plain http address that leaves the machine", async ({ page }, info) => {
