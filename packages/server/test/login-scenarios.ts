@@ -384,6 +384,19 @@ export function loginScenarios(makeHarness: () => Promise<LoginHarness>): void {
       expect((await browser.api("GET", "/api/v0/me")).status).toBe(401);
     });
 
+    it("the provider takes the way back to a path, by /auth/logged-out", async () => {
+      const browser = await admin();
+      const response = await browser.request(`/auth/logout?returnTo=${encodeURIComponent("/orders/")}`, { method: "POST" });
+      expect(response.status).toBe(303);
+      const target = new URL(response.headers.get("location") ?? "");
+      expect(target.searchParams.get("post_logout_redirect_uri")).toBe(`${PUBLIC_URL}/auth/logged-out`);
+      // Registered, so the provider doesn't refuse it: the fake sends the
+      // browser straight back, Keycloak asks the person to confirm first.
+      const provider = await fetch(target, { redirect: "manual" });
+      expect(provider.status, await provider.text()).not.toBe(400);
+      if (provider.status === 302) expect(provider.headers.get("location")).toBe(`${PUBLIC_URL}/auth/logged-out?state=${encodeURIComponent(target.searchParams.get("state") ?? "")}`);
+    });
+
     it("says so when the provider can't be reached, and recovers", async () => {
       t.offline = true;
       const browser = t.browser();

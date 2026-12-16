@@ -1,4 +1,4 @@
-// Logouts on their way back to an app on another address, in memory only.
+// Logouts on their way back to an app, in memory only.
 // The login service's logout sends the browser to /auth/logged-out with the
 // state it was given; the state names where to go on to. Each lasts 10
 // minutes and can be taken once, like a login in progress.

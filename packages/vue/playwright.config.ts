@@ -22,6 +22,8 @@ const DESKTOP = { width: 1280, height: 800 };
 
 export default defineConfig({
   testDir: "e2e",
+  // The tests on two origins have their own config (playwright.origins.config.ts).
+  testIgnore: "origins/**",
   // One server for all, one test at a time.
   workers: 1,
   fullyParallel: false,

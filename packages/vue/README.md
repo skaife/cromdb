@@ -62,9 +62,11 @@ it was. Someone who never signed in is just not `signedIn`. While the
 session has ended, coming back to the tab asks again, so signing in in
 another tab brings this one back. `login(returnTo?)` and
 `logout(returnTo?)` leave the page: `login()` keeps the tab's drafts for
-the way back, and `logout()` removes every draft in the tab first. An app
-on another address comes back to `returnTo` after either (default: the
-current page). Also `loading`, `error` and `recheck()`.
+the way back, and `logout()` removes every draft in the tab first.
+`login()` comes back to `returnTo` (default: the current page);
+`logout()` comes back to it when given, which needs the login service set
+up for it (see the client's README). An app on another address comes back
+to the current page after `logout()` too. Also `loading`, `error` and `recheck()`.
 
 `crossSite` turns true when the server answers `CROSS_SITE`: the app is on
 another site than the server, so the browser doesn't send it the session
@@ -280,6 +282,12 @@ book on the composables (`e2e/app`, never published), serve it with
 `vite preview` beside a real server with a fake login service, and use it
 as two people at once: someone else saving first, a document deleted
 under someone editing it, a refresh, a session that ends mid-edit, and a
-server that holds a save until it has synced with another. The app is
-also a short example of the composables in use. Set `CROMDB_SCREENS` to a
+server that holds a save until it has synced with another. Then the same
+app on another address than the server (`playwright.origins.config.ts`),
+over http and over https: signing in and out, saving, someone saving
+first, a server that is still joining, and what must fail (an address
+that isn't listed, an app on another site, an address taken off the
+list). The browsers are told the test's host names (`*.cromdb.localhost`,
+`other.localhost`) directly, so no hosts file is needed. The app is also
+a short example of the composables in use. Set `CROMDB_SCREENS` to a
 folder to save screenshots of the main moments.

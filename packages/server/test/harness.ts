@@ -263,7 +263,7 @@ export interface LoginHarness {
 const user = (username: string, email: string, name?: string): TestUser => ({ username, password: `${username}-password`, email, ...(name === undefined ? {} : { name }) });
 
 /** The fake provider as a login harness. */
-export async function fakeHarness(options: { alg?: "RS256" | "ES256" } = {}): Promise<LoginHarness & { provider: FakeProvider }> {
+export async function fakeHarness(options: { alg?: "RS256" | "ES256"; noLogout?: boolean } = {}): Promise<LoginHarness & { provider: FakeProvider }> {
   const users = {
     admin: user("admin", "admin@example.com", "Ada Admin"),
     invited: user("ivy", "ivy@example.com", "Ivy Invited"),
@@ -284,10 +284,10 @@ export async function fakeHarness(options: { alg?: "RS256" | "ES256" } = {}): Pr
     clientId: c.clientId,
     secret: c.secret,
     redirectUris: [`${PUBLIC_URL}/auth/callback`, "https://localhost:8443/auth/callback"],
-    postLogoutRedirectUris: [`${PUBLIC_URL}/`, "https://localhost:8443/"],
+    postLogoutRedirectUris: [`${PUBLIC_URL}/`, "https://localhost:8443/", `${PUBLIC_URL}/auth/logged-out`, "https://localhost:8443/auth/logged-out"],
   }));
   const provider = await fakeProvider([
-    { name: "cromdb", ...(options.alg === undefined ? {} : { alg: options.alg }), clients, users: fakeUsers },
+    { name: "cromdb", ...(options.alg === undefined ? {} : { alg: options.alg }), noLogout: options.noLogout === true, clients, users: fakeUsers },
     { name: "other", clients, users: fakeUsers },
   ]);
   return {

@@ -26,6 +26,7 @@ Contents: [What you need](#what-you-need) ·
 [Upgrading](#upgrading) ·
 [Running two or more servers](#running-two-or-more-servers) ·
 [Behind a proxy](#behind-a-proxy) ·
+[Apps on another address](#apps-on-another-address) ·
 [Without Compose](#without-compose) · [Variables](#variables)
 
 ## What you need
@@ -126,7 +127,9 @@ Then:
    - Valid redirect URIs: the server's public URL followed by
      `/auth/callback`, such as `http://localhost:8080/auth/callback`.
      Valid post logout redirect URIs: the public URL followed by `/`, such
-     as `http://localhost:8080/`. Save.
+     as `http://localhost:8080/`. Save. (For logouts that come back to an
+     app, add one more later: see
+     [Apps on another address](#apps-on-another-address).)
    - The Credentials tab shows the Client secret. It goes in
      `CROMDB_CLIENT_SECRET` (or a file, see below).
 
@@ -674,6 +677,65 @@ db1.example.com {
     reverse_proxy 127.0.0.1:8080
 }
 ```
+
+## Apps on another address
+
+A web app served somewhere else (its own container, a static file host)
+can call CromDB from the person's browser, with the person's session.
+The browser sends CromDB's session cookie with the app's calls only when
+the two are on the same site, so set them up like this:
+
+- **Host names, on one domain.** For example the app at
+  `https://app.home.example.org` and CromDB at
+  `https://db.home.example.org`: both end in `example.org`, so they are
+  one site. Use names, not IP addresses: two IP addresses are two sites.
+  The same name or IP address with another port is the same site, so an
+  app on `https://db.home.example.org:8443` works too.
+- **The same scheme on both**, and HTTPS: an `http://` app next to an
+  `https://` CromDB is another site. Serve CromDB over HTTPS as in
+  [HTTPS](#https), with its own certificate or behind the proxy, and the
+  app the same way. Each name needs a certificate, or one certificate
+  for `*.home.example.org` covers them all.
+- **The list.** A server admin lists the app's address on the admin UI's
+  Settings page, under Apps on other addresses, or with a command:
+
+  ```sh
+  docker compose stop
+  docker compose run --rm cromdb config set allowedOrigins "https://app.home.example.org"
+  docker compose start
+  ```
+
+  Each entry is exact: scheme, host and port, no path. A change on the
+  Settings page takes effect at once. With two or more servers, list the
+  app on each server it calls.
+- **The login service.** For logout to come back to the app, register
+  `<public URL>/auth/logged-out` as one more post-logout redirect URI,
+  beside `<public URL>/`. In Keycloak: Clients, `cromdb`, Valid post
+  logout redirect URIs, such as `https://db.home.example.org/auth/logged-out`.
+  An app served under a path on CromDB's own address (`/orders/`, say)
+  that logs out back to itself needs it too. Logging out without coming
+  back to a page needs nothing more, so setups without such apps need no
+  change.
+
+**On another site.** An app on `https://app.example.com` calling CromDB
+on `https://db.example.org` is on another site. The browser sends it no
+cookie, so every call is refused (`401`, error code `CROSS_SITE`), and
+signing in again doesn't help. The app should tell the person it can't
+use CromDB from where it is served. Apps on other sites need API tokens,
+which come later. When the list is saved, the server warns about an app
+on another site, and about plain `http://`.
+
+**What listing an app means.** Every script on that address acts as the
+person signed in to CromDB in that browser, with all their access to
+databases, reading and writing. A cross-site scripting hole in the app is
+one in CromDB for its users. List only apps you run and trust, served over
+HTTPS. The server-admin pages and routes are never open to listed apps.
+
+**One public name.** CromDB works under its public URL only: the login,
+the cookie and the checks on where a request comes from all use it.
+Reaching the same server by another name or its IP address is not
+supported, and listing that address as an app doesn't make the admin UI
+work there.
 
 ## Without Compose
 

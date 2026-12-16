@@ -173,7 +173,8 @@ export interface CromDBClient {
   /**
    * Ends the session: the page is left, for the login service's own logout. From another origin
    * the browser then comes back to returnTo (default: the current page). On the server's own
-   * origin returnTo isn't used: the server's home page is where it ends.
+   * origin it comes back to returnTo, a path, when one is given; without one it ends at the
+   * server's home page.
    */
   logout(returnTo?: string): void;
   /** Listens for any call refused because the person isn't signed in (401), but not for CROSS_SITE, as signing in again can't help there. Returns what stops listening. */
@@ -447,7 +448,10 @@ export function createClient(options: ClientOptions = {}): CromDBClient {
       if (globalThis.document === undefined) throw new TypeError("logout() needs a page to leave");
       const form = globalThis.document.createElement("form");
       form.method = "post";
-      form.action = crossOrigin ? `${base}/auth/logout?returnTo=${encodeURIComponent(absoluteReturnTo(returnTo))}` : `${base}/auth/logout`;
+      // On the server's own origin, only a returnTo given is sent: a plain
+      // logout needs nothing more registered at the login service.
+      const back = crossOrigin ? absoluteReturnTo(returnTo) : returnTo;
+      form.action = back === undefined ? `${base}/auth/logout` : `${base}/auth/logout?returnTo=${encodeURIComponent(back)}`;
       form.style.display = "none";
       globalThis.document.body.append(form);
       form.submit();

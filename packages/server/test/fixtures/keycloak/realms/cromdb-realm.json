@@ -33,7 +33,7 @@
       "webOrigins": [],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://localhost:8080/##https://localhost:8443/"
+        "post.logout.redirect.uris": "http://localhost:8080/##https://localhost:8443/##http://localhost:8080/auth/logged-out##https://localhost:8443/auth/logged-out"
       }
     },
     {
@@ -56,7 +56,7 @@
       "webOrigins": [],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://localhost:8080/##https://localhost:8443/"
+        "post.logout.redirect.uris": "http://localhost:8080/##https://localhost:8443/##http://localhost:8080/auth/logged-out##https://localhost:8443/auth/logged-out"
       }
     }
   ],

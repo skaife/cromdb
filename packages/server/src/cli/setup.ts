@@ -431,6 +431,7 @@ export async function setup(
   io.out(`Register this in the login provider, for client ${JSON.stringify(oidcClientId)}:`);
   io.out(`  Redirect URI:              ${publicUrl}/auth/callback`);
   io.out(`  Post-logout redirect URI:  ${publicUrl}/`);
+  io.out(`                             ${publicUrl}/auth/logged-out  (for logouts back to an app)`);
   io.out(`  Scopes:                    openid, email and profile`);
   io.out("");
   io.out(`This server's key fingerprint: ${fingerprint(publicKey)}`);

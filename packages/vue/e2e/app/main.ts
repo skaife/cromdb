@@ -6,6 +6,9 @@
 // edit), /:db/new (a new one; ?parent=ID puts it under another). ?checkEvery=N
 // on any page sets how often an open address is checked for changes made
 // elsewhere, in seconds.
+//
+// The server is the page's own origin, or another address when the test
+// serves one in window.cromdbServer (../vite.config.ts).
 
 import { createApp, defineComponent, h, ref, type VNode } from "vue";
 import { createCromDB, useSession } from "@cromdb/vue";
@@ -14,23 +17,30 @@ import { currentPath, link, onRoute } from "./router.js";
 
 const App = defineComponent({
   setup() {
-    const { person, signedIn, sessionEnded, loading, login, logout } = useSession();
+    const { person, signedIn, sessionEnded, crossSite, loading, login, logout } = useSession();
     const path = ref(currentPath());
     onRoute((to) => (path.value = to));
 
     const header = (): VNode =>
       h("header", [
         h("nav", { "aria-label": "Main" }, [link("/", "Databases")]),
-        sessionEnded.value
-          ? h("div", { role: "alert" }, [
-              h("p", "Your session ended. Sign in again to carry on: your changes are kept."),
-              h("button", { type: "button", onClick: () => login() }, "Sign in again"),
-            ])
-          : signedIn.value
-            ? h("p", [`Signed in as ${person.value?.displayName ?? person.value?.email ?? ""} `, h("button", { type: "button", onClick: () => logout() }, "Sign out")])
-            : loading.value
-              ? h("p", "Checking who is signed in")
-              : h("button", { type: "button", onClick: () => login() }, "Sign in"),
+        crossSite.value
+          ? h("p", { role: "alert" }, "This app can't use CromDB from where it is served.")
+          : sessionEnded.value
+            ? h("div", { role: "alert" }, [
+                h("p", "Your session ended. Sign in again to carry on: your changes are kept."),
+                h("button", { type: "button", onClick: () => login() }, "Sign in again"),
+              ])
+            : signedIn.value
+              ? h("p", [
+                  `Signed in as ${person.value?.displayName ?? person.value?.email ?? ""} `,
+                  h("button", { type: "button", onClick: () => logout() }, "Sign out"),
+                  " ",
+                  h("button", { type: "button", onClick: () => logout(currentPath()) }, "Sign out and come back"),
+                ])
+              : loading.value
+                ? h("p", "Checking who is signed in")
+                : h("button", { type: "button", onClick: () => login() }, "Sign in"),
       ]);
 
     const page = (): VNode => {
@@ -48,4 +58,7 @@ const App = defineComponent({
   },
 });
 
-createApp(App).use(createCromDB()).mount("#app");
+const server = (window as { cromdbServer?: string | null }).cromdbServer;
+createApp(App)
+  .use(createCromDB(typeof server === "string" ? { baseUrl: server } : {}))
+  .mount("#app");

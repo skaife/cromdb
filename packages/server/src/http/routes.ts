@@ -208,7 +208,7 @@ async function callback(context: Context): Promise<Reply> {
   return { status: 302, location: state.returnTo, cookies: [...clear, sessionCookie(services, token, services.sessions.maxAgeSeconds)] };
 }
 
-/** Where the login service's logout sends the browser back to, on its way to an app on another address. */
+/** Where the login service's logout sends the browser back to, on its way back to an app. */
 const LOGGED_OUT_PATH = "/auth/logged-out";
 
 async function logout(context: Context): Promise<Reply> {
@@ -218,9 +218,10 @@ async function logout(context: Context): Promise<Reply> {
   }
   const cookies = [sessionCookie(services, "", 0)];
   const returnTo = safeReturnTo(context.query["returnTo"], services.settings.allowedOrigins);
-  if (!returnTo.startsWith("/")) {
-    // Back to an app on an allowed origin: through the login service's
-    // logout when it has one, then on from /auth/logged-out.
+  if (returnTo !== "/") {
+    // Back to an app, on a path here or on an allowed origin: through the
+    // login service's logout when it has one, then on from /auth/logged-out.
+    // Without a returnTo, the logout ends at the home page as it always has.
     const state = services.logoutReturns.add(returnTo, services.now());
     const provider = await services.oidc.endSessionUrl(`${services.settings.publicUrl}${LOGGED_OUT_PATH}`, state);
     if (provider === undefined) services.logoutReturns.take(state, services.now());
@@ -299,7 +300,7 @@ const SERVER_ROUTES: readonly Route[] = [
       returnTo: {
         type: "string",
         description:
-          "An absolute URL on one of the allowed origins (allowedOrigins) to end up at: the login service's logout then returns to /auth/logged-out, which goes on to it. Anything else ends up at this server's /.",
+          "Where to end up: a path on this server, or an absolute URL on one of the allowed origins (allowedOrigins). The login service's logout then returns to /auth/logged-out, which goes on to it. Without it, or with anything else, the logout ends at this server's /.",
       },
     },
     responses: {
@@ -315,11 +316,11 @@ const SERVER_ROUTES: readonly Route[] = [
     method: "get",
     path: LOGGED_OUT_PATH,
     operationId: "loggedOut",
-    summary: "Where the login service's logout returns the browser to on its way to an app on another address: goes on to it.",
+    summary: "Where the login service's logout returns the browser to on its way back to an app: goes on to it.",
     tag: "browser",
     auth: "none",
     query: { state: { type: "string", description: "The state this server gave the login service's logout; used once, within 10 minutes." } },
-    responses: { 303: { description: "To the app the logout came from, if its origin is still allowed; otherwise to /.", redirect: true } },
+    responses: { 303: { description: "To the page the logout asked for, a path here or an app whose origin is still allowed; otherwise to /.", redirect: true } },
     handler: loggedOut,
   },
   {

@@ -570,9 +570,17 @@ package's settings on GitHub.
 The server logs people in with the provider set up by `setup`, using the
 authorization code flow with PKCE (S256), state and nonce. Register at the
 provider the redirect URI `<public URL>/auth/callback` and the post-logout
-redirect URI `<public URL>/`, and give the client the `email` scope. With
-apps on other addresses, register `<public URL>/auth/logged-out` as a
-post-logout redirect URI too (see Apps on other addresses).
+redirect URI `<public URL>/`, and give the client the `email` scope.
+
+A plain logout (`POST /auth/logout`) ends at `<public URL>/`. A logout can
+come back to a page instead: `POST /auth/logout?returnTo=` takes a path on
+this server (for an app served under a path, such as `/orders/`) or an
+absolute URL on a listed origin (see Apps on other addresses). The server
+then goes through the login service's logout and back by
+`<public URL>/auth/logged-out`, which must also be registered at the login
+service as a post-logout redirect URI. Without it, the login service
+refuses such a logout; a plain logout needs nothing more. A `returnTo`
+that isn't a safe path or a listed origin is a plain logout.
 
 The server checks the ID token's signature against the provider's keys
 (RS256 or ES256 only), its issuer, audience, authorized party, expiry and
@@ -664,9 +672,8 @@ each server it calls.
   other servers call.
 - Login and logout come back to the app. `/auth/login?returnTo=` takes an
   absolute URL on a listed origin; `POST /auth/logout?returnTo=` does too,
-  and then goes through the login service's logout and back by
-  `<public URL>/auth/logged-out`, which must be registered at the login
-  service as a post-logout redirect URI. Any other address returns to `/`.
+  by `<public URL>/auth/logged-out`, which must be registered at the login
+  service (see Login). Any other address returns to `/`.
 - An app on another site gets no cookie, so every call it makes is `401`.
   The server says so in the answer (`details.reason` `CROSS_SITE`), so the
   app can tell the person instead of sending them to log in again and

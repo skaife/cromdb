@@ -24,6 +24,12 @@
 //                        joins the dev server at URL (the first time), and
 //                        runs no provider of its own: people log in through
 //                        that server's. --server-name names it.
+//   --tls-cert FILE      with an https public URL, the server serves HTTPS
+//   --tls-key FILE       itself with these (the first time); without them it
+//                        serves plain HTTP behind whatever gives the https
+//   --allowed-origin URL list a web app on another address in
+//                        allowedOrigins (repeatable), with "config set" at
+//                        each start
 //
 // Logging in shows the fake provider's page of people to pick from. Ada
 // Admin is the server admin; Ivy, Ned and Bob are invited, not admins. Frank
@@ -52,6 +58,9 @@ const { values } = parseArgs({
     redirect: { type: "string", multiple: true, default: [] },
     join: { type: "string" },
     "server-name": { type: "string" },
+    "tls-cert": { type: "string" },
+    "tls-key": { type: "string" },
+    "allowed-origin": { type: "string", multiple: true, default: [] },
   },
 });
 const publicUrl = values["public-url"].replace(/\/$/, "");
@@ -76,7 +85,7 @@ const provider =
         [
           {
             name: "dev",
-            clients: [{ ...CLIENT, redirectUris: publicUrls.map((url) => `${url}/auth/callback`), postLogoutRedirectUris: publicUrls.map((url) => `${url}/`) }],
+            clients: [{ ...CLIENT, redirectUris: publicUrls.map((url) => `${url}/auth/callback`), postLogoutRedirectUris: publicUrls.flatMap((url) => [`${url}/`, `${url}/auth/logged-out`]) }],
             users: DEV_PEOPLE,
           },
         ],
@@ -118,7 +127,7 @@ if (made) {
       values["server-name"] ?? "dev-server",
       "--public-url",
       publicUrl,
-      ...(publicUrl.startsWith("https:") ? ["--no-tls"] : []),
+      ...(!publicUrl.startsWith("https:") ? [] : values["tls-cert"] !== undefined && values["tls-key"] !== undefined ? ["--tls-cert", values["tls-cert"], "--tls-key", values["tls-key"]] : ["--no-tls"]),
       "--trust-proxy",
       "no",
       "--listen",
@@ -132,6 +141,19 @@ if (made) {
     await provider?.close();
     process.exit(status ?? 1);
   }
+}
+
+async function cli(args: string[]): Promise<void> {
+  const child = spawn(process.execPath, [join(serverDir, "dist", "cli", "main.js"), ...args], { stdio: "inherit" });
+  const status = await new Promise<number | null>((resolve) => child.on("exit", resolve));
+  if (status !== 0) {
+    await provider?.close();
+    process.exit(status ?? 1);
+  }
+}
+
+if (values["allowed-origin"].length > 0) {
+  await cli(["config", "set", "allowedOrigins", values["allowed-origin"].join(" "), "--data", dataDir]);
 }
 
 // The update check never asks GitHub here: its tags are this version and the

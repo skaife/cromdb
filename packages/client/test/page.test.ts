@@ -99,9 +99,14 @@ describe("in a page on another origin than the server", () => {
     expect(submit).toHaveBeenCalledTimes(2);
   });
 
-  it("on the server's own origin, signs out as before, whatever returnTo says", () => {
+  it("on the server's own origin, sends returnTo only when it is given", () => {
     vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => undefined);
-    createClient().logout("/bye");
-    expect(document.querySelector("form")?.action).toBe(`${window.location.origin}/auth/logout`);
+    const client = createClient();
+    client.logout("/orders/?view=all");
+    client.logout();
+    expect([...document.querySelectorAll("form")].map((form) => form.action)).toEqual([
+      `${window.location.origin}/auth/logout?returnTo=${encodeURIComponent("/orders/?view=all")}`,
+      `${window.location.origin}/auth/logout`,
+    ]);
   });
 });

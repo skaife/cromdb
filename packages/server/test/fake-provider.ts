@@ -34,6 +34,8 @@ export interface FakeClient {
 export interface FakeRealmOptions {
   readonly name: string;
   readonly alg?: "RS256" | "ES256";
+  /** Leave end_session_endpoint out of the discovery document: a provider with no logout. */
+  readonly noLogout?: boolean;
   readonly clients: readonly FakeClient[];
   readonly users: readonly FakeUser[];
 }
@@ -140,9 +142,9 @@ export async function fakeProvider(realms: readonly FakeRealmOptions[], provider
   let origin = "";
   const issuer = (realm: string) => `${origin}/realms/${realm}`;
 
-  function discovery(realm: string) {
+  function discovery(realm: string, noLogout: boolean) {
     const base = `${issuer(realm)}/protocol/openid-connect`;
-    return {
+    const document = {
       issuer: issuer(realm),
       authorization_endpoint: `${base}/auth`,
       token_endpoint: `${base}/token`,
@@ -162,6 +164,9 @@ export async function fakeProvider(realms: readonly FakeRealmOptions[], provider
       backchannel_logout_supported: true,
       frontchannel_logout_supported: true,
     };
+    if (!noLogout) return document;
+    const { end_session_endpoint: _, ...withoutLogout } = document;
+    return withoutLogout;
   }
 
   async function sign(realmName: string, claims: JWTPayload, header: Record<string, unknown> = {}): Promise<string> {
@@ -277,7 +282,11 @@ export async function fakeProvider(realms: readonly FakeRealmOptions[], provider
     if (client === undefined || target === null || !client.postLogoutRedirectUris.includes(target)) {
       return sendPage(res, 400, "Invalid redirect uri");
     }
-    res.writeHead(302, { location: target }).end();
+    // The state goes back as given, as RP-initiated logout says.
+    const back = new URL(target);
+    const state = url.searchParams.get("state");
+    if (state !== null) back.searchParams.set("state", state);
+    res.writeHead(302, { location: back.href }).end();
   }
 
   const server: Server = createServer((req, res) => {
@@ -288,7 +297,7 @@ export async function fakeProvider(realms: readonly FakeRealmOptions[], provider
     const path = match?.[2];
     if (realm === undefined || path === undefined) return sendPage(res, 404, "Realm does not exist");
     const handle = async () => {
-      if (req.method === "GET" && path === "/.well-known/openid-configuration") return sendJson(res, 200, discovery(realm.options.name));
+      if (req.method === "GET" && path === "/.well-known/openid-configuration") return sendJson(res, 200, discovery(realm.options.name, realm.options.noLogout === true));
       if (req.method === "GET" && path === "/protocol/openid-connect/certs") return sendJson(res, 200, { keys: [realm.jwk] });
       if (req.method === "GET" && path === "/protocol/openid-connect/auth") return authorize(realm, url, req, res);
       if (req.method === "POST" && path === "/protocol/openid-connect/token") return token(realm, req, res);

@@ -4,7 +4,7 @@
 
 import { afterAll, describe, expect, it } from "vitest";
 import { ROUTES } from "../src/http/routes.js";
-import { fakeHarness, missingCoverage, ONLY_ON_FAULTS, startTestServer } from "./harness.js";
+import { fakeHarness, missingCoverage, ONLY_ON_FAULTS, PUBLIC_URL, startTestServer } from "./harness.js";
 import { loginScenarios } from "./login-scenarios.js";
 
 describe("login with the fake provider", () => {
@@ -67,6 +67,68 @@ describe("the browser routes", () => {
       // The bare page's form sends no fields, so no body: accepted.
       const empty = await browser.request("/auth/logout", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" } });
       expect(empty.status).toBe(303);
+    } finally {
+      await t.close();
+      await h.close();
+    }
+  });
+});
+
+describe("a logout back to a path on this server", () => {
+  it("goes through the login service's logout and /auth/logged-out, once", async () => {
+    const h = await fakeHarness();
+    const t = await startTestServer(h);
+    try {
+      const browser = t.browser();
+      expect((await browser.login(h, h.users.admin)).status).toBe(302);
+      const logout = await browser.request(`/auth/logout?returnTo=${encodeURIComponent("/orders/?view=all")}`, { method: "POST" });
+      expect(logout.status).toBe(303);
+      const provider = new URL(logout.headers.get("location") ?? "");
+      expect(provider.searchParams.get("post_logout_redirect_uri")).toBe(`${PUBLIC_URL}/auth/logged-out`);
+      const state = provider.searchParams.get("state") ?? "";
+      expect(state).not.toBe("");
+      expect((await browser.api("GET", "/api/v0/me")).status).toBe(401);
+      const back = await browser.request(`/auth/logged-out?state=${encodeURIComponent(state)}`);
+      expect(back.status).toBe(303);
+      expect(back.headers.get("location")).toBe("/orders/?view=all");
+      expect((await browser.request(`/auth/logged-out?state=${encodeURIComponent(state)}`)).headers.get("location")).toBe("/");
+    } finally {
+      await t.close();
+      await h.close();
+    }
+  });
+
+  it("ends at the home page as before without one, or with one that isn't safe", async () => {
+    const h = await fakeHarness();
+    const t = await startTestServer(h);
+    try {
+      for (const query of ["", "?returnTo=", "?returnTo=%2F", `?returnTo=${encodeURIComponent("//evil.example/x")}`, `?returnTo=${encodeURIComponent("/\\evil.example")}`, `?returnTo=${encodeURIComponent("https://evil.example/x")}`]) {
+        const browser = t.browser();
+        expect((await browser.login(h, h.users.admin)).status).toBe(302);
+        const logout = await browser.request(`/auth/logout${query}`, { method: "POST" });
+        expect(logout.status, query).toBe(303);
+        const provider = new URL(logout.headers.get("location") ?? "");
+        expect(provider.searchParams.get("post_logout_redirect_uri"), query).toBe(`${PUBLIC_URL}/`);
+        expect(provider.searchParams.has("state"), query).toBe(false);
+      }
+    } finally {
+      await t.close();
+      await h.close();
+    }
+  });
+
+  it("goes straight there when the login service has no logout", async () => {
+    const h = await fakeHarness({ noLogout: true });
+    const t = await startTestServer(h);
+    try {
+      const browser = t.browser();
+      expect((await browser.login(h, h.users.admin)).status).toBe(302);
+      const logout = await browser.request(`/auth/logout?returnTo=${encodeURIComponent("/orders/")}`, { method: "POST" });
+      expect(logout.status).toBe(303);
+      expect(logout.headers.get("location")).toBe("/orders/");
+      expect((await browser.api("GET", "/api/v0/me")).status).toBe(401);
+      const plain = await browser.request("/auth/logout", { method: "POST" });
+      expect(plain.headers.get("location")).toBe("/");
     } finally {
       await t.close();
       await h.close();

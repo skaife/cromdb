@@ -22,3 +22,5 @@ The first version.
   isn't the page's; `login()` and `loginUrl()` come back to the page's
   full address; `logout(returnTo?)` comes back to the app. The server's
   401 for an app on another site is the error code `CROSS_SITE`.
+- `logout(returnTo)` on the server's own origin comes back to the path
+  given; a plain `logout()` still ends at the server's home page.

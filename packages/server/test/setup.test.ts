@@ -75,6 +75,7 @@ describe("setup from flags", () => {
     expect(readdirSync(data).sort()).toEqual(["databases", "directory.cromdb", "server.cromdb"]);
     expect(io.text()).toContain("Redirect URI:              http://localhost:8080/auth/callback");
     expect(io.text()).toContain("Post-logout redirect URI:  http://localhost:8080/");
+    expect(io.text()).toContain("\n                             http://localhost:8080/auth/logged-out  (for logouts back to an app)\n");
     expect(io.text()).not.toContain("s3cret");
     if (process.platform !== "win32") {
       expect(statSync(data).mode & 0o777).toBe(0o700);

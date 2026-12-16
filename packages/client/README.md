@@ -76,7 +76,7 @@ that stops it.
 | `getPersonCards(ids)` | A `Map` of person ID to display name (`null` when a person has none yet). Asks 100 at a time. |
 | `call(operationId, input)` | Any other operation of the API, typed from its route table: `{ status, data, version }`. |
 | `loginUrl(returnTo?)`, `login(returnTo?)` | Signs in, then comes back to `returnTo` (default: the current page). |
-| `logout(returnTo?)` | Ends the session. Both leave the page. `returnTo` is used by an app on another address. |
+| `logout(returnTo?)` | Ends the session, then comes back to `returnTo` if given. Both leave the page. |
 | `onSessionEnded(listener)` | Called on any 401 but `CROSS_SITE`. Returns a function that stops it. |
 
 A filter is `{ parentId?, topLevel?, orphaned?, inConflict?, where? }`.
@@ -115,7 +115,13 @@ The client sends the person's session cookie, so the app is served from
 the server's own address, its public URL, or from another address of the
 same site that the server lists. `login()` leaves the page for the login
 service and comes back to it signed in. `logout()` posts a form, since the
-server answers with the login service's own logout page.
+server answers with the login service's own logout page, and ends at the
+server's home page. `logout(returnTo)` comes back to `returnTo`, a path,
+instead: for an app served under a path, such as `/orders/`. That needs
+`<public URL>/auth/logged-out` registered at the login service as a
+post-logout redirect URI, beside `<public URL>/` (in Keycloak, the
+client's Valid post logout redirect URIs). A plain `logout()` needs
+nothing more.
 
 A 401 means the person isn't signed in, or the session ended. The client
 tells every `onSessionEnded` listener, then throws. `CROSS_SITE` is the

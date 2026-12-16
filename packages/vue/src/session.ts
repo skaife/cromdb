@@ -39,8 +39,9 @@ export interface Session {
   /** Goes to sign in, and back to returnTo afterwards (default: the current page). Drafts are kept for the way back. */
   login(returnTo?: string): void;
   /**
-   * Ends the session, and removes every draft in the tab. The page is left. An app on another
-   * origin than the server comes back to returnTo afterwards (default: the current page).
+   * Ends the session, and removes every draft in the tab. The page is left. The browser then
+   * comes back to returnTo when one is given. An app on another origin than the server always
+   * comes back (default: the current page).
    */
   logout(returnTo?: string): void;
   /** Asks the server again who is signed in. */
