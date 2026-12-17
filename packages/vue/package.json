@@ -1,7 +1,6 @@
 {
   "name": "@cromdb/vue",
   "version": "0.1.0",
-  "private": true,
   "description": "Vue 3 composables for apps that use a CromDB Server: live, component-bound state on @cromdb/client.",
   "license": "MIT",
   "author": "Scott Skaife <crom@skaife.org>",
@@ -39,6 +38,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
     "test:browser": "vite build -c e2e/vite.config.ts && playwright test && playwright test -c playwright.origins.config.ts"
   },
   "dependencies": {

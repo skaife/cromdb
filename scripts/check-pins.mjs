@@ -7,15 +7,16 @@
 // registry. npm falls back to the registry quietly when the versions stop
 // matching, for example after the engine's version is raised; this makes that
 // fail instead, so the pin is raised on purpose, with the driver's tests run
-// against the new engine. Every workspace package except the engine must be
-// private.
+// against the new engine. Every workspace package but the published ones (the
+// engine, the client and the Vue composables) must be private, and the
+// published ones must not be.
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PUBLISHED = new Set(["cromdb"]);
+const PUBLISHED = new Set(["cromdb", "@cromdb/client", "@cromdb/vue"]);
 
 function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
@@ -31,6 +32,9 @@ const problems = [];
 for (const workspace of workspaces) {
   if (!PUBLISHED.has(workspace.name) && !workspace.private) {
     problems.push(`${workspace.name} must be private`);
+  }
+  if (PUBLISHED.has(workspace.name) && workspace.private) {
+    problems.push(`${workspace.name} is published, so it must not be private`);
   }
   for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
     for (const [name, spec] of Object.entries(workspace.pkg[field] ?? {})) {

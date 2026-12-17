@@ -3,9 +3,16 @@
 `@cromdb/vue`, Vue 3 composables on `@cromdb/client`. While it is 0.x, a
 release may change the API; this file says what changed.
 
-## 0.1.0 (not yet published)
+## 0.1.0
 
 The first version.
+
+Needs CromDB Server 0.7.0 or later for an app on another address, and for
+`logout(returnTo)` on the server's own address to come back to the path.
+With Server 0.6.0, an app served from the server's own address works, but
+`logout()` always ends at the server's home page.
+
+Needs Vue 3.5 or later. It installs `@cromdb/client` 0.1.0.
 
 - `createCromDB()` and `useCromDBClient()`.
 - `useSession()`: the person signed in, and a session that ends.

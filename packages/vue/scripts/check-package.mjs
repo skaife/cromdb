@@ -1,8 +1,9 @@
 // Checks the package installs and works the way an app would get it: packs it
-// and @cromdb/client (not published yet, so its tarball goes in too), checks
-// what the tarball holds, installs both and Vue into a new project in a
-// temporary directory, and runs a small script there that uses the
-// composables in an app's context. Run `npm run build` first.
+// and @cromdb/client (its tarball goes in too, so the check uses the client in
+// this repository, not the one on npm), checks what the tarball holds,
+// installs both and Vue into a new project in a temporary directory, and runs
+// a small script there that uses the composables in an app's context. Run
+// `npm run build` first.
 //
 // Usage: node scripts/check-package.mjs (from packages/vue)
 

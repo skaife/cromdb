@@ -1,6 +1,6 @@
 # @cromdb/client
 
-> **Status: 0.x, early but functional; not yet published.**
+> **Status: 0.x, early but functional.**
 >
 > What works: a typed client for CromDB Server's HTTP API that an app in
 > the browser can use with any framework. It reads, makes, saves and
@@ -17,8 +17,19 @@
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
 
-For Vue, [`@cromdb/vue`](../vue/README.md) builds live, component-bound
+For Vue, [`@cromdb/vue`](https://github.com/skaife/cromdb/blob/main/packages/vue/README.md) builds live, component-bound
 state on this client.
+
+## Install
+
+```sh
+npm install @cromdb/client
+```
+
+It needs a CromDB Server: 0.7.0 or later for an app on another address,
+and for `logout(returnTo)` to come back to a path. With 0.6.0, an app
+served from the server's own address works, but `logout()` always ends at
+the server's home page.
 
 ## Use
 
@@ -170,7 +181,7 @@ come later.
 
 Listing an origin lets every script on it act as the person signed in to
 CromDB. Read
-[Apps on other addresses](../server/README.md#apps-on-other-addresses) in
+[Apps on other addresses](https://github.com/skaife/cromdb/blob/main/packages/server/README.md#apps-on-other-addresses) in
 the server's README before listing one.
 
 ### While developing on another port
@@ -226,7 +237,7 @@ db1.example.com {
 ```
 
 Build the app to live under its path (in Vite, `base: "/orders/"`). Keep
-the limits the [Docker guide](../../docker/README.md#behind-a-proxy) gives
+the limits the [Docker guide](https://github.com/skaife/cromdb/blob/main/docker/README.md#behind-a-proxy) gives
 for `/api/v0/peer/` when servers sync.
 
 ### While developing, through a proxy

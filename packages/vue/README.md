@@ -1,6 +1,6 @@
 # @cromdb/vue
 
-> **Status: 0.x, early but functional; not yet published.**
+> **Status: 0.x, early but functional.**
 >
 > What works: Vue 3 composables for an app that uses a CromDB Server: the
 > person signed in and a session that ends, the databases, people's names,
@@ -8,15 +8,26 @@
 > where someone else saved first), unsaved work kept in the tab across a
 > refresh or a new sign-in, a warning before leaving a page with unsaved
 > work, and resolving a document's conflict. They run on
-> [`@cromdb/client`](../client/README.md).
+> [`@cromdb/client`](https://github.com/skaife/cromdb/blob/main/packages/client/README.md).
 >
-> Not yet: components. Server-side rendering (Nuxt) isn't supported.
+> Not yet: components; API tokens, so an app on another site can't sign
+> in; and server-side rendering (Nuxt).
 >
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
 
-Vue 3.5 or later. The composables are logic only, with no markup: an app
-draws what it likes with them.
+## Install
+
+```sh
+npm install @cromdb/vue vue
+```
+
+Vue 3.5 or later. `@cromdb/client` comes with it. The composables are
+logic only, with no markup: an app draws what it likes with them. They
+need a CromDB Server: 0.7.0 or later for an app on another address, and
+for `logout(returnTo)` to come back to a path; with 0.6.0, an app served
+from the server's own address works, but `logout()` always ends at the
+server's home page.
 
 ## Setup
 
@@ -34,10 +45,10 @@ a temporary 503, default 30 000), as the client does, and `drafts`
 (default true; false keeps no unsaved work in the tab, see
 [Unsaved work kept in the tab](#unsaved-work-kept-in-the-tab)). The app is served
 from the server's own address (see
-[Serving an app beside the server](../client/README.md#serving-an-app-beside-the-server)),
+[Serving an app beside the server](https://github.com/skaife/cromdb/blob/main/packages/client/README.md#serving-an-app-beside-the-server)),
 or from another address of the same site that the server lists, with
 `baseUrl` set to the server's address (see
-[Running an app on another address](../client/README.md#running-an-app-on-another-address);
+[Running an app on another address](https://github.com/skaife/cromdb/blob/main/packages/client/README.md#running-an-app-on-another-address);
 a Vite dev server on `localhost:5173` calling CromDB on `localhost:8080`
 works once `http://localhost:5173` is listed).
 

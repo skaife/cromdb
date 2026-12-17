@@ -32,6 +32,15 @@ The [Docker guide](docker/README.md) covers setting it up with Docker Compose, t
 
 **To try it:** two servers and a login provider in one command, on your own machine, with a short walkthrough: [docker/try](docker/try/README.md). It is for trying only, with known passwords and plain HTTP, and never for real data.
 
+## Web apps
+
+Two npm packages are for web apps that use a CromDB Server from the person's browser. Like the rest of CromDB, they are 0.x, early but functional, and their API may change before 1.0.
+
+- [`@cromdb/client`](packages/client/README.md): a typed client for the server's HTTP API, for any framework. `npm install @cromdb/client`
+- [`@cromdb/vue`](packages/vue/README.md): Vue 3 composables on the client, for the person signed in, lists of documents, editing with the case where someone else saved first, unsaved work kept in the tab, and conflicts. `npm install @cromdb/vue vue`
+
+An app on another address than the server needs Server 0.7.0 or later. Components and API tokens aren't there yet.
+
 ## Demo
 
 The repository has a demo: three replicas of one database, each its own process with its own port and file, syncing over HTTP through small servers built on the public API, with a page to drive them.

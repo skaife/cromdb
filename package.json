@@ -1,7 +1,7 @@
 {
   "name": "cromdb-repo",
   "private": true,
-  "description": "The CromDB repository. The engine is in packages/engine and is published as cromdb. The driver packages in packages/driver and packages/driver-level-4, the browser client in packages/client and its Vue composables in packages/vue, the server in packages/server and its admin UI in packages/admin-ui, are private.",
+  "description": "The CromDB repository. The engine is in packages/engine and is published as cromdb. The browser client in packages/client and its Vue composables in packages/vue are published as @cromdb/client and @cromdb/vue. The driver packages in packages/driver and packages/driver-level-4, the server in packages/server and its admin UI in packages/admin-ui, are private.",
   "license": "MIT",
   "type": "module",
   "workspaces": [

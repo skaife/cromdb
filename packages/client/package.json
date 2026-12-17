@@ -1,7 +1,6 @@
 {
   "name": "@cromdb/client",
   "version": "0.1.0",
-  "private": true,
   "description": "A typed client for the CromDB Server's HTTP API, for apps in the browser, in any framework.",
   "license": "MIT",
   "author": "Scott Skaife <crom@skaife.org>",
@@ -39,6 +38,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
     "gen:api": "node scripts/gen-api.ts"
   },
   "devDependencies": {
