@@ -63,7 +63,7 @@ export function AllowedOrigins({
       <legend>Apps on other addresses</legend>
       <p id={`${id}-intro`} className="muted small group-note">
         Web apps served from another address of the same site as this server ({host}) can call it with the signed-in person&apos;s session once their address is listed here, such as https://app.example.org next to
-        https://db.example.org. In effect as soon as you save.
+        https://db.example.org. The same host on another port is the same site; a different IP address is a different site. In effect as soon as you save.
       </p>
       {rows.length === 0 ? (
         <p className="muted small group-note">No apps listed.</p>

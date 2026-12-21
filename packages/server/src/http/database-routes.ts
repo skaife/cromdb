@@ -119,9 +119,16 @@ export function personId(context: Context): string {
   return context.person.person.personId;
 }
 
-/** The same answer for a database that doesn't exist and one the person can't see. */
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The same answer for a database that doesn't exist and one the person
+ * can't see. Every database ID is a UUID, so anything else is most likely a
+ * name given where the ID belongs: say so.
+ */
 export function noDatabase(databaseId: string): ApiError {
-  return new ApiError("NOT_FOUND", `There is no database ${databaseId} that you can see`);
+  const hint = UUID_SHAPE.test(databaseId) ? "" : ". Databases are addressed by ID, not by name: the database's Settings tab in the admin UI shows its ID";
+  return new ApiError("NOT_FOUND", `There is no database ${databaseId} that you can see${hint}`);
 }
 
 /** The open database the path names, or 404. A database the server couldn't open is 404 too. */

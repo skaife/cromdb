@@ -249,6 +249,17 @@ describe("what every database route refuses", () => {
     expect((await sam.api("POST", `${base(db)}/documents`, { content: {}, fieldTypes: { "/nothing": "datetime" } })).status).toBe(404);
   });
 
+  it("says databases are addressed by ID when the path names one by anything else", async () => {
+    const byName = await admin.api("GET", base("Notes"));
+    expect(byName.status).toBe(404);
+    expect(byName.body.error).toMatchObject({
+      code: "NOT_FOUND",
+      message: "There is no database Notes that you can see. Databases are addressed by ID, not by name: the database's Settings tab in the admin UI shows its ID",
+    });
+    const byId = await admin.api("GET", base("00000000-0000-4000-8000-000000000000"));
+    expect(byId.body.error.message).toBe("There is no database 00000000-0000-4000-8000-000000000000 that you can see");
+  });
+
   it("never serves the directory or the server database, even to a server admin", async () => {
     const ids = [t.server.serverDb.identity.directoryDatabaseId];
     const info = await t.server.databases.driver.call("database.info", { handle: t.server.serverDb.handle });
