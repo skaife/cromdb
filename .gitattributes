@@ -3,3 +3,5 @@
 # Generated, and compared exactly by a test: LF on every OS.
 packages/admin-ui/src/api/schema.ts text eol=lf
 packages/client/src/schema.ts text eol=lf
+packages/vue/docs/first-app.md text eol=lf
+packages/vue/e2e/first-app/** text eol=lf
