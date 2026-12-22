@@ -177,8 +177,9 @@ describe("three cromdb-server processes", () => {
   }, 180_000);
 
   it("hold a stopped server's changes until it syncs again, and take over the home of one that's lost", async () => {
-    const alpha = await start("Alpha", await setUp("Alpha"));
-    const onAlpha = await admin(alpha);
+    const alphaData = await setUp("Alpha");
+    let alpha = await start("Alpha", alphaData);
+    let onAlpha = await admin(alpha);
     const beta = await joined("Beta", alpha, onAlpha);
     const gammaData = await setUp("Gamma", alpha.url);
     let gamma = await start("Gamma", gammaData);
@@ -221,6 +222,10 @@ describe("three cromdb-server processes", () => {
     const address = new URL(gamma.url).host;
     await stop(gamma);
     const whileDown = await write(onAlpha, shared, "While Gamma was down");
+    // Alpha, the one server Gamma syncs with, stops too until Gamma's checks are done:
+    // a started server syncs at once, and that would take Gamma's changes again.
+    const alphaAddress = new URL(alpha.url).host;
+    await stop(alpha);
     gamma = await start("Gamma", gammaData, address);
     onGamma = await admin(gamma);
     // Back, Gamma holds its own changes to both databases until it has synced.
@@ -228,6 +233,8 @@ describe("three cromdb-server processes", () => {
     const held = await onGamma.api("POST", `/api/v0/databases/${shared}/documents`, { content: { title: "Too soon" } });
     expect(held.status).toBe(503);
     expect(held.body.error.code).toBe("SYNC_PENDING");
+    alpha = await start("Alpha", alphaData, alphaAddress);
+    onAlpha = await admin(alpha);
     await sync(onGamma, ids.alpha);
     expect(await title(onGamma, shared, whileDown)).toBe("While Gamma was down");
     const fromGamma = await write(onGamma, shared, "Gamma is back");
