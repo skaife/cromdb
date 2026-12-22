@@ -122,7 +122,8 @@ test("a retired copy has a banner on every tab, and nothing there changes it", a
   await checkScreen(page, info, "database-retired", watched);
   await openTab(page, "Replicas");
   await expect(banner).toBeVisible();
-  await expect(page.getByRole("table", { name: "The replicas" }).getByRole("row").nth(1)).toContainText("Retired");
+  const mine = page.getByRole("table", { name: "The replicas" }).getByRole("row").filter({ hasText: "(this copy)" });
+  await expect(mine.getByRole("cell").first()).toHaveText("Retired");
 });
 
 test("Replicas retires another copy after asking, and warns about one that introduced others", async ({ page }, info) => {
