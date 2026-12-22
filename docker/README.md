@@ -18,6 +18,15 @@ will do.
 To try two servers and a login provider in one command, for trying only,
 see [try](try/README.md).
 
+This guide covers running the image. It leans on
+[the server's README](https://github.com/skaife/cromdb/blob/main/packages/server/README.md)
+for what the server does and its settings. Apps that use the server are
+in the READMEs of
+[@cromdb/client](https://github.com/skaife/cromdb/blob/main/packages/client/README.md)
+and [@cromdb/vue](https://github.com/skaife/cromdb/blob/main/packages/vue/README.md),
+and [Your first app](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/first-app.md)
+builds one step by step.
+
 Contents: [What you need](#what-you-need) ·
 [The address of the login provider](#the-address-of-the-login-provider) ·
 [Keycloak](#keycloak) · [First start](#first-start) ·
@@ -27,7 +36,8 @@ Contents: [What you need](#what-you-need) ·
 [Running two or more servers](#running-two-or-more-servers) ·
 [Behind a proxy](#behind-a-proxy) ·
 [Apps on another address](#apps-on-another-address) ·
-[Without Compose](#without-compose) · [Variables](#variables)
+[Without Compose](#without-compose) · [Variables](#variables) ·
+[Your first app](#your-first-app)
 
 ## What you need
 
@@ -123,7 +133,8 @@ Then:
 2. **A client.** In the cromdb realm: Clients, Create client.
    - Client type OpenID Connect, Client ID `cromdb`. Next.
    - Client authentication **On**. Authentication flow: Standard flow only.
-     Next.
+     Require PKCE **On**, which shows PKCE Method S256: the server always
+     uses PKCE with S256, and this makes Keycloak insist on it. Next.
    - Valid redirect URIs: the server's public URL followed by
      `/auth/callback`, such as `http://localhost:8080/auth/callback`.
      Valid post logout redirect URIs: the public URL followed by `/`, such
@@ -688,9 +699,12 @@ the two are on the same site, so set them up like this:
 - **Host names, on one domain.** For example the app at
   `https://app.home.example.org` and CromDB at
   `https://db.home.example.org`: both end in `example.org`, so they are
-  one site. Use names, not IP addresses: two IP addresses are two sites.
-  The same name or IP address with another port is the same site, so an
-  app on `https://db.home.example.org:8443` works too.
+  one site. The same host on another port is the same site too, whether a
+  name or an IP address: an app on `https://db.home.example.org:8443`, or
+  on `http://192.168.1.20:5173` beside CromDB on
+  `http://192.168.1.20:8080`, works. A different IP address is a different
+  site, even for the same machine, so to put the app on another machine,
+  use names.
 - **The same scheme on both**, and HTTPS: an `http://` app next to an
   `https://` CromDB is another site. Serve CromDB over HTTPS as in
   [HTTPS](#https), with its own certificate or behind the proxy, and the
@@ -717,6 +731,11 @@ the two are on the same site, so set them up like this:
   back to a page needs nothing more, so setups without such apps need no
   change.
 
+Something wrong? The Troubleshooting tables of
+[@cromdb/client](https://github.com/skaife/cromdb/blob/main/packages/client/README.md#troubleshooting)
+and [@cromdb/vue](https://github.com/skaife/cromdb/blob/main/packages/vue/README.md#troubleshooting)
+go from what the app shows to the cause.
+
 **On another site.** An app on `https://app.example.com` calling CromDB
 on `https://db.example.org` is on another site. The browser sends it no
 cookie, so every call is refused (`401`, error code `CROSS_SITE`), and
@@ -733,9 +752,10 @@ HTTPS. The server-admin pages and routes are never open to listed apps.
 
 **One public name.** CromDB works under its public URL only: the login,
 the cookie and the checks on where a request comes from all use it.
-Reaching the same server by another name or its IP address is not
-supported, and listing that address as an app doesn't make the admin UI
-work there.
+Reaching the same server itself by another name, or by its IP address when
+the public URL has a name, is not supported, and listing that address as
+an app doesn't make the admin UI work there. This is about the server's
+own address; apps on other addresses work as above.
 
 ## Without Compose
 
@@ -779,3 +799,10 @@ empty value counts as not set.
 
 The server always listens on port 8080 in the container, whatever its
 listen setting says, so the published port keeps working.
+
+## Your first app
+
+With the server running,
+[Your first app](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/first-app.md)
+goes from here to a small notes app in Vue: a database and its ID, the
+app's address listed, and the code.

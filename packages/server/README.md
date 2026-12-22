@@ -15,6 +15,11 @@ database, including its own, through a CromDB [driver](../driver/README.md)
 ([level 4](../driver-level-4/README.md)), never through the engine or SQLite
 directly.
 
+To run it, see [the Docker guide](https://github.com/skaife/cromdb/blob/main/docker/README.md).
+Web apps call it through
+[@cromdb/client](https://github.com/skaife/cromdb/blob/main/packages/client/README.md)
+or [@cromdb/vue](https://github.com/skaife/cromdb/blob/main/packages/vue/README.md).
+
 ## What works
 
 - `cromdb-server setup` makes a new data directory: it asks each question,
@@ -571,6 +576,8 @@ The server logs people in with the provider set up by `setup`, using the
 authorization code flow with PKCE (S256), state and nonce. Register at the
 provider the redirect URI `<public URL>/auth/callback` and the post-logout
 redirect URI `<public URL>/`, and give the client the `email` scope.
+The provider may require PKCE, and should: in Keycloak, the client's
+Require PKCE on, with PKCE Method S256.
 
 A plain logout (`POST /auth/logout`) ends at `<public URL>/`. A logout can
 come back to a page instead: `POST /auth/logout?returnTo=` takes a path on
@@ -648,9 +655,11 @@ at `https://app.home.example.org` and CromDB at
 `https://db.home.example.org`. The browser sends CromDB's session cookie
 with the app's calls only when the two are on the same site: the same
 scheme, and the same registrable domain (`home.example.org` and
-`example.org` both count as `example.org`). Another port on the same host
+`example.org` both count as `example.org`). The same host on another port
 is the same site too, so a development server on `http://localhost:5173`
-calling CromDB on `http://localhost:8080` works.
+calling CromDB on `http://localhost:8080` works, and so does one on
+`http://192.168.1.20:5173` calling `http://192.168.1.20:8080`. A different
+IP address is a different site, even for the same machine.
 
 A server admin lists each app's address in `allowedOrigins`, on the
 admin UI's Settings page or with

@@ -16,6 +16,16 @@
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
 
+This README covers the composables. It leans on:
+
+- [Your first app](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/first-app.md):
+  a notes app, step by step, from a running server.
+- [@cromdb/client's README](https://github.com/skaife/cromdb/blob/main/packages/client/README.md):
+  the client under the composables: errors, datetimes, and apps on another
+  address.
+- [The Docker guide](https://github.com/skaife/cromdb/blob/main/docker/README.md):
+  running CromDB Server and its login service.
+
 ## Install
 
 ```sh
@@ -60,6 +70,28 @@ to destructure. A component's requests stop when it goes.
 
 `useCromDBClient()` gives the app's client, for anything else.
 
+## Databases by ID
+
+Every composable that takes a database takes its ID, a UUID such as
+`0b5c3a1e-7f2d-4c8e-9a61-2d4f8e3b9c07`, never its name. Given a name, the
+server answers `NOT_FOUND`: "There is no database Notes that you can see.
+Databases are addressed by ID, not by name". Anyone who can see a
+database finds its ID in the admin UI: open the database, then its
+Settings tab, Database ID, Copy.
+
+To pick a database by name as the app runs, look it up in
+`useDatabases()`:
+
+```ts
+const { databases } = useDatabases();
+const notes = computed(() => databases.value.find((database) => database.name === "Notes")?.databaseId ?? null);
+const { documents } = useFind<Note>(notes);
+```
+
+Until the list has loaded, and when no database has that name, `notes` is
+null and `useFind` asks for nothing. Two databases may have the same name,
+and a database can be renamed; its ID never changes.
+
 ## useSession()
 
 ```ts
@@ -79,6 +111,18 @@ the way back, and `logout()` removes every draft in the tab first.
 up for it (see the client's README). An app on another address comes back
 to the current page after `logout()` too. Also `loading`, `error` and `recheck()`.
 
+`person` is a `Me` (a type of `@cromdb/client`):
+
+```ts
+interface Me {
+  personId: string;
+  displayName: string | null; // from the login service; null when it gave none
+  email: string;
+  serverAdmin: boolean;
+  serverName: string; // the server's name, for a page header
+}
+```
+
 `crossSite` turns true when the server answers `CROSS_SITE`: the app is on
 another site than the server, so the browser doesn't send it the session
 cookie, and signing in can't help. It isn't a session that ended. Say so
@@ -94,6 +138,25 @@ instead of offering to sign in:
 ```ts
 const { databases, unavailable, loading, error, refresh } = useDatabases();
 ```
+
+The databases the person can see, asked for when the component starts;
+`refresh()` asks again. Each is a `Database` (a type of `@cromdb/client`):
+
+```ts
+interface Database {
+  databaseId: string; // what every composable takes
+  name: string; // this server's name for it
+  createdAt: string; // an ISO datetime
+  createdBy: string; // a person ID
+  access: { visible: boolean; read: boolean; write: boolean; create: boolean; admin: boolean };
+  state: "ok" | "stale" | "backup" | "rewound" | "retired"; // anything but ok takes no changes
+  // Also home, syncPending, otherHolders and newCopy, about this server's
+  // copy and the deployment's other servers, which the admin UI shows.
+}
+```
+
+`unavailable` is for server admins: databases the server couldn't open,
+each `{ databaseId, name, reason }`. It is empty for everyone else.
 
 ## usePersonName(personId)
 
@@ -126,6 +189,38 @@ A refresh keeps the page, the filter and `selected`, a `Set` of IDs the app
 manages. A different database or filter goes back to page 1 and clears
 `selected`; an equal filter is the same filter. Also `loading` and `error`.
 
+### Filters
+
+`where` names top-level fields of content and the values they must equal.
+Every entry must hold:
+
+```ts
+useFind<Order>(db, { where: { status: "open" } });
+useFind<Order>(db, { where: { urgent: true, items: 3 } });
+useFind<Order>(db, { where: { due: new Date("2026-12-24T00:00:00Z") } });
+useFind<Order>(db, { where: { note: null } });
+```
+
+A value is a string, a finite number, a boolean, null or a `Date`, and
+matches only the same type: `3` doesn't match `"3"`. A `Date` matches a
+datetime field at the same instant (the client tells the server it is a
+datetime), and a string never matches a datetime field. `null` matches a
+field that is there and null, not a missing one. Only top-level fields
+count, compared whole: no nested fields, lists or objects, and no ranges,
+"not" or "contains". For anything more, find a wider set and filter it in
+the app.
+
+A filter can follow the app's state, as a computed or a getter:
+
+```ts
+const status = ref<"open" | "shipped">("open");
+const { documents } = useFind<Order>(db, () => ({ where: { status: status.value } }));
+```
+
+The other filters, beside `where`: `parentId` (the children of a
+document), `topLevel`, `orphaned` (children whose parent is gone) and
+`inConflict`.
+
 ## useDocument(databaseId, documentId, options?)
 
 ```ts
@@ -150,6 +245,32 @@ differs from it. `discard()` puts the draft back, `reload()` loads the
 document again, `remove()` deletes it. Also `loading`, `saving`, `error`,
 `access` and `inConflict` (a conflict between servers; see `useConflict`).
 
+A null or undefined database or document ID (or `""`) means no document
+yet: `draft` and `document` are null, nothing is asked, and `save()`
+returns false. So a list and its editor fit in one component, with the ID
+in a ref:
+
+```ts
+const openId = ref<string | null>(null);
+const { documents } = useFind<Note>(db);
+const { draft, dirty, save } = useDocument<Note>(db, openId);
+```
+
+```html
+<li v-for="note in documents" :key="note.id">
+  <button @click="openId = note.id">{{ note.content.title }}</button>
+</li>
+<form v-if="draft" @submit.prevent="save()">
+  <input v-model="draft.title" />
+  <button :disabled="!dirty">Save</button>
+</form>
+```
+
+Setting `openId` loads that document; setting it back to null closes it,
+and a draft with changes stays kept in the tab. The
+[first app tutorial](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/first-app.md)
+builds the whole of this.
+
 The same document used in several components of an app has one state, so
 a form and its parts see the same draft. The first user's options for the
 background check count; `computed` and `noRestore` of every user count.
@@ -172,6 +293,39 @@ returns false, their version (theirs) is loaded into the draft, and
   `theirsOnly`, or `baseOnly` when neither has it now), and whether theirs
   already has the person's value (`sameAsTheirs`);
 - `pending`: the changes still to look at.
+
+Right after `save()` returns false, the draft holds theirs and is clean:
+`dirty` is false, so a Save button bound to it is disabled until the
+person restores a field or types.
+
+Each of `changes` and `pending` is a list of `FieldChange`:
+
+- `field`: where it is, a JSON Pointer such as `/city`;
+- `base`, `mine`, `theirs`: its value in each version (undefined where it
+  isn't there);
+- `presence`: `both`, `mineOnly`, `theirsOnly` or `baseOnly`;
+- `edited`: the person changed it, not the app (see `computed` below);
+- `restorable`: `restore()` may put it back (not a `noRestore` field);
+- `restored`: it was put back;
+- `sameAsTheirs`: theirs already has the person's value.
+
+A panel that lists them:
+
+```html
+<div v-if="stale?.reason === 'changed'">
+  <p>Someone else saved first. Their version is in the form.</p>
+  <ul>
+    <li v-for="change in stale.pending" :key="change.field">
+      {{ change.field }}: yours {{ change.mine }}, theirs {{ change.theirs }}
+      <button v-if="change.restorable" @click="restore(change.field)">Restore mine</button>
+    </li>
+  </ul>
+  <button @click="dismiss()">Done</button>
+</div>
+```
+
+A field put back leaves `pending`. `dismiss()` ends the state and leaves
+the draft as it is.
 
 The person puts their value back field by field with `restore(field)`.
 Nothing is merged for them, and there is no "restore all": fields depend
@@ -281,6 +435,17 @@ has code `STALE_VERSION`, so the person can look again. For a document
 that isn't in conflict, `conflict` is null and `error` has code
 `NOT_FOUND`.
 
+## Troubleshooting
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| `NETWORK`: "The server can't be reached: Failed to fetch" (Firefox: "NetworkError when attempting to fetch resource", Safari: "Load failed"), with a CORS error in the browser's console | The app's address isn't in the server's list of apps, or isn't exactly as listed (`localhost` and `127.0.0.1` differ, and so do ports and `http`/`https`). Or the server is down. | List the address exactly as the browser's address bar shows it: the admin UI's Settings, Apps on other addresses. See [Running an app on another address](https://github.com/skaife/cromdb/blob/main/packages/client/README.md#running-an-app-on-another-address). |
+| `crossSite` is true (401 `CROSS_SITE`) | The app is on another site than the server: another domain, a different IP address, or `http` next to `https`. The same host on another port is the same site. | Serve the app and the server on one site, such as `app.example.org` and `db.example.org`, with the same scheme. Apps on other sites need API tokens, which come later. |
+| `NOT_FOUND`: "There is no database X that you can see" | X is a name, not the ID. Or the person has no access to it, or this server doesn't hold it. | Use the ID (see [Databases by ID](#databases-by-id)). A database admin gives access in its Access tab. |
+| `signedIn` is false, or `sessionEnded` is true (401 `UNAUTHENTICATED`) | Not signed in, or the session ended. | `login()`. |
+| 403 `BAD_ORIGIN` on a change | The change came from a page that is neither the server's public URL nor a listed app, such as an app behind a proxy whose address isn't the public URL. Reads work. | List the app's address, or make the proxy's address the server's public URL. |
+| 503 `SYNC_PENDING`, `DATABASE_RESTORING` or `JOINING`, after `retryFor` | The server is waiting to sync the database after a start, restoring it, or joining a deployment. The client tries again for `retryFor` (30 seconds) first. | Wait and try again. If it lasts, a server admin looks at the server's log. |
+
 ## Development
 
 `npm test` runs the tests against an in-memory stand-in for the server.
@@ -300,5 +465,11 @@ first, a server that is still joining, and what must fail (an address
 that isn't listed, an app on another site, an address taken off the
 list). The browsers are told the test's host names (`*.cromdb.localhost`,
 `other.localhost`) directly, so no hosts file is needed. The app is also
-a short example of the composables in use. Set `CROMDB_SCREENS` to a
-folder to save screenshots of the main moments.
+a short example of the composables in use. Last, the
+[first app tutorial](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/first-app.md)'s app (`e2e/first-app`, built from
+the files the tutorial shows) runs on another port of the same host as the
+server (`playwright.first-app.config.ts`). A unit test checks that the
+tutorial's code blocks are those files, and `scripts/check-package.mjs`
+typechecks and builds them with `vue-tsc` as a project made by
+`npm create vue` does. Set `CROMDB_SCREENS` to a folder to save
+screenshots of the main moments.

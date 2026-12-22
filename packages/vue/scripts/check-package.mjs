@@ -2,13 +2,16 @@
 // and @cromdb/client (its tarball goes in too, so the check uses the client in
 // this repository, not the one on npm), checks what the tarball holds,
 // installs both and Vue into a new project in a temporary directory, and runs
-// a small script there that uses the composables in an app's context. Run
+// a small script there that uses the composables in an app's context. Then
+// it typechecks and builds the "Your first app" tutorial's app
+// (e2e/first-app/src) there, as a project made by `npm create vue` with
+// TypeScript does: vue-tsc and vite, with @vitejs/plugin-vue. Run
 // `npm run build` first.
 //
 // Usage: node scripts/check-package.mjs (from packages/vue)
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,6 +41,26 @@ if (databases.value[0]?.name !== "One") throw new Error("useDatabases did not lo
 if (found.loading.value || found.error.value !== null) throw new Error("useFind did not load");
 console.log("@cromdb/vue: databases " + databases.value.map((database) => database.name).join(", "));
 `;
+
+// The tutorial's project, as `npm create vue` with TypeScript makes it:
+// its tsconfig for the app's files, and a Vite config with the Vue plugin.
+const TUTORIAL_TSCONFIG = JSON.stringify(
+  {
+    extends: "@vue/tsconfig/tsconfig.dom.json",
+    include: ["env.d.ts", "src/**/*", "src/**/*.vue"],
+    compilerOptions: { noUncheckedIndexedAccess: true, noEmit: true },
+  },
+  null,
+  2,
+);
+const TUTORIAL_ENV = `/// <reference types="vite/client" />
+`;
+const TUTORIAL_VITE = `import { defineConfig } from "vite";
+import vue from "@vitejs/plugin-vue";
+
+export default defineConfig({ plugins: [vue()] });
+`;
+const TUTORIAL_TOOLS = ["vite@^8", "@vitejs/plugin-vue@^6", "vue-tsc@^3", "typescript@~6.0.0", "@vue/tsconfig@^0.9"];
 
 /** Runs a command in cwd, showing its output unless quiet, and returns its stdout. Throws if it fails. */
 function run(cwd, quiet, command, ...args) {
@@ -84,6 +107,17 @@ try {
   run(project, false, "npm", "install", `./${client.tarball}`, `./${tarball}`, "vue@^3.5.0");
   writeFileSync(join(project, "check.mjs"), CHECK);
   run(project, false, "node", "check.mjs");
+
+  run(project, false, "npm", "install", "--save-dev", ...TUTORIAL_TOOLS);
+  const tutorial = join(root, "e2e", "first-app");
+  copyFileSync(join(tutorial, "index.html"), join(project, "index.html"));
+  cpSync(join(tutorial, "src"), join(project, "src"), { recursive: true });
+  writeFileSync(join(project, "tsconfig.json"), TUTORIAL_TSCONFIG);
+  writeFileSync(join(project, "env.d.ts"), TUTORIAL_ENV);
+  writeFileSync(join(project, "vite.config.mjs"), TUTORIAL_VITE);
+  run(project, false, "npx", "vue-tsc", "-p", "tsconfig.json");
+  run(project, false, "npx", "vite", "build");
+  console.log("@cromdb/vue: the tutorial's app typechecks and builds");
 } finally {
   rmSync(project, { recursive: true, force: true });
 }

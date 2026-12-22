@@ -39,7 +39,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
     "prepublishOnly": "npm run typecheck && npm test && npm run build",
-    "test:browser": "vite build -c e2e/vite.config.ts && playwright test && playwright test -c playwright.origins.config.ts"
+    "test:browser": "vite build -c e2e/vite.config.ts && vite build -c e2e/first-app/vite.config.ts && playwright test && playwright test -c playwright.origins.config.ts && playwright test -c playwright.first-app.config.ts"
   },
   "dependencies": {
     "@cromdb/client": "0.1.0"
@@ -50,6 +50,7 @@
   "devDependencies": {
     "@playwright/test": "1.64.1",
     "@types/node": "^26.6.3",
+    "@vitejs/plugin-vue": "^6.1.2",
     "fast-check": "^4.10.2",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2",

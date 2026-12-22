@@ -28,18 +28,20 @@ An embeddable, replicated, offline-first document database with vector-clock con
 
 CromDB Server serves CromDB databases over HTTP, with logins through an OpenID Connect provider such as Keycloak and an admin UI in the browser. It is published as a Docker image, `ghcr.io/skaife/cromdb-server`.
 
-The [Docker guide](docker/README.md) covers setting it up with Docker Compose, the login provider, HTTPS, backups and upgrades. Servers sync with each other: two or more make one deployment, sharing the people and the databases, through the replication built into the CromDB engine (published on npm as `cromdb`), with conflicts detected and kept, and recovery. Web apps on other addresses of the same site can call it from the person's browser, once a server admin lists them. Like the rest of CromDB, the server is 0.x and not for production use. More in [packages/server](packages/server/README.md).
+The [Docker guide](https://github.com/skaife/cromdb/blob/main/docker/README.md) covers setting it up with Docker Compose, the login provider, HTTPS, backups and upgrades. Servers sync with each other: two or more make one deployment, sharing the people and the databases, through the replication built into the CromDB engine (published on npm as `cromdb`), with conflicts detected and kept, and recovery. Web apps on other addresses of the same site can call it from the person's browser, once a server admin lists them. Like the rest of CromDB, the server is 0.x and not for production use. More in [the server's README](https://github.com/skaife/cromdb/blob/main/packages/server/README.md).
 
-**To try it:** two servers and a login provider in one command, on your own machine, with a short walkthrough: [docker/try](docker/try/README.md). It is for trying only, with known passwords and plain HTTP, and never for real data.
+**To try it:** two servers and a login provider in one command, on your own machine, with a short walkthrough: [docker/try](https://github.com/skaife/cromdb/blob/main/docker/try/README.md). It is for trying only, with known passwords and plain HTTP, and never for real data.
 
 ## Web apps
 
 Two npm packages are for web apps that use a CromDB Server from the person's browser. Like the rest of CromDB, they are 0.x, early but functional, and their API may change before 1.0.
 
-- [`@cromdb/client`](packages/client/README.md): a typed client for the server's HTTP API, for any framework. `npm install @cromdb/client`
-- [`@cromdb/vue`](packages/vue/README.md): Vue 3 composables on the client, for the person signed in, lists of documents, editing with the case where someone else saved first, unsaved work kept in the tab, and conflicts. `npm install @cromdb/vue vue`
+- [`@cromdb/client`](https://github.com/skaife/cromdb/blob/main/packages/client/README.md): a typed client for the server's HTTP API, for any framework. `npm install @cromdb/client`
+- [`@cromdb/vue`](https://github.com/skaife/cromdb/blob/main/packages/vue/README.md): Vue 3 composables on the client, for the person signed in, lists of documents, editing with the case where someone else saved first, unsaved work kept in the tab, and conflicts. `npm install @cromdb/vue vue`
 
 An app on another address than the server needs Server 0.7.0 or later. Components and API tokens aren't there yet.
+
+To start, [Your first app](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/first-app.md) goes from a running server to a small notes app in Vue, step by step.
 
 ## Demo
 

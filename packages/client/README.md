@@ -20,6 +20,15 @@
 For Vue, [`@cromdb/vue`](https://github.com/skaife/cromdb/blob/main/packages/vue/README.md) builds live, component-bound
 state on this client.
 
+This README covers the client. It leans on:
+
+- [The Docker guide](https://github.com/skaife/cromdb/blob/main/docker/README.md):
+  running CromDB Server and its login service.
+- [The server's README](https://github.com/skaife/cromdb/blob/main/packages/server/README.md):
+  the API itself, and what listing an app on another address means.
+- [Your first app](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/first-app.md):
+  a notes app in Vue, step by step, from a running server.
+
 ## Install
 
 ```sh
@@ -44,11 +53,14 @@ interface Order {
 
 const client = createClient();
 
-const order = await client.getDocument<Order>("orders", "abc");
+// The database's ID, from its Settings tab in the admin UI: not its name.
+const ORDERS = "0b5c3a1e-7f2d-4c8e-9a61-2d4f8e3b9c07";
+
+const order = await client.getDocument<Order>(ORDERS, "abc");
 order.content.due.getFullYear(); // a Date
 
 try {
-  await client.saveDocument("orders", order.id, order.version, {
+  await client.saveDocument(ORDERS, order.id, order.version, {
     content: { ...order.content, status: "shipped" },
   });
 } catch (error) {
@@ -90,9 +102,81 @@ that stops it.
 | `logout(returnTo?)` | Ends the session, then comes back to `returnTo` if given. Both leave the page. |
 | `onSessionEnded(listener)` | Called on any 401 but `CROSS_SITE`. Returns a function that stops it. |
 
+### Databases by ID
+
+Every call that takes a database (`db` above) takes its ID, a UUID such as
+`0b5c3a1e-7f2d-4c8e-9a61-2d4f8e3b9c07`, never its name. Given a name, the
+server answers `NOT_FOUND`: "There is no database Notes that you can see.
+Databases are addressed by ID, not by name". Anyone who can see a
+database finds its ID in the admin UI: open the database, then its
+Settings tab, Database ID, Copy. To pick one by name as the app runs:
+
+```ts
+const { databases } = await client.getDatabases();
+const notes = databases.find((database) => database.name === "Notes");
+if (notes !== undefined) await client.find(notes.databaseId);
+```
+
+Two databases may have the same name, and a database can be renamed; its
+ID never changes.
+
+### What the calls return
+
+`getMe()` returns a `Me`, and `getDatabases()` a list of `Database`:
+
+```ts
+interface Me {
+  personId: string;
+  displayName: string | null; // from the login service; null when it gave none
+  email: string;
+  serverAdmin: boolean;
+  serverName: string; // the server's name, for a page header
+}
+
+interface Database {
+  databaseId: string; // what every call takes
+  name: string; // this server's name for it
+  createdAt: string; // an ISO datetime
+  createdBy: string; // a person ID
+  access: { visible: boolean; read: boolean; write: boolean; create: boolean; admin: boolean };
+  state: "ok" | "stale" | "backup" | "rewound" | "retired"; // anything but ok takes no changes
+  // Also home, syncPending, otherHolders and newCopy, about this server's
+  // copy and the deployment's other servers, which the admin UI shows.
+}
+```
+
+`getDatabases()` also returns `unavailable`: for server admins, the
+databases the server couldn't open (`{ databaseId, name, reason }`); empty
+for everyone else. A document (`StoredDocument<T>`) has `id`, `parentId`
+(its own `id` when it is top-level), `version`, `deleted`, `content` (your
+`T`), `fieldTypes`, `readers`, `writers`, `createdAt`, `createdBy`,
+`updatedAt`, `updatedBy`, `updatedOn` (the replica it was last changed
+on), `inConflict` and `access` (`{ read, update, delete }`). The datetimes
+outside `content` are ISO strings. Every exported type is in
+`dist/index.d.ts`.
+
+### Filters
+
 A filter is `{ parentId?, topLevel?, orphaned?, inConflict?, where? }`.
-`where` names top-level fields that must equal its values; a `Date` there
-matches a datetime field at the same instant.
+`where` names top-level fields of content and the values they must equal.
+Every entry must hold:
+
+```ts
+await client.find<Order>(db, { where: { status: "open" } });
+await client.find<Order>(db, { where: { urgent: true, items: 3 } });
+await client.find<Order>(db, { where: { due: new Date("2026-12-24T00:00:00Z") } });
+await client.find<Order>(db, { where: { note: null } });
+```
+
+A value is a string, a finite number, a boolean, null or a `Date`, and
+matches only the same type: `3` doesn't match `"3"`. A `Date` matches a
+datetime field at the same instant (the client sends the server
+`whereTypes` saying so), and a string never matches a datetime field.
+`null` matches a field that is there and null, not a missing one. Only
+top-level fields count, compared whole: no nested fields, lists or
+objects, and no ranges, "not" or "contains". For anything more, find a
+wider set and filter it in the app. `parentId` finds a document's
+children, `orphaned` the children whose parent is gone.
 
 ### Datetimes
 
@@ -144,8 +228,10 @@ An app can be served by another server and still call CromDB from the
 person's browser, with the person's session, when the two are on the same
 site: the same scheme and the same registrable domain, for example the app
 at `https://app.home.example.org` and CromDB at
-`https://db.home.example.org`. Another port on the same host is the same
-site too.
+`https://db.home.example.org`. The same host on another port is the same
+site too: `http://192.168.1.20:5173` and `http://192.168.1.20:8080` are
+one site. A different IP address is a different site, even for the same
+machine.
 
 1. Give the client the server's address:
 
@@ -265,6 +351,17 @@ export default defineConfig({
 The login service must also accept `http://localhost:5173/auth/callback`
 and `http://localhost:5173/` as the client's redirect URIs. Use a server
 for development only: one server has one public URL.
+
+## Troubleshooting
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| `NETWORK`: "The server can't be reached: Failed to fetch" (Firefox: "NetworkError when attempting to fetch resource", Safari: "Load failed"), with a CORS error in the browser's console | The app's address isn't in the server's `allowedOrigins`, or isn't exactly as listed (`localhost` and `127.0.0.1` differ, and so do ports and `http`/`https`). Or the server is down. | List the address exactly as the browser's address bar shows it (see [Running an app on another address](#running-an-app-on-another-address)). |
+| 401 `CROSS_SITE` | The app is on another site than the server: another domain, a different IP address, or `http` next to `https`. The same host on another port is the same site. | Serve the app and the server on one site, such as `app.example.org` and `db.example.org`, with the same scheme. Apps on other sites need API tokens, which come later. |
+| 404 `NOT_FOUND`: "There is no database X that you can see" | X is a name, not the ID. Or the person has no access to it, or this server doesn't hold it. | Use the ID (see [Databases by ID](#databases-by-id)). A database admin gives access in its Access tab. |
+| 401 `UNAUTHENTICATED` | Not signed in, or the session ended. | `login()`. |
+| 403 `BAD_ORIGIN` on a change | The change came from a page that is neither the server's public URL nor a listed app, such as an app behind a proxy whose address isn't the public URL. Reads work. | List the app's address, or make the proxy's address the server's public URL. |
+| 503 `SYNC_PENDING`, `DATABASE_RESTORING` or `JOINING`, after `retryFor` | The server is waiting to sync the database after a start, restoring it, or joining a deployment. The client tries again for `retryFor` (30 seconds) first. | Wait and try again. If it lasts, a server admin looks at the server's log. |
 
 ## Development
 
