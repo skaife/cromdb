@@ -5,7 +5,7 @@
 // Usage: node scripts/check-package.mjs (from packages/engine)
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,12 +34,24 @@ try {
 }
 `;
 
+/** The folder of the npm that comes with this node: beside node.exe on Windows, in ../lib elsewhere. */
+function npmBin() {
+  const home = dirname(process.execPath);
+  const dir = [join(home, "node_modules", "npm", "bin"), join(home, "..", "lib", "node_modules", "npm", "bin")].find((path) => existsSync(join(path, "npm-cli.js")));
+  if (dir === undefined) throw new Error(`npm isn't installed beside ${process.execPath}`);
+  return dir;
+}
+
 /** Runs a command in cwd, showing its output unless quiet, and returns its stdout. Throws if it fails. */
 function run(cwd, quiet, command, ...args) {
   console.log(`> ${[command, ...args].join(" ")}`);
-  // npm is a .cmd file on Windows, which needs a shell. No argument here has
-  // spaces or quotes, so none needs escaping.
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", shell: process.platform === "win32" });
+  // npm and npx run as this node with their own JavaScript, never through a
+  // shell, so every argument arrives as written: on Windows they are .cmd
+  // files, and cmd.exe takes the ^ in a range like "^8.0.0" as its escape
+  // character.
+  const [file, fileArgs] =
+    command === "npm" || command === "npx" ? [process.execPath, [join(npmBin(), `${command}-cli.js`), ...args]] : command === "node" ? [process.execPath, args] : [command, args];
+  const result = spawnSync(file, fileArgs, { cwd, encoding: "utf8" });
   if (!quiet || result.status !== 0) {
     process.stdout.write(result.stdout ?? "");
   }
