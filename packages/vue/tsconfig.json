@@ -1,5 +1,7 @@
 {
-  // The package: built to dist/ for browsers and bundlers.
+  // The package's composables: built to dist/ for browsers and bundlers. The
+  // components (src/components) are built by vite.components.config.ts and
+  // checked by tsconfig.components.json.
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
@@ -15,5 +17,6 @@
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/components"]
 }

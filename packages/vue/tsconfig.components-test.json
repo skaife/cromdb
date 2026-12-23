@@ -1,0 +1,16 @@
+{
+  // The components' tests and the browser tests' components app, checked by
+  // vue-tsc on TypeScript 6 as tsconfig.components.json is. Nothing is
+  // written.
+  "extends": "./tsconfig.components.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "declaration": false,
+    "rootDir": ".",
+    "allowImportingTsExtensions": true,
+    "types": ["node"]
+  },
+  "include": ["src/components/**/*.ts", "src/components/**/*.vue", "test/components/**/*.ts", "e2e/components/app/**/*.ts", "e2e/components/app/**/*.vue", "e2e/components/app/env.d.ts"],
+  "exclude": ["e2e/components/app/dist"]
+}

@@ -11,6 +11,14 @@ export interface FakeDocument {
   writers?: string[];
   fieldTypes?: Record<string, "datetime">;
   parentId?: string;
+  /** Default: everything. */
+  access?: { read: boolean; update: boolean; delete: boolean };
+  /** Default "alice". */
+  createdBy?: string;
+  /** Default: createdBy. */
+  updatedBy?: string;
+  /** Default: createdAt. */
+  updatedAt?: string;
 }
 
 export interface FakeConflict {
@@ -97,12 +105,12 @@ export class FakeServer {
       readers: document.readers ?? ["*"],
       writers: document.writers ?? ["*"],
       createdAt: document.createdAt,
-      createdBy: "alice",
-      updatedAt: document.createdAt,
-      updatedBy: "alice",
+      createdBy: document.createdBy ?? "alice",
+      updatedAt: document.updatedAt ?? document.createdAt,
+      updatedBy: document.updatedBy ?? document.createdBy ?? "alice",
       updatedOn: "server1",
       inConflict: this.conflicts.has(document.id),
-      access: { read: true, update: true, delete: true },
+      access: document.access ?? { read: true, update: true, delete: true },
     };
   }
 

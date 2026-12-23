@@ -1,6 +1,6 @@
 // @cromdb/vue: Vue 3 composables on @cromdb/client.
 
-export { createCromDB, useCromDBClient, type CromDBOptions } from "./plugin.js";
+export { createCromDB, useCromDBClient, type CromDBOptions, type CromText, type CromTextParams } from "./plugin.js";
 export { useSession, type Session } from "./session.js";
 export { useDatabases, type Databases } from "./databases.js";
 export { ASK_AGAIN_SECONDS, ASK_AGAIN_TIMES, usePersonName, type PersonName } from "./names.js";

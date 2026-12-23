@@ -1,0 +1,69 @@
+<script setup lang="ts">
+// What every field draws around its control: in read mode the label and
+// the value (a description list); in edit mode the label, the control (the
+// default slot), a hint, and after someone else saved first the person's
+// own value with Restore. An app's own field is useCromField plus this.
+
+import { computed } from "vue";
+import type { CromField } from "./field.js";
+import { isEmpty, plainText } from "./format.js";
+
+const props = defineProps<{
+  /** What useCromField returned. */
+  field: CromField<unknown>;
+  label: string;
+  /** A short help text under the control. */
+  hint?: string;
+  /** The field's type, for its class: crom-field--text, crom-field--date. */
+  type?: string;
+  /** Writes a value as text, for read mode and the person's own value. Default: strings as they are, anything else as JSON. */
+  format?: (value: unknown) => string;
+}>();
+
+defineSlots<{
+  /** The control, in edit mode. describedby: the IDs the control's aria-describedby should name. */
+  default(props: { describedby: string | undefined }): unknown;
+  /** The value, in read mode. Default: the value as format writes it. */
+  read?(props: { value: unknown }): unknown;
+}>();
+
+const field = computed(() => props.field);
+const write = (value: unknown) => (props.format ?? plainText)(value);
+const classes = computed(() => [
+  "crom-field",
+  `crom-field--${field.value.mode.value}`,
+  props.type === undefined ? null : `crom-field--${props.type}`,
+  field.value.edited.value ? "crom-field--edited" : null,
+]);
+const describedby = computed(() => {
+  const ids = [props.hint === undefined ? null : `${field.value.id}-hint`, field.value.mine.value === null ? null : `${field.value.id}-mine`].filter((id) => id !== null);
+  return ids.length === 0 ? undefined : ids.join(" ");
+});
+const mine = computed(() => {
+  const change = field.value.mine.value;
+  if (change === null) return null;
+  return isEmpty(change.mine) ? field.value.texts("field.empty") : write(change.mine);
+});
+</script>
+
+<template>
+  <dl v-if="field.mode.value === 'read'" :class="classes" :data-crom-field="field.name">
+    <dt class="crom-field__label">{{ label }}</dt>
+    <dd :class="['crom-field__value', isEmpty(field.value.value) ? 'crom-field__value--empty' : null]">
+      <slot name="read" :value="field.value.value">{{ isEmpty(field.value.value) ? field.texts("field.empty") : write(field.value.value) }}</slot>
+    </dd>
+  </dl>
+  <div v-else :class="classes" :data-crom-field="field.name">
+    <label class="crom-field__label" :for="field.id">
+      {{ label }}<span v-if="field.edited.value" class="crom-visually-hidden"> ({{ field.texts("field.edited") }})</span>
+    </label>
+    <slot :describedby="describedby" />
+    <p v-if="hint !== undefined" :id="`${field.id}-hint`" class="crom-field__hint">{{ hint }}</p>
+    <div v-if="mine !== null" :id="`${field.id}-mine`" class="crom-field__mine">
+      <span>{{ field.texts("field.yourValue", { value: mine }) }}</span>
+      <button v-if="field.restorable.value" type="button" class="crom-button crom-button--small" @click="field.restore()">
+        {{ field.texts("field.restore") }}
+      </button>
+    </div>
+  </div>
+</template>

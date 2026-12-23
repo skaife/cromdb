@@ -14,13 +14,25 @@
     "url": "https://github.com/skaife/cromdb/issues"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./components": {
+      "types": "./dist/components/index.d.ts",
+      "import": "./dist/components/index.js"
+    },
+    "./components/base.css": "./dist/styles/base.css",
+    "./components/themes/*.css": "./dist/styles/themes/*.css",
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "import": "./dist/internal.js"
     },
     "./package.json": "./package.json"
   },
@@ -35,11 +47,11 @@
     "node": ">=24.13.1"
   },
   "scripts": {
-    "build": "tsc",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "build": "tsc && vite build -c vite.components.config.ts && node scripts/components-types.mjs",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json && node scripts/vue-tsc.mjs -p tsconfig.components-test.json",
     "test": "vitest run",
     "prepublishOnly": "npm run typecheck && npm test && npm run build",
-    "test:browser": "vite build -c e2e/vite.config.ts && vite build -c e2e/first-app/vite.config.ts && playwright test && playwright test -c playwright.origins.config.ts && playwright test -c playwright.first-app.config.ts"
+    "test:browser": "vite build -c e2e/vite.config.ts && vite build -c e2e/first-app/vite.config.ts && vite build -c e2e/components/vite.config.ts && playwright test && playwright test -c playwright.origins.config.ts && playwright test -c playwright.first-app.config.ts && playwright test -c playwright.components.config.ts"
   },
   "dependencies": {
     "@cromdb/client": "0.1.0"
@@ -48,14 +60,17 @@
     "vue": "^3.5.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
     "@playwright/test": "1.64.1",
     "@types/node": "^26.6.3",
     "@vitejs/plugin-vue": "^6.1.2",
     "fast-check": "^4.10.2",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
+    "typescript6": "npm:typescript@~6.0.3",
     "vite": "^8.3.8",
     "vitest": "^5.0.3",
-    "vue": "^3.5.47"
+    "vue": "^3.5.47",
+    "vue-tsc": "^3.4.4"
   }
 }

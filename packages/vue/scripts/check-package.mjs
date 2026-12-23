@@ -5,13 +5,18 @@
 // a small script there that uses the composables in an app's context. Then
 // it typechecks and builds the "Your first app" tutorial's app
 // (e2e/first-app/src) there, as a project made by `npm create vue` with
-// TypeScript does: vue-tsc and vite, with @vitejs/plugin-vue. Run
-// `npm run build` first.
+// TypeScript does: vue-tsc and vite, with @vitejs/plugin-vue. Then the
+// components (@cromdb/vue/components): a script renders them with the app's
+// plugin, which they only find when they share the app's one copy of the
+// composables; an app made of .vue files uses them, and is typechecked by
+// vue-tsc (on TypeScript 6) and built by Vite with the CSS; and a plain .ts
+// file uses their types under TypeScript 7. The .d.ts files must pass both.
+// Run `npm run build` first.
 //
 // Usage: node scripts/check-package.mjs (from packages/vue)
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +47,167 @@ if (found.loading.value || found.error.value !== null) throw new Error("useFind 
 console.log("@cromdb/vue: databases " + databases.value.map((database) => database.name).join(", "));
 `;
 
+// Renders the components on the server (no page needed) in an app with the
+// plugin from "@cromdb/vue". They find the plugin, and its texts, only if
+// they import the same copy of the composables as the app: a second copy
+// would have its own injection key, and throw "CromDB isn't set up here".
+const COMPONENTS_CHECK = `import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
+import { createCromDB } from "@cromdb/vue";
+import { CromForm, CromPersonName, CromTextField } from "@cromdb/vue/components";
+
+const fetch = async (url) => {
+  const path = new URL(url).pathname;
+  if (path === "/api/v0/me") return new Response(JSON.stringify({ error: { code: "UNAUTHENTICATED", message: "Not signed in" } }), { status: 401 });
+  return new Response(JSON.stringify({ people: [] }), { status: 200 });
+};
+const app = createSSRApp({
+  render: () => [
+    h(CromPersonName, { id: "someone" }),
+    h(CromForm, { db: "db1", id: "t1" }, { default: () => h(CromTextField, { name: "/title", label: "Title" }) }),
+  ],
+});
+app.use(createCromDB({ baseUrl: "https://cromdb.example", fetch, texts: { "person.unknown": "Nobody known", "form.loading": "Loading the task" } }));
+const html = await renderToString(app);
+if (!html.includes("Nobody known") || !html.includes("Loading the task")) throw new Error("The components didn't find the app's plugin: " + html);
+for (const css of ["@cromdb/vue/components/base.css", "@cromdb/vue/components/themes/clean.css"]) {
+  if (!existsSync(fileURLToPath(import.meta.resolve(css)))) throw new Error(css + " isn't in the package");
+}
+console.log("@cromdb/vue/components: they use the app's plugin, and the CSS is there");
+`;
+
+// An app's .vue file using the components, typechecked by vue-tsc and
+// built by Vite with the CSS, beside the tutorial's app.
+const COMPONENTS_APP = `<script setup lang="ts">
+import { ref } from "vue";
+import type { StoredDocument } from "@cromdb/client";
+import { CromDateField, CromForm, CromPersonName, CromSelect, CromSessionBar, CromTextArea, CromTextField, type SelectOption } from "@cromdb/vue/components";
+import ColorField from "./ColorField.vue";
+
+const props = defineProps<{ db: string; id: string | null }>();
+const statuses: SelectOption[] = ["Open", { value: 2, label: "Done" }];
+const savedId = ref<string | null>(null);
+const saved = (document: StoredDocument) => {
+  savedId.value = document.id;
+};
+</script>
+
+<template>
+  <CromSessionBar app-name="Tasks" />
+  <CromForm :db="props.db" :id="props.id" thing="task" title="/title" allow-delete after-save="stay" :texts="{ 'action.save': 'Save the task' }" @saved="saved">
+    <CromTextField name="/title" label="Title" />
+    <CromDateField name="/due" label="Due" min="2026-01-01" />
+    <CromSelect name="/status" label="Status" :options="statuses" />
+    <CromTextArea name="/notes" label="Notes" :rows="4" no-restore />
+    <ColorField name="/color" label="Color" />
+    <!-- @vue-expect-error: rows is a number -->
+    <CromTextArea name="/more" label="More" rows="many" />
+  </CromForm>
+  <CromPersonName :id="savedId" fallback="Someone" />
+</template>
+`;
+
+// An app's own field: useCromField and CromFieldShell.
+const COMPONENTS_FIELD = `<script setup lang="ts">
+import { CromFieldShell, useCromField } from "@cromdb/vue/components";
+
+const props = defineProps<{ name: string; label: string }>();
+const field = useCromField<string>({ name: props.name });
+</script>
+
+<template>
+  <CromFieldShell v-slot="{ describedby }" :field="field" :label="label">
+    <input :id="field.id" v-model="field.value.value" type="color" :disabled="!field.editable.value" :aria-describedby="describedby" />
+  </CromFieldShell>
+</template>
+`;
+
+const COMPONENTS_MAIN = `import { createApp, h } from "vue";
+import { createCromDB } from "@cromdb/vue";
+import "@cromdb/vue/components/base.css";
+import "@cromdb/vue/components/themes/clean.css";
+import Tasks from "./Tasks.vue";
+
+createApp({ render: () => h(Tasks, { db: "db1", id: null }) })
+  .use(createCromDB({ locale: "en-GB", texts: { "form.loading": "Loading" } }))
+  .mount("#app");
+`;
+
+const COMPONENTS_HTML = `<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Tasks</title></head>
+  <body><div id="app"></div><script type="module" src="/components/main.ts"></script></body>
+</html>
+`;
+
+const COMPONENTS_TSCONFIG = JSON.stringify(
+  {
+    extends: "./tsconfig.json",
+    include: ["env.d.ts", "components/**/*"],
+    // The package's .d.ts files are checked too.
+    compilerOptions: { skipLibCheck: false },
+  },
+  null,
+  2,
+);
+
+const COMPONENTS_VITE = `import { defineConfig } from "vite";
+import vue from "@vitejs/plugin-vue";
+
+export default defineConfig({ plugins: [vue()], build: { outDir: "dist-components", rollupOptions: { input: "components.html" } } });
+`;
+
+// A plain .ts file using the components' types, for TypeScript 7 with
+// NodeNext, the .d.ts files included.
+const TS7_CHECK = `import { createApp, h } from "vue";
+import { createCromDB } from "@cromdb/vue";
+import {
+  CromForm,
+  CromTextField,
+  CromSelect,
+  englishTexts,
+  useCromField,
+  type CromField,
+  type CromFieldOptions,
+  type TextKey,
+  type TextsProp,
+} from "@cromdb/vue/components";
+
+const plugin = createCromDB({
+  baseUrl: "https://cromdb.example",
+  locale: "ru",
+  texts: { "form.loading": { one: "{count}", other: "{count}" } },
+  translate: (key, _params, english) => (key === "action.save" ? english : undefined),
+  fields: { color: CromTextField },
+});
+const app = createApp({
+  render: () =>
+    h(CromForm, { db: "db1", id: "t1", thing: "task", allowDelete: true, onSaved: (document) => document.version }, {
+      default: () => [h(CromTextField, { name: "/title", label: "Title" }), h(CromSelect, { name: "/status", label: "Status", options: ["Open", { value: 2, label: "Done" }] })],
+    }),
+});
+// @ts-expect-error: db is a string
+h(CromForm, { db: 1 });
+const key: TextKey = "form.meta.saved";
+const texts: TextsProp = { [key]: "Saved" };
+const options: CromFieldOptions = { name: "/color", mode: "read", noRestore: true };
+export function useColor(): CromField<string> {
+  return useCromField<string>(options);
+}
+export const used = [plugin, app, texts, englishTexts["action.save"]];
+`;
+
+const TS7_TSCONFIG = JSON.stringify(
+  {
+    compilerOptions: { target: "ES2022", lib: ["ES2022", "DOM"], module: "NodeNext", moduleResolution: "NodeNext", strict: true, noEmit: true, skipLibCheck: false, types: [] },
+    files: ["ts7-check.ts"],
+  },
+  null,
+  2,
+);
+
 // The tutorial's project, as `npm create vue` with TypeScript makes it:
 // its tsconfig for the app's files, and a Vite config with the Vue plugin.
 const TUTORIAL_TSCONFIG = JSON.stringify(
@@ -61,6 +227,8 @@ import vue from "@vitejs/plugin-vue";
 export default defineConfig({ plugins: [vue()] });
 `;
 const TUTORIAL_TOOLS = ["vite@^8", "@vitejs/plugin-vue@^6", "vue-tsc@^3", "typescript@~6.0.0", "@vue/tsconfig@^0.9"];
+// TypeScript 7 beside it, under another name, for the plain .ts check.
+const TS7 = "typescript7@npm:typescript@^7.0.2";
 
 /** Runs a command in cwd, showing its output unless quiet, and returns its stdout. Throws if it fails. */
 function run(cwd, quiet, command, ...args) {
@@ -80,7 +248,12 @@ function run(cwd, quiet, command, ...args) {
 
 /** What the tarball may hold: the build, the README, the changelog, package.json. */
 function allowed(path) {
-  return ["package.json", "README.md", "CHANGELOG.md"].includes(path) || /^dist\/[a-z-]+\.(js|d\.ts|js\.map)$/.test(path);
+  return (
+    ["package.json", "README.md", "CHANGELOG.md"].includes(path) ||
+    /^dist\/[a-z-]+\.(js|d\.ts|js\.map)$/.test(path) ||
+    /^dist\/components\/(index\.js|index\.js\.map|[A-Za-z-]+(\.vue)?\.d\.ts)$/.test(path) ||
+    /^dist\/styles\/(themes\/)?[a-z-]+\.css$/.test(path)
+  );
 }
 
 /** Packs the package in dir into project; returns the tarball's name and the files it holds. */
@@ -95,7 +268,19 @@ const project = mkdtempSync(join(tmpdir(), "cromdb-vue-check-"));
 try {
   const { tarball, files } = pack(root, project);
   const wrong = files.filter((path) => !allowed(path));
-  const missing = ["package.json", "README.md", "CHANGELOG.md", "dist/index.js", "dist/index.d.ts"].filter((path) => !files.includes(path));
+  const missing = [
+    "package.json",
+    "README.md",
+    "CHANGELOG.md",
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/internal.js",
+    "dist/components/index.js",
+    "dist/components/index.d.ts",
+    "dist/components/CromForm.vue.d.ts",
+    "dist/styles/base.css",
+    "dist/styles/themes/clean.css",
+  ].filter((path) => !files.includes(path));
   if (wrong.length > 0 || missing.length > 0) {
     throw new Error(`The tarball is wrong. Not wanted: ${wrong.join(", ") || "none"}. Missing: ${missing.join(", ") || "none"}.`);
   }
@@ -107,6 +292,8 @@ try {
   run(project, false, "npm", "install", `./${client.tarball}`, `./${tarball}`, "vue@^3.5.0");
   writeFileSync(join(project, "check.mjs"), CHECK);
   run(project, false, "node", "check.mjs");
+  writeFileSync(join(project, "check-components.mjs"), COMPONENTS_CHECK);
+  run(project, false, "node", "check-components.mjs");
 
   run(project, false, "npm", "install", "--save-dev", ...TUTORIAL_TOOLS);
   const tutorial = join(root, "e2e", "first-app");
@@ -118,6 +305,23 @@ try {
   run(project, false, "npx", "vue-tsc", "-p", "tsconfig.json");
   run(project, false, "npx", "vite", "build");
   console.log("@cromdb/vue: the tutorial's app typechecks and builds");
+
+  mkdirSync(join(project, "components"));
+  writeFileSync(join(project, "components", "Tasks.vue"), COMPONENTS_APP);
+  writeFileSync(join(project, "components", "ColorField.vue"), COMPONENTS_FIELD);
+  writeFileSync(join(project, "components", "main.ts"), COMPONENTS_MAIN);
+  writeFileSync(join(project, "components.html"), COMPONENTS_HTML);
+  writeFileSync(join(project, "tsconfig.components.json"), COMPONENTS_TSCONFIG);
+  writeFileSync(join(project, "vite.components.mjs"), COMPONENTS_VITE);
+  run(project, false, "npx", "vue-tsc", "-p", "tsconfig.components.json");
+  run(project, false, "npx", "vite", "build", "-c", "vite.components.mjs");
+  console.log("@cromdb/vue/components: an app's .vue files using them typecheck with vue-tsc (TypeScript 6) and build");
+
+  run(project, false, "npm", "install", "--save-dev", TS7);
+  writeFileSync(join(project, "ts7-check.ts"), TS7_CHECK);
+  writeFileSync(join(project, "tsconfig.ts7.json"), TS7_TSCONFIG);
+  run(project, false, "node", join("node_modules", "typescript7", "bin", "tsc"), "-p", "tsconfig.ts7.json");
+  console.log("@cromdb/vue/components: their types check with TypeScript 7");
 } finally {
   rmSync(project, { recursive: true, force: true });
 }

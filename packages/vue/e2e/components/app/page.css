@@ -1,0 +1,33 @@
+/* The test app's own page: what an app styles around the components. */
+
+body {
+  margin: 0;
+  font-family: var(--crom-font-family);
+  color: var(--crom-color-text);
+  background: var(--crom-color-page);
+  color-scheme: var(--crom-color-scheme);
+}
+
+.page {
+  box-sizing: border-box;
+  max-inline-size: 640px;
+  padding-block: 28px;
+  padding-inline: 32px;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--crom-field-gap);
+}
+
+@media (max-width: 480px) {
+  .page {
+    padding-block: 16px;
+    padding-inline: 16px;
+  }
+
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -452,6 +452,26 @@ that isn't in conflict, `conflict` is null and `error` has code
 `node scripts/check-package.mjs` packs this package and `@cromdb/client`,
 installs them with Vue into a new project, and uses them there.
 
+The components (`@cromdb/vue/components`, still being built and not yet
+released) are `.vue` files in `src/components`. `npm run build` builds the
+composables with `tsc`, then the components with Vite
+(`vite.components.config.ts`), which keeps `@cromdb/vue` outside the
+bundle so an app has one copy of the composables, then their `.d.ts` files
+with `vue-tsc` (`scripts/components-types.mjs`). `npm run typecheck`
+checks the components, their tests and their browser tests' app with
+`vue-tsc` too.
+
+`vue-tsc` runs on TypeScript 6, as it can't run on TypeScript 7 yet: it
+needs TypeScript's JavaScript compiler, which 7 no longer has. So
+`package.json` has TypeScript 6 as `typescript6` (pinned to ~6.0), used
+only by `scripts/vue-tsc.mjs`, and the root `package.json` overrides every
+other `typescript` to 7 (without that, npm puts TypeScript 6 at the root
+for `vue-tsc`'s own parts). Everything else, the composables included, is
+compiled by TypeScript 7. Drop all three once a `vue-tsc` release runs on
+TypeScript 7: check at each release. `scripts/check-package.mjs` checks
+the packed components' types with both: `vue-tsc` on TypeScript 6 in an
+app's `.vue` files, and TypeScript 7 in a plain `.ts` file.
+
 `npm run test:browser` runs the browser tests (Playwright, Chromium and
 Firefox) after `npm run build` at the root. They build a small address
 book on the composables (`e2e/app`, never published), serve it with
@@ -471,5 +491,9 @@ the files the tutorial shows) runs on another port of the same host as the
 server (`playwright.first-app.config.ts`). A unit test checks that the
 tutorial's code blocks are those files, and `scripts/check-package.mjs`
 typechecks and builds them with `vue-tsc` as a project made by
-`npm create vue` does. Set `CROMDB_SCREENS` to a folder to save
-screenshots of the main moments.
+`npm create vue` does. Then the components' test app (`e2e/components`,
+the task form, written as `.vue` files) on its own server
+(`playwright.components.config.ts`): read mode, edit mode, read only, a
+phone's width, dark mode, the questions before Cancel and Delete, and the
+keyboard alone, each screen checked with axe. Set `CROMDB_SCREENS` to a
+folder to save screenshots of the main moments.

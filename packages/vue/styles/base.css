@@ -1,0 +1,324 @@
+/*
+ * @cromdb/vue/components: how the components are laid out, on the
+ * variables a theme sets (themes/clean.css). Only crom- classes are styled:
+ * nothing on the page's own elements, body or html. Logical properties
+ * only (inline and block, start and end), so a page with dir="rtl" works.
+ */
+
+.crom-form {
+  box-sizing: border-box;
+  color-scheme: var(--crom-color-scheme);
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-field-gap);
+  padding: var(--crom-space-5);
+  font-family: var(--crom-font-family);
+  font-size: var(--crom-font-size);
+  line-height: var(--crom-line-height);
+  color: var(--crom-color-text);
+  background: var(--crom-color-surface);
+  border: 1px solid var(--crom-color-border);
+  border-radius: var(--crom-radius-large);
+}
+
+.crom-form__title {
+  margin: 0;
+  font-size: var(--crom-font-size-title);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.crom-form__fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-field-gap);
+}
+
+.crom-form__loading,
+.crom-form__meta {
+  margin: 0;
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-text-muted);
+}
+
+/* Fields */
+
+.crom-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-2);
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.crom-field__label {
+  font-size: var(--crom-font-size-small);
+  font-weight: var(--crom-label-weight);
+  color: var(--crom-color-text-muted);
+}
+
+.crom-field__value {
+  margin: 0;
+  color: var(--crom-color-text);
+  overflow-wrap: anywhere;
+}
+
+.crom-field__value--empty {
+  color: var(--crom-color-text-muted);
+}
+
+.crom-field--textarea .crom-field__value {
+  white-space: pre-line;
+}
+
+.crom-field__control {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--crom-control-height);
+  padding-block: var(--crom-space-2);
+  padding-inline: var(--crom-space-3);
+  font: inherit;
+  color: var(--crom-color-text);
+  background: var(--crom-color-input);
+  border: 1px solid var(--crom-color-input-border);
+  border-radius: var(--crom-radius);
+}
+
+textarea.crom-field__control {
+  resize: vertical;
+}
+
+.crom-field__control:focus-visible,
+.crom-button:focus-visible,
+.crom-link-button:focus-visible {
+  outline: 2px solid var(--crom-color-focus);
+  outline-offset: 2px;
+}
+
+.crom-field__hint {
+  margin: 0;
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-text-muted);
+}
+
+.crom-field__mine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--crom-space-3);
+  padding-block: var(--crom-space-2);
+  padding-inline: var(--crom-space-3);
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-warning-text);
+  background: var(--crom-color-warning-bg);
+  border: 1px solid var(--crom-color-warning-border);
+  border-radius: var(--crom-radius);
+  overflow-wrap: anywhere;
+}
+
+.crom-field__mine .crom-button {
+  color: var(--crom-color-warning-text);
+  border-color: var(--crom-color-warning-text);
+}
+
+/* Buttons */
+
+.crom-button {
+  box-sizing: border-box;
+  min-block-size: var(--crom-control-height);
+  padding-block: var(--crom-space-2);
+  padding-inline: var(--crom-space-4);
+  font: inherit;
+  font-size: var(--crom-font-size-button);
+  font-weight: 600;
+  color: var(--crom-color-text);
+  background: var(--crom-color-surface);
+  border: 1px solid var(--crom-color-input-border);
+  border-radius: var(--crom-radius);
+  cursor: pointer;
+}
+
+.crom-button:hover {
+  background: var(--crom-color-hover);
+}
+
+.crom-button--primary {
+  color: var(--crom-color-on-accent);
+  background: var(--crom-color-accent);
+  border-color: var(--crom-color-accent);
+}
+
+.crom-button--primary:hover {
+  background: var(--crom-color-accent-hover);
+  border-color: var(--crom-color-accent-hover);
+}
+
+.crom-button--danger,
+.crom-button--danger:hover {
+  color: var(--crom-color-on-danger);
+  background: var(--crom-color-danger-text);
+  border-color: var(--crom-color-danger-text);
+}
+
+.crom-button:disabled,
+.crom-button:disabled:hover {
+  color: var(--crom-color-disabled-text);
+  background: var(--crom-color-disabled-bg);
+  border-color: var(--crom-color-disabled-bg);
+  cursor: default;
+}
+
+.crom-button--small {
+  min-block-size: var(--crom-control-height-small);
+  padding-block: var(--crom-space-1);
+  padding-inline: var(--crom-space-3);
+  font-size: var(--crom-font-size-small);
+}
+
+.crom-link-button {
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--crom-color-accent);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.crom-link-button:hover {
+  color: var(--crom-color-accent-hover);
+}
+
+.crom-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--crom-space-3);
+  padding-block-start: var(--crom-space-4);
+  border-block-start: 1px solid var(--crom-color-divider);
+}
+
+/* Banners */
+
+.crom-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-3);
+  padding-block: var(--crom-space-3);
+  padding-inline: var(--crom-space-4);
+  border: 1px solid;
+  border-radius: var(--crom-radius);
+}
+
+.crom-banner__title {
+  font-size: var(--crom-font-size);
+}
+
+.crom-banner__text {
+  font-size: var(--crom-font-size-button);
+}
+
+.crom-banner--error {
+  color: var(--crom-color-danger-text);
+  background: var(--crom-color-danger-bg);
+  border-color: var(--crom-color-danger-border);
+}
+
+/* The session bar */
+
+.crom-session-bar {
+  box-sizing: border-box;
+  color-scheme: var(--crom-color-scheme);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--crom-space-3);
+  padding-block: var(--crom-space-3);
+  padding-inline: var(--crom-space-5);
+  font-family: var(--crom-font-family);
+  font-size: var(--crom-font-size-button);
+  line-height: var(--crom-line-height);
+  color: var(--crom-color-text-muted);
+  background: var(--crom-color-surface);
+  border-block-end: 1px solid var(--crom-color-border);
+}
+
+.crom-session-bar__brand {
+  font-size: var(--crom-font-size);
+  font-weight: 700;
+  color: var(--crom-color-text);
+}
+
+.crom-session-bar__extra {
+  flex: 1;
+}
+
+.crom-session-bar__session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--crom-space-3);
+}
+
+.crom-session-bar__ended,
+.crom-session-bar__problem {
+  font-weight: 600;
+  color: var(--crom-color-danger-text);
+}
+
+.crom-person-name {
+  overflow-wrap: anywhere;
+}
+
+/* The dialog */
+
+.crom-dialog {
+  box-sizing: border-box;
+  color-scheme: var(--crom-color-scheme);
+  max-inline-size: min(28rem, calc(100vi - 2rem));
+  padding: var(--crom-space-5);
+  font-family: var(--crom-font-family);
+  font-size: var(--crom-font-size);
+  line-height: var(--crom-line-height);
+  color: var(--crom-color-text);
+  background: var(--crom-color-surface);
+  border: 1px solid var(--crom-color-border);
+  border-radius: var(--crom-radius-large);
+}
+
+.crom-dialog::backdrop {
+  background: var(--crom-color-backdrop);
+}
+
+.crom-dialog__title {
+  margin: 0;
+  margin-block-end: var(--crom-space-2);
+  font-size: var(--crom-font-size-title);
+  line-height: 1.25;
+}
+
+.crom-dialog__text {
+  margin: 0;
+  margin-block-end: var(--crom-space-5);
+}
+
+.crom-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--crom-space-3);
+}
+
+/* Text for screen readers only */
+
+.crom-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

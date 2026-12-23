@@ -1,7 +1,9 @@
 {
   // The tests and the scripts, which run in Node; and the browser tests' app.
   // Not the tutorial's app (e2e/first-app/src): its .vue file needs vue-tsc,
-  // which scripts/check-package.mjs runs on it as an app would.
+  // which scripts/check-package.mjs runs on it as an app would. Not the
+  // components, their tests or their browser tests' app, which
+  // tsconfig.components-test.json checks.
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
@@ -11,6 +13,6 @@
     "erasableSyntaxOnly": true,
     "types": ["node"]
   },
-  "include": ["src", "test", "scripts", "e2e", "vitest.config.ts", "playwright.config.ts", "playwright.origins.config.ts", "playwright.first-app.config.ts"],
-  "exclude": ["e2e/first-app/src", "e2e/first-app/dist", "e2e/app/dist"]
+  "include": ["src", "test", "scripts", "e2e", "vitest.config.ts", "vite.components.config.ts", "playwright.config.ts", "playwright.origins.config.ts", "playwright.first-app.config.ts", "playwright.components.config.ts"],
+  "exclude": ["src/components", "test/components", "e2e/first-app/src", "e2e/first-app/dist", "e2e/app/dist", "e2e/components/app"]
 }

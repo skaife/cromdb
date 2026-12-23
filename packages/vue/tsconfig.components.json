@@ -1,0 +1,22 @@
+{
+  // The components (src/components): checked, templates included, and
+  // their .d.ts files written to dist/components, by vue-tsc on TypeScript 6
+  // (scripts/vue-tsc.mjs says why). They import the composables as an app
+  // does, from "@cromdb/vue" (dist, built first by tsc), so there is one copy
+  // of them. The JavaScript is built by Vite (vite.components.config.ts).
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "dist/components",
+    "rootDir": "src/components",
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["src/components/**/*.ts", "src/components/**/*.vue"]
+}
