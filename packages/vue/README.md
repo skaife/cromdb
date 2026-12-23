@@ -32,7 +32,7 @@ This README covers the composables. It leans on:
 npm install @cromdb/vue vue
 ```
 
-Vue 3.5 or later. `@cromdb/client` comes with it. The composables are
+Vue 3.5.2 or later. `@cromdb/client` comes with it. The composables are
 logic only, with no markup: an app draws what it likes with them. They
 need a CromDB Server: 0.7.0 or later for an app on another address, and
 for `logout(returnTo)` to come back to a path; with 0.6.0, an app served

@@ -1,22 +1,24 @@
 // Checks the package installs and works the way an app would get it: packs it
 // and @cromdb/client (its tarball goes in too, so the check uses the client in
 // this repository, not the one on npm), checks what the tarball holds,
-// installs both and Vue into a new project in a temporary directory, and runs
-// a small script there that uses the composables in an app's context. Then
-// it typechecks and builds the "Your first app" tutorial's app
-// (e2e/first-app/src) there, as a project made by `npm create vue` with
-// TypeScript does: vue-tsc and vite, with @vitejs/plugin-vue. Then the
-// components (@cromdb/vue/components): a script renders them with the app's
-// plugin, which they only find when they share the app's one copy of the
-// composables; an app made of .vue files uses them, and is typechecked by
-// vue-tsc (on TypeScript 6) and built by Vite with the CSS; and a plain .ts
-// file uses their types under TypeScript 7. The .d.ts files must pass both.
+// installs both and the oldest Vue the peer range allows into a new project in
+// a temporary directory, and runs a small script there that uses the
+// composables in an app's context. Then it typechecks and builds the "Your
+// first app" tutorial's app (e2e/first-app/src) there, as a project made by
+// `npm create vue` with TypeScript does: vue-tsc and vite, with
+// @vitejs/plugin-vue. Then the components (@cromdb/vue/components): a script
+// renders them with the app's plugin, which they only find when they share the
+// app's one copy of the composables; an app made of .vue files uses them, and
+// is typechecked by vue-tsc (on TypeScript 6) and built by Vite with the CSS;
+// and a plain .ts file uses their types under TypeScript 7. The .d.ts files
+// must pass both. Then it installs the newest Vue 3.5 and runs the typechecks
+// again.
 // Run `npm run build` first.
 //
 // Usage: node scripts/check-package.mjs (from packages/vue)
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -230,6 +232,17 @@ const TUTORIAL_TOOLS = ["vite@^8", "@vitejs/plugin-vue@^6", "vue-tsc@^3", "types
 // TypeScript 7 beside it, under another name, for the plain .ts check.
 const TS7 = "typescript7@npm:typescript@^7.0.2";
 
+// The typechecks run with the oldest Vue the peer range allows, then with the
+// newest 3.5. The components' .d.ts files come from vue-tsc, which writes out
+// every type argument of Vue's DefineComponent as the repository's Vue has
+// them: 20 since Vue 3.5.2, which added one (3.5.0 and 3.5.1 take 19). If a
+// later Vue adds another and the repository moves to it, the step with the
+// oldest Vue fails here, and the peer range's floor goes up again.
+const peerRange = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).peerDependencies.vue;
+const OLDEST_VUE = /^\^(\d+\.\d+\.\d+)$/.exec(peerRange)?.[1];
+if (OLDEST_VUE === undefined) throw new Error(`The check reads the oldest Vue from a peer range like ^3.5.2, not ${peerRange}`);
+const NEWEST_VUE = "vue@~3.5.0";
+
 /** The folder of the npm that comes with this node: beside node.exe on Windows, in ../lib elsewhere. */
 function npmBin() {
   const home = dirname(process.execPath);
@@ -256,6 +269,20 @@ function run(cwd, quiet, command, ...args) {
     throw new Error(`${command} failed with ${result.error ?? `exit code ${result.status}`}`);
   }
   return result.stdout;
+}
+
+/** Shows which Vue, TypeScript (6 and 7) and vue-tsc the project has. npm ls fails when one isn't there yet, which is fine here. */
+function versions(cwd) {
+  console.log("> npm ls vue typescript typescript7 vue-tsc");
+  const result = spawnSync(process.execPath, [join(npmBin(), "npm-cli.js"), "ls", "vue", "typescript", "typescript7", "vue-tsc"], { cwd, encoding: "utf8" });
+  process.stdout.write(result.stdout ?? "");
+}
+
+/** Typechecks the tutorial's app and the components' app with vue-tsc (TypeScript 6), and the plain .ts file with TypeScript 7. */
+function typecheck(project) {
+  run(project, false, "npx", "vue-tsc", "-p", "tsconfig.json");
+  run(project, false, "npx", "vue-tsc", "-p", "tsconfig.components.json");
+  run(project, false, "node", join("node_modules", "typescript7", "bin", "tsc"), "-p", "tsconfig.ts7.json");
 }
 
 /** What the tarball may hold: the build, the README, the changelog, package.json. */
@@ -301,23 +328,22 @@ try {
 
   run(project, true, "npm", "init", "-y");
   run(project, false, "npm", "pkg", "set", "type=module");
-  run(project, false, "npm", "install", `./${client.tarball}`, `./${tarball}`, "vue@^3.5.0");
+  // Exactly this Vue, kept when the tools are installed after it.
+  run(project, false, "npm", "install", "--save-exact", `./${client.tarball}`, `./${tarball}`, `vue@${OLDEST_VUE}`);
+  versions(project);
   writeFileSync(join(project, "check.mjs"), CHECK);
   run(project, false, "node", "check.mjs");
   writeFileSync(join(project, "check-components.mjs"), COMPONENTS_CHECK);
   run(project, false, "node", "check-components.mjs");
 
-  run(project, false, "npm", "install", "--save-dev", ...TUTORIAL_TOOLS);
+  run(project, false, "npm", "install", "--save-dev", ...TUTORIAL_TOOLS, TS7);
+  versions(project);
   const tutorial = join(root, "e2e", "first-app");
   copyFileSync(join(tutorial, "index.html"), join(project, "index.html"));
   cpSync(join(tutorial, "src"), join(project, "src"), { recursive: true });
   writeFileSync(join(project, "tsconfig.json"), TUTORIAL_TSCONFIG);
   writeFileSync(join(project, "env.d.ts"), TUTORIAL_ENV);
   writeFileSync(join(project, "vite.config.mjs"), TUTORIAL_VITE);
-  run(project, false, "npx", "vue-tsc", "-p", "tsconfig.json");
-  run(project, false, "npx", "vite", "build");
-  console.log("@cromdb/vue: the tutorial's app typechecks and builds");
-
   mkdirSync(join(project, "components"));
   writeFileSync(join(project, "components", "Tasks.vue"), COMPONENTS_APP);
   writeFileSync(join(project, "components", "ColorField.vue"), COMPONENTS_FIELD);
@@ -325,15 +351,18 @@ try {
   writeFileSync(join(project, "components.html"), COMPONENTS_HTML);
   writeFileSync(join(project, "tsconfig.components.json"), COMPONENTS_TSCONFIG);
   writeFileSync(join(project, "vite.components.mjs"), COMPONENTS_VITE);
-  run(project, false, "npx", "vue-tsc", "-p", "tsconfig.components.json");
-  run(project, false, "npx", "vite", "build", "-c", "vite.components.mjs");
-  console.log("@cromdb/vue/components: an app's .vue files using them typecheck with vue-tsc (TypeScript 6) and build");
-
-  run(project, false, "npm", "install", "--save-dev", TS7);
   writeFileSync(join(project, "ts7-check.ts"), TS7_CHECK);
   writeFileSync(join(project, "tsconfig.ts7.json"), TS7_TSCONFIG);
-  run(project, false, "node", join("node_modules", "typescript7", "bin", "tsc"), "-p", "tsconfig.ts7.json");
-  console.log("@cromdb/vue/components: their types check with TypeScript 7");
+
+  typecheck(project);
+  run(project, false, "npx", "vite", "build");
+  run(project, false, "npx", "vite", "build", "-c", "vite.components.mjs");
+  console.log(`@cromdb/vue: with Vue ${OLDEST_VUE}, the tutorial's app and an app's .vue files using the components typecheck with vue-tsc (TypeScript 6) and build; the components' types check with TypeScript 7`);
+
+  run(project, false, "npm", "install", "--save-exact", NEWEST_VUE);
+  versions(project);
+  typecheck(project);
+  console.log("@cromdb/vue: with the newest Vue 3.5, the same typechecks pass");
 } finally {
   rmSync(project, { recursive: true, force: true });
 }
