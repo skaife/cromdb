@@ -88,11 +88,20 @@ export function leaves(content: unknown): Map<string, unknown> {
   return found;
 }
 
+/**
+ * Whether an object has key as its own. Asks with "in" first because Vue
+ * tracks "in" on reactive content and not Object.hasOwn(): without it, code
+ * that found a field missing wasn't run again when the field was added.
+ */
+function hasOwnKey(object: Record<string, unknown>, key: string): boolean {
+  return key in object && Object.hasOwn(object, key);
+}
+
 /** The value at a field of content, or undefined when it isn't there. */
 export function valueAt(content: unknown, field: string): unknown {
   let here = content;
   for (const key of parsePointer(field)) {
-    if (!isPlainObject(here) || !Object.hasOwn(here, key)) return undefined;
+    if (!isPlainObject(here) || !hasOwnKey(here, key)) return undefined;
     here = here[key];
   }
   return here;
@@ -102,7 +111,7 @@ export function valueAt(content: unknown, field: string): unknown {
 export function hasField(content: unknown, field: string): boolean {
   let here = content;
   for (const key of parsePointer(field)) {
-    if (!isPlainObject(here) || !Object.hasOwn(here, key)) return false;
+    if (!isPlainObject(here) || !hasOwnKey(here, key)) return false;
     here = here[key];
   }
   return true;

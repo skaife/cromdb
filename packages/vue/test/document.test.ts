@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
+import { hasField, valueAt } from "../src/fields.js";
 import { useDocument, useNewDocument, type DocumentOptions } from "../src/index.js";
 import { FakeServer } from "./fake-server.js";
 import { mount, mountAll, settle, unmountAll } from "./mount.js";
@@ -136,6 +137,42 @@ describe("useDocument: the draft", () => {
     expect(result.error.value).toMatchObject({ status: 401 });
     expect(result.stale.value).toBeNull();
     expect(result.draft.value?.notes).toBe("unsaved");
+  });
+});
+
+describe("useDocument: fields missing at first", () => {
+  it("notices a field the draft or a reload adds after loading", async () => {
+    const { result, server } = mount(
+      () => {
+        const edited = useDocument<Address & { tags?: { first?: string } }>("db1", "a1");
+        return {
+          edited,
+          due: computed(() => valueAt(edited.draft.value, "/due")),
+          first: computed(() => valueAt(edited.draft.value, "/tags/first")),
+          hasFirst: computed(() => hasField(edited.draft.value, "/tags/first")),
+        };
+      },
+      { server: serverWithAddress() },
+    );
+    await settle();
+    expect(result.due.value).toBeUndefined();
+    expect(result.first.value).toBeUndefined();
+    expect(result.hasFirst.value).toBe(false);
+    const due = new Date(86_400_000);
+    result.edited.draft.value!.due = due;
+    result.edited.draft.value!.tags = {};
+    expect(result.due.value).toEqual(due);
+    expect(result.hasFirst.value).toBe(false);
+    result.edited.draft.value!.tags.first = "milk";
+    expect(result.first.value).toBe("milk");
+    expect(result.hasFirst.value).toBe(true);
+    delete result.edited.draft.value!.tags.first;
+    expect(result.first.value).toBeUndefined();
+    expect(result.hasFirst.value).toBe(false);
+    bobSaves(server, { city: "Oslo", zip: "0150", tags: { first: "bread" } });
+    await result.edited.reload();
+    expect(result.first.value).toBe("bread");
+    expect(result.hasFirst.value).toBe(true);
   });
 });
 
