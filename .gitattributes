@@ -1,7 +1,5 @@
-# Database files used as test fixtures: never convert line endings.
+# Every text file is checked out with LF line endings, on every OS.
+* text=auto eol=lf
+# Binary files: never convert line endings.
 *.cromdb binary
-# Generated, and compared exactly by a test: LF on every OS.
-packages/admin-ui/src/api/schema.ts text eol=lf
-packages/client/src/schema.ts text eol=lf
-packages/vue/docs/first-app.md text eol=lf
-packages/vue/e2e/first-app/** text eol=lf
+*.gif binary
