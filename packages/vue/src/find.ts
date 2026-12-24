@@ -8,7 +8,7 @@
 import type { FindFilter, StoredDocument } from "@cromdb/client";
 import { computed, ref, shallowRef, toValue, watch, type ComputedRef, type MaybeRefOrGetter, type Ref } from "vue";
 import { useCromDBContext } from "./plugin.js";
-import { asError, latestOnly, onEnd, onTabReturn, tabHidden, type ComposableError } from "./util.js";
+import { asError, inBrowser, latestOnly, onTabReturn, tabHidden, type ComposableError } from "./util.js";
 
 export interface FindListOptions {
   /** Documents in a page: default 50 (the server's), at most 1000. */
@@ -105,12 +105,16 @@ export function useFind<T extends object = Record<string, unknown>>(
 
   const refresh = () => load(page.value);
 
-  if (options.refreshOnFocus === true) onEnd(onTabReturn(() => void refresh()));
-  if (options.refreshEvery !== undefined && options.refreshEvery > 0) {
-    const timer = setInterval(() => {
-      if (!tabHidden() && !loading.value) void refresh();
-    }, options.refreshEvery * 1000);
-    onEnd(() => clearInterval(timer));
+  // Only in the browser: on a server nothing would stop them.
+  if (options.refreshOnFocus === true) inBrowser(() => onTabReturn(() => void refresh()));
+  const every = options.refreshEvery;
+  if (every !== undefined && every > 0) {
+    inBrowser(() => {
+      const timer = setInterval(() => {
+        if (!tabHidden() && !loading.value) void refresh();
+      }, every * 1000);
+      return () => clearInterval(timer);
+    });
   }
 
   return {

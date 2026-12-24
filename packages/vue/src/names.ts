@@ -3,11 +3,14 @@
 // more than 100). An ID the server doesn't know yet, or a person with no
 // display name yet, is asked again 60 seconds later while something still
 // shows it, a few times, so a name that catches up (a person who signs in
-// for the first time, a directory still syncing) appears by itself.
+// for the first time, a directory still syncing) appears by itself. Only in
+// the browser: on a server, where a page is rendered once, nothing would
+// show the name again, and the timer would keep the process waiting.
 
 import { computed, onScopeDispose, ref, shallowReactive, toValue, watch, type ComputedRef, type MaybeRefOrGetter, type Ref } from "vue";
 import { sharedState, useCromDBContext, type CromDBContext } from "./plugin.js";
 import { sessionState } from "./session.js";
+import { inPage } from "./util.js";
 
 /** Seconds before an unknown or unnamed person is asked again. */
 export const ASK_AGAIN_SECONDS = 60;
@@ -51,7 +54,7 @@ export function nameBook(context: CromDBContext): NameBook {
     let flushing = false;
 
     function askAgainLater(id: string, entry: Entry): void {
-      if (entry.asked > ASK_AGAIN_TIMES || entry.timer !== undefined) return;
+      if (entry.asked > ASK_AGAIN_TIMES || entry.timer !== undefined || !inPage()) return;
       entry.timer = setTimeout(() => {
         entry.timer = undefined;
         if (entry.users > 0) ask(id);

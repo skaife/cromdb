@@ -14,7 +14,8 @@
 // While a document is open, its version is checked in the background (every
 // checkEvery seconds while the tab is in view, and when it comes back);
 // changedElsewhere says what was found. The draft is never touched by that,
-// unless reloadWhenClean asks for it on a draft with no changes.
+// unless reloadWhenClean asks for it on a draft with no changes. On a server
+// (rendering a page) there are no checks.
 //
 // Unsaved work is kept in the tab's storage (see drafts.ts): 300 ms after
 // the last change, and at once when the page is hidden or left, or a call
@@ -40,7 +41,7 @@ import {
 import { draftKey, draftRoom, readDraft, removeDraft, warnBeforeLeaving, writeDraft } from "./drafts.js";
 import { sharedState, useCromDBContext, type CromDBContext } from "./plugin.js";
 import { sessionState } from "./session.js";
-import { asError, latestOnly, onEnd, onTabReturn, tabHidden, type ComposableError } from "./util.js";
+import { asError, inPage, latestOnly, onEnd, onTabReturn, tabHidden, type ComposableError } from "./util.js";
 
 export interface DocumentOptions {
   /** Fields the app computes from others (as JSON Pointers): not counted as the person's changes. */
@@ -490,7 +491,8 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
   );
 
   const checkEvery = options.checkEvery ?? 60;
-  if (checkEvery !== false && checkEvery > 0) {
+  // Only in the browser: on a server the document is read once, for the page.
+  if (checkEvery !== false && checkEvery > 0 && inPage()) {
     const timer = setInterval(() => {
       if (!tabHidden()) void check();
     }, checkEvery * 1000);

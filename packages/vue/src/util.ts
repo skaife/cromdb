@@ -1,7 +1,7 @@
 // Small things the composables share.
 
 import { CromDBError } from "@cromdb/client";
-import { getCurrentScope, onScopeDispose } from "vue";
+import { getCurrentInstance, getCurrentScope, onMounted, onScopeDispose, onUnmounted } from "vue";
 
 /** What an error becomes in a composable's error: a CromDBError, or the error itself. */
 export type ComposableError = CromDBError | Error;
@@ -39,7 +39,30 @@ export function latestOnly(): { start: () => AbortSignal; current: (signal: Abor
 }
 
 /** Whether there is a page: the browser listeners need one. */
-const inPage = () => typeof window !== "undefined" && typeof document !== "undefined";
+export const inPage = (): boolean => typeof window !== "undefined" && typeof document !== "undefined";
+
+/**
+ * Starts something only in the browser, never while rendering on a server
+ * (where nothing would stop it, and the server's process would keep it):
+ * in a component, once it is mounted, stopped when it unmounts; outside one,
+ * at once when there is a page, stopped when the scope ends. start returns
+ * what stops it.
+ */
+export function inBrowser(start: () => () => void): void {
+  if (getCurrentInstance() !== null) {
+    let stop: (() => void) | undefined;
+    onMounted(() => {
+      stop = start();
+    });
+    onUnmounted(() => {
+      stop?.();
+      stop = undefined;
+    });
+    return;
+  }
+  if (!inPage()) return;
+  onEnd(start());
+}
 
 /** Calls back when the tab comes back into view or the window gets focus. Returns what stops it. */
 export function onTabReturn(callback: () => void): () => void {
