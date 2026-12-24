@@ -17,6 +17,10 @@
 // unless reloadWhenClean asks for it on a draft with no changes. On a server
 // (rendering a page) there are no checks.
 //
+// A caller that already has the document (a list's row) gives it as
+// document: it is shown at once, with no first GET, and a newer one given
+// later (the list refreshed) replaces it while there is no unsaved work.
+//
 // Unsaved work is kept in the tab's storage (see drafts.ts): 300 ms after
 // the last change, and at once when the page is hidden or left, or a call
 // finds the session ended. Opened again (after a refresh, or coming back
@@ -59,6 +63,14 @@ export interface DocumentOptions {
   readonly draft?: boolean;
   /** Ask before the page is left (closed, reloaded, navigated away) while there is unsaved work. Default true. */
   readonly warnOnUnload?: boolean;
+  /**
+   * The document, when the caller already has it (a list's row): shown at
+   * once, with no first GET. Given again with another version (the list
+   * refreshed), it replaces the one shown, unless there is unsaved work, a
+   * save, or someone else's save being looked at. Used only when its ID is
+   * the one asked for.
+   */
+  readonly document?: MaybeRefOrGetter<StoredDocument<object> | null | undefined>;
 }
 
 /** The "someone else saved first" state. */
@@ -161,6 +173,8 @@ interface DocumentState<T extends object> {
   readonly draftRestored: Ref<boolean>;
   readonly draftKept: Ref<boolean>;
   readonly options: { computed: string[]; noRestore: string[] };
+  /** A copy of the document from elsewhere (a list): shown when it is another version and nothing unsaved would be lost. */
+  offer(document: StoredDocument<T>): void;
   readonly actions: Pick<EditedDocument<T>, "save" | "discard" | "reload" | "remove" | "restore" | "markEdited" | "saveAsNew" | "dismiss" | "saveChange">;
 }
 
@@ -513,7 +527,23 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
   }
   if (options.checkOnFocus !== false) onEnd(onTabReturn(() => void check()));
 
-  void load();
+  /** Shows a document the caller had, as a load would. */
+  function offer(given: StoredDocument<T>): void {
+    if (given.id !== id) return;
+    const current = document.value;
+    if (current !== null && current.version === given.version) return;
+    if (loaded && (current === null || saving.value || dirty.value || stale.value !== null || changedElsewhere.value === "gone")) return;
+    // A load on its way would only bring the same: it is stopped.
+    loads.stop();
+    loading.value = false;
+    show(given);
+    error.value = null;
+    if (!loaded) loadDone();
+  }
+
+  const given = toValue(options.document) as StoredDocument<T> | null | undefined;
+  if (given !== null && given !== undefined && given.id === id) offer(given);
+  else void load();
 
   return {
     document,
@@ -532,6 +562,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
     draftRestored,
     draftKept,
     options: merged,
+    offer,
     actions: {
       async save() {
         const saved = await save();
@@ -714,6 +745,9 @@ export function useDocument<T extends object = Record<string, unknown>>(
       }
       const [db, id] = JSON.parse(key) as [string, string];
       const { state, release } = holdDocument<T>(context, db, id, { ...options, computed: [...(options.computed ?? []), ...laterComputed] });
+      // Already open elsewhere: the copy given here may be newer.
+      const given = toValue(options.document) as StoredDocument<T> | null | undefined;
+      if (given !== null && given !== undefined) state.offer(given);
       current.value = state;
       onCleanup(release);
     },
@@ -765,6 +799,14 @@ export function useDocument<T extends object = Record<string, unknown>>(
     dismiss: act("dismiss"),
     saveChange: act("saveChange"),
   };
+  if (options.document !== undefined) {
+    watch(
+      () => toValue(options.document),
+      (given) => {
+        if (given !== null && given !== undefined) current.value?.offer(given as StoredDocument<T>);
+      },
+    );
+  }
   if (options.warnOnUnload !== false) warnBeforeLeaving(draftRoom(context), edited.unsavedWork, edited.draftKept);
   laterRules.set(edited, (fields) => {
     for (const field of fields) {

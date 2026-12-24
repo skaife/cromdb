@@ -169,4 +169,61 @@ describe("useFind", () => {
     await result.refresh();
     expect(result.error.value).toBeNull();
   });
+
+  describe("all", () => {
+    it("reads every match through findAll, page after page, as one page with paging off", async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.integer({ min: 0, max: 30 }), fc.integer({ min: 1, max: 7 }), async (count, limit) => {
+          const server = new FakeServer();
+          server.addDocuments("db1", count);
+          const mounted = mount(() => useFind("db1", undefined, { all: true, limit }), { server });
+          const { result } = mounted;
+          await settle();
+          expect(ids(result.documents.value)).toEqual(Array.from({ length: count }, (_, n) => `d${n}`));
+          expect([result.page.value, result.hasNext.value, result.hasPrevious.value, result.loading.value]).toEqual([1, false, false, false]);
+          // One request per page of limit, and one for an empty database.
+          expect(finds(server)).toHaveLength(Math.max(1, Math.ceil(count / limit)));
+          await result.next();
+          await result.previous();
+          expect(finds(server)).toHaveLength(Math.max(1, Math.ceil(count / limit)));
+          mounted.unmount();
+        }),
+        { numRuns: 20 },
+      );
+    });
+
+    it("keeps the filter, refreshes everything, and keeps the selection on a refresh", async () => {
+      const server = new FakeServer();
+      server.addDocuments("db1", 5);
+      const { result } = mount(() => useFind("db1", { where: { status: "open" } }, { all: true, limit: 2 }), { server });
+      await settle();
+      expect(ids(result.documents.value)).toEqual(["d0", "d2", "d4"]);
+      result.selected.value = new Set(["d2"]);
+      server.addDocuments("db1", 2);
+      await result.refresh();
+      expect(ids(result.documents.value)).toEqual(["d0", "d2", "d4", "d6"]);
+      expect([...result.selected.value]).toEqual(["d2"]);
+      expect(finds(server).at(-1)?.body).toEqual({ filter: { where: { status: "open" } }, limit: 2, after: "2" });
+    });
+
+    it("keeps only the latest answer, and says what failed", async () => {
+      const server = new FakeServer();
+      server.addDocuments("db1", 4);
+      const filter = ref<FindFilter>({ where: { status: "open" } });
+      let release = () => undefined as void;
+      server.hold = new Promise((resolve) => (release = resolve));
+      const { result } = mount(() => useFind("db1", filter, { all: true }), { server });
+      filter.value = { where: { status: "done" } };
+      await settle();
+      server.hold = undefined;
+      release();
+      await settle();
+      expect(ids(result.documents.value)).toEqual(["d1", "d3"]);
+      server.interruptions.push({ ...FakeServer.error(403, "ACCESS_DENIED"), path: "/api/v0/databases/db1/find" });
+      await result.refresh();
+      expect(result.error.value).toMatchObject({ code: "ACCESS_DENIED" });
+      expect(ids(result.documents.value)).toEqual(["d1", "d3"]);
+      expect(result.loading.value).toBe(false);
+    });
+  });
 });

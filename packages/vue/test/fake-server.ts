@@ -24,6 +24,8 @@ export interface FakeDocument {
 export interface FakeConflict {
   version: string;
   versionIds: string[];
+  /** A version's own content and who saved it, by its ID; default: the document's. */
+  versions?: Record<string, { content?: Record<string, unknown>; updatedBy?: string; readers?: string[]; deleted?: boolean; authorized?: boolean }>;
 }
 
 export interface Request {
@@ -130,9 +132,13 @@ export class FakeServer {
     if (find !== null) {
       const list = this.databases.get(decodeURIComponent(find[1] ?? ""));
       if (list === undefined) return FakeServer.error(404, "NOT_FOUND");
-      const body = request.body as { filter?: { where?: Record<string, unknown> }; limit?: number; after?: string };
+      const body = request.body as { filter?: { where?: Record<string, unknown>; parentId?: string }; limit?: number; after?: string };
       const where = body.filter?.where ?? {};
-      const matching = list.filter((document) => Object.keys(where).every((name) => document.content[name] === where[name]));
+      const parentId = body.filter?.parentId;
+      // As the engine: parentId finds the children, never the parent itself.
+      const matching = list.filter(
+        (document) => Object.keys(where).every((name) => document.content[name] === where[name]) && (parentId === undefined || (document.parentId === parentId && document.id !== parentId)),
+      );
       const start = body.after === undefined ? 0 : Number(body.after);
       const limit = body.limit ?? 50;
       const documents = matching.slice(start, start + limit);
@@ -147,16 +153,31 @@ export class FakeServer {
       const document = db?.find((candidate) => candidate.id === id);
       if (db === undefined || found === undefined || document === undefined) return FakeServer.error(404, "NOT_FOUND");
       if (conflict[3] === undefined) {
-        const versions = found.versionIds.map((versionId, index) => ({
-          document: this.documentJson({ ...document, id: versionId }),
-          isPrimary: index === 0,
-          authorized: true,
-          deleted: false,
-        }));
+        const versions = found.versionIds.map((versionId, index) => {
+          const own = found.versions?.[versionId] ?? {};
+          return {
+            document: this.documentJson({
+              ...document,
+              id: versionId,
+              ...(own.content === undefined ? {} : { content: own.content }),
+              ...(own.updatedBy === undefined ? {} : { updatedBy: own.updatedBy }),
+              ...(own.readers === undefined ? {} : { readers: own.readers }),
+            }),
+            isPrimary: index === 0,
+            authorized: own.authorized ?? true,
+            deleted: own.deleted ?? false,
+          };
+        });
         return { status: 200, json: { primaryId: id, version: found.version, versions }, headers: { etag: `"${found.version}"` } };
       }
       if (request.ifMatch !== found.version) return FakeServer.error(412, "STALE_VERSION");
       this.conflicts.delete(id);
+      const resolution = request.body as { chooseId?: string; delete?: boolean; content?: Record<string, unknown>; readers?: string[]; writers?: string[] };
+      if (resolution.delete === true) db.splice(db.indexOf(document), 1);
+      else if (resolution.chooseId !== undefined) this.saveDocument(document, found.versions?.[resolution.chooseId]?.content ?? document.content);
+      else if (resolution.content !== undefined) {
+        this.saveDocument(document, resolution.content, { ...(resolution.readers === undefined ? {} : { readers: resolution.readers }), ...(resolution.writers === undefined ? {} : { writers: resolution.writers }) });
+      }
       return { status: 200, json: { editedThroughConflict: false } };
     }
     const database = /^\/api\/v0\/databases\/([^/]+)$/.exec(request.path);

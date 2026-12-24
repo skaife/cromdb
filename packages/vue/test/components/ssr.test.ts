@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSSRApp, defineComponent, h } from "vue";
 import { renderToString } from "vue/server-renderer";
+import { createClient } from "@cromdb/client";
 import { CromForm, CromPersonName, CromTextField } from "../../src/components/index.js";
 import { createCromDB, useDocument, useFind, usePersonName, useSession } from "../../src/index.js";
 import { FakeServer } from "../fake-server.js";
@@ -32,11 +33,15 @@ describe("rendering on a server", () => {
   it("leaves no timer behind: the composables used directly", async () => {
     vi.useFakeTimers();
     const server = taskServer();
+    const listed = await createClient({ baseUrl: "https://cromdb.example", fetch: server.fetch }).getDocument("db2", "d0");
     const Page = defineComponent({
       setup() {
         useSession();
         useDocument("db1", "t1", { checkEvery: 20 });
         useFind("db2", undefined, { refreshEvery: 30, refreshOnFocus: true });
+        // A row's document, given by its list, and every match at once.
+        useDocument("db2", "d0", { document: listed, checkEvery: false, checkOnFocus: false });
+        useFind("db2", undefined, { all: true, refreshEvery: 30, refreshOnFocus: true });
         // Not known to the server: in a page it is asked again 60 s later.
         const name = usePersonName("someone");
         return () => h("p", name.name.value ?? "nobody");
@@ -46,6 +51,8 @@ describe("rendering on a server", () => {
     expect(await renderToString(app)).toBe("<p>nobody</p>");
     await answersArrive();
     expect(server.to("/api/v0/people/cards")).toHaveLength(1);
+    expect(server.to("/api/v0/databases/db2/documents/d0")).toHaveLength(1);
+    expect(server.to("/api/v0/databases/db2/find")).toHaveLength(2);
     expect(vi.getTimerCount()).toBe(0);
   });
 

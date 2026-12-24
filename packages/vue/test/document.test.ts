@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computed, ref, watch } from "vue";
 import { hasField, valueAt } from "../src/fields.js";
-import { useDocument, useNewDocument, type DocumentOptions, type EditedDocument, type NewDocument } from "../src/index.js";
+import type { StoredDocument } from "@cromdb/client";
+import { useDocument, useFind, useNewDocument, type DocumentOptions, type EditedDocument, type NewDocument } from "../src/index.js";
 import { addComputedFields, addDefaultValue } from "../src/internal.js";
 import { FakeServer } from "./fake-server.js";
 import { mount, mountAll, settle, unmountAll } from "./mount.js";
@@ -225,6 +226,101 @@ describe("useDocument: one state per document in an app", () => {
     await settle();
     expect(result.draft.value).toBeNull();
     expect(await result.save()).toBe(false);
+  });
+});
+
+describe("useDocument: a document the caller has", () => {
+  /** a1 as a list reads it. */
+  async function listed(server: FakeServer): Promise<StoredDocument<Address>> {
+    const { result, unmount } = mount(() => useFind<Address>("db1"), { server });
+    await settle();
+    const found = result.documents.value.find((document) => document.id === "a1");
+    unmount();
+    if (found === undefined) throw new Error("a1 not listed");
+    return found;
+  }
+  const gets = (server: FakeServer) => server.requests.filter((request) => request.method === "GET" && request.path.endsWith("/documents/a1"));
+
+  it("shows it at once, with no GET, and saves over its version", async () => {
+    const server = serverWithAddress();
+    const given = await listed(server);
+    const { result } = mount(() => useDocument<Address>("db1", "a1", { document: given, checkEvery: false, checkOnFocus: false }), { server });
+    expect(result.document.value?.version).toBe("v1");
+    expect(result.draft.value?.city).toBe("Oslo");
+    expect(result.loading.value).toBe(false);
+    await settle();
+    expect(gets(server)).toHaveLength(0);
+    result.draft.value!.notes = "edited";
+    expect(await result.save()).toBe(true);
+    expect(server.document("db1", "a1")?.content["notes"]).toBe("edited");
+    expect(gets(server)).toHaveLength(0);
+  });
+
+  it("starts no timer and no focus check with checks off", async () => {
+    vi.useFakeTimers();
+    try {
+      const server = serverWithAddress();
+      const given = await listed(server);
+      mount(() => useDocument<Address>("db1", "a1", { document: given, checkEvery: false, checkOnFocus: false, draft: false }), { server });
+      await settle();
+      expect(vi.getTimerCount()).toBe(0);
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(gets(server)).toHaveLength(0);
+    } finally {
+      unmountAll();
+      vi.useRealTimers();
+    }
+  });
+
+  it("is loaded as usual when the document given is another one", async () => {
+    const server = serverWithAddress();
+    server.addDocuments("db1", 1);
+    const { result: list, unmount } = mount(() => useFind<Address>("db1"), { server });
+    await settle();
+    const other = list.documents.value.find((document) => document.id === "d1");
+    unmount();
+    const { result } = mount(() => useDocument<Address>("db1", "a1", { document: other }), { server });
+    await settle();
+    expect(gets(server)).toHaveLength(1);
+    expect(result.draft.value?.city).toBe("Oslo");
+  });
+
+  it("takes a newer copy (the list refreshed) while nothing is unsaved, and never over unsaved work", async () => {
+    const server = serverWithAddress();
+    const given = ref<StoredDocument<Address>>(await listed(server));
+    const { result } = mount(() => useDocument<Address>("db1", "a1", { document: given, checkEvery: false, checkOnFocus: false }), { server });
+    await settle();
+    bobSaves(server, { city: "Bergen", zip: "5003", notes: "bob" });
+    given.value = await listed(server);
+    await settle();
+    expect(result.document.value?.version).toBe(given.value.version);
+    expect(result.draft.value?.city).toBe("Bergen");
+
+    result.draft.value!.notes = "mine";
+    bobSaves(server, { city: "Tromsø", zip: "9008", notes: "bob again" });
+    given.value = await listed(server);
+    await settle();
+    // Unsaved work: the copy is not taken; a save finds Bob's version as usual.
+    expect(result.draft.value).toMatchObject({ city: "Bergen", notes: "mine" });
+    expect(await result.save()).toBe(false);
+    expect(result.stale.value?.reason).toBe("changed");
+    expect(gets(server)).toHaveLength(1);
+  });
+
+  it("gives a component that opens it later the newer copy too", async () => {
+    const server = serverWithAddress();
+    const first = await listed(server);
+    bobSaves(server, { city: "Bergen", zip: "5003" });
+    const second = await listed(server);
+    const { results } = mountAll(
+      [() => useDocument<Address>("db1", "a1", { document: first, checkEvery: false }), () => useDocument<Address>("db1", "a1", { document: second, checkEvery: false })],
+      { server },
+    );
+    await settle();
+    expect(results[0]?.draft.value?.city).toBe("Bergen");
+    expect(results[1]?.document.value?.version).toBe(second.version);
+    expect(gets(server)).toHaveLength(0);
   });
 });
 

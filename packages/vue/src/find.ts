@@ -3,7 +3,8 @@
 // The cursor of each page reached is remembered, so previous() goes back
 // exactly, and a refresh reloads the same page with the same filter and
 // keeps the selection. A change of database or filter starts again at page
-// 1 with nothing selected.
+// 1 with nothing selected. With all, every match is read (through the
+// client's findAll, page after page) and shown as one page.
 
 import type { FindFilter, StoredDocument } from "@cromdb/client";
 import { computed, ref, shallowRef, toValue, watch, type ComputedRef, type MaybeRefOrGetter, type Ref } from "vue";
@@ -11,8 +12,10 @@ import { useCromDBContext } from "./plugin.js";
 import { asError, inBrowser, latestOnly, onTabReturn, tabHidden, type ComposableError } from "./util.js";
 
 export interface FindListOptions {
-  /** Documents in a page: default 50 (the server's), at most 1000. */
+  /** Documents in a page: default 50 (the server's), at most 1000. With all: how many each request reads. */
   readonly limit?: number;
+  /** Every match, not a page: read through the client's findAll. page stays 1 and hasNext false. Default false. */
+  readonly all?: boolean;
   /** Ask again when the tab comes back into view or the window gets focus. Default false. */
   readonly refreshOnFocus?: boolean;
   /** Ask again every this many seconds while the tab is in view. Default: never. */
@@ -70,6 +73,25 @@ export function useFind<T extends object = Record<string, unknown>>(
       return;
     }
     loading.value = true;
+    if (options.all === true) {
+      try {
+        const found: StoredDocument<T>[] = [];
+        for await (const document of client.findAll<T>(db, currentFilter, { signal, ...(options.limit === undefined ? {} : { pageSize: options.limit }) })) {
+          if (!requests.current(signal)) return;
+          found.push(document);
+        }
+        if (!requests.current(signal)) return;
+        documents.value = found;
+        page.value = 1;
+        nextCursor.value = null;
+        error.value = null;
+      } catch (thrown) {
+        if (requests.current(signal)) error.value = asError(thrown);
+      } finally {
+        if (requests.current(signal)) loading.value = false;
+      }
+      return;
+    }
     try {
       const after = cursors[pageNumber - 1];
       const answer = await client.find<T>(db, currentFilter, {
