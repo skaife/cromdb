@@ -116,6 +116,22 @@ textarea.crom-field__control {
   overflow-wrap: anywhere;
 }
 
+/* Why a change that saves at once wasn't saved; empty (and not drawn) until then. */
+.crom-field__note:not(:empty) {
+  margin: 0;
+  padding-block: var(--crom-space-2);
+  padding-inline: var(--crom-space-3);
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-warning-text);
+  background: var(--crom-color-warning-bg);
+  border: 1px solid var(--crom-color-warning-border);
+  border-radius: var(--crom-radius);
+}
+
+.crom-field__note:empty {
+  display: none;
+}
+
 .crom-field__mine .crom-button {
   color: var(--crom-color-warning-text);
   border-color: var(--crom-color-warning-text);
@@ -212,17 +228,70 @@ textarea.crom-field__control {
 }
 
 .crom-banner__title {
+  margin: 0;
   font-size: var(--crom-font-size);
+  font-weight: 700;
+}
+
+.crom-banner__title:focus {
+  outline: none;
+}
+
+.crom-banner__title:focus-visible {
+  outline: 2px solid var(--crom-color-focus);
+  outline-offset: 2px;
 }
 
 .crom-banner__text {
+  margin: 0;
   font-size: var(--crom-font-size-button);
+  line-height: var(--crom-line-height);
+  overflow-wrap: anywhere;
 }
 
-.crom-banner--error {
+.crom-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--crom-space-3);
+}
+
+/* A banner's buttons and link take its color. */
+.crom-banner__actions .crom-button,
+.crom-banner__link {
+  color: inherit;
+  border-color: currentColor;
+}
+
+.crom-banner__link {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.crom-banner__link:focus-visible {
+  outline: 2px solid var(--crom-color-focus);
+  outline-offset: 2px;
+}
+
+.crom-banner--error,
+.crom-banner--gone {
   color: var(--crom-color-danger-text);
   background: var(--crom-color-danger-bg);
   border-color: var(--crom-color-danger-border);
+}
+
+.crom-banner--stale,
+.crom-banner--conflict {
+  color: var(--crom-color-warning-text);
+  background: var(--crom-color-warning-bg);
+  border-color: var(--crom-color-warning-border);
+}
+
+.crom-banner--session,
+.crom-banner--restored {
+  color: var(--crom-color-info-text);
+  background: var(--crom-color-info-bg);
+  border-color: var(--crom-color-info-border);
 }
 
 /* The session bar */

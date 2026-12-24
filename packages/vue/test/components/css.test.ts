@@ -17,6 +17,7 @@ const HOOKS = new Set([
   "crom-field--read",
   "crom-field--edit",
   "crom-field--edited",
+  "crom-field--saves-on-change",
   "crom-field--text",
   "crom-field--select",
   "crom-field--date",

@@ -398,6 +398,19 @@ describe("useDocument: the document went", () => {
     expect(result.stale.value).toBeNull();
   });
 
+  it("stays gone after discard(): the draft is put back, the document is still gone", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.notes = "mine";
+    server.databases.set("db1", []);
+    await result.save();
+    expect(result.stale.value?.reason).toBe("gone");
+    result.discard();
+    expect(result.stale.value).toBeNull();
+    expect(result.changedElsewhere.value).toBe("gone");
+    expect(result.dirty.value).toBe(false);
+  });
+
   it("saves as new under the old document's parent by default, another one when asked, or top-level with null", async () => {
     for (const [choice, expected] of [
       [undefined, "p0"],
@@ -561,6 +574,78 @@ describe("useDocument: changed elsewhere", () => {
     await settle();
     await vi.advanceTimersByTimeAsync(600_000);
     expect(server.requests.filter((request) => request.path.endsWith("/documents/a1"))).toHaveLength(1);
+  });
+});
+
+describe("useDocument: saveChange", () => {
+  it("saves one field of the document as loaded, over its version, and the draft follows", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    expect(await result.saveChange("/notes", "ticked")).toBe(true);
+    expect(puts(server)).toHaveLength(1);
+    expect(puts(server)[0]?.ifMatch).toBe("v1");
+    expect(puts(server)[0]?.body).toMatchObject({ content: { city: "Oslo", zip: "0150", notes: "ticked" } });
+    expect(result.document.value?.content.notes).toBe("ticked");
+    expect(result.draft.value?.notes).toBe("ticked");
+    expect(result.dirty.value).toBe(false);
+    expect(result.error.value).toBeNull();
+  });
+
+  it("merges nothing when someone saved meanwhile: loads the document again, says STALE_VERSION, starts no stale state", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    bobSaves(server, { city: "Bergen", zip: "5003", notes: "Bob's" });
+    expect(await result.saveChange("/notes", "ticked")).toBe(false);
+    expect(puts(server)).toHaveLength(1);
+    expect(server.document("db1", "a1")?.content).toEqual({ city: "Bergen", zip: "5003", notes: "Bob's" });
+    expect(result.document.value?.content.notes).toBe("Bob's");
+    expect(result.draft.value?.notes).toBe("Bob's");
+    expect(result.error.value).toMatchObject({ code: "STALE_VERSION" });
+    expect(result.stale.value).toBeNull();
+    expect(result.dirty.value).toBe(false);
+    // The next change goes over the version it loaded.
+    expect(await result.saveChange("/notes", "ticked")).toBe(true);
+    expect(server.document("db1", "a1")?.content["notes"]).toBe("ticked");
+    expect(result.error.value).toBeNull();
+  });
+
+  it("is refused while the draft has changes, sending nothing", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.city = "Bergen";
+    await settle();
+    expect(await result.saveChange("/notes", "ticked")).toBe(false);
+    expect(puts(server)).toHaveLength(0);
+    expect(result.error.value).toBeNull();
+    expect(result.draft.value?.city).toBe("Bergen");
+  });
+
+  it("is refused while someone else's save is being looked at", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.notes = "mine";
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "Bob's" });
+    await result.save();
+    expect(result.stale.value?.reason).toBe("changed");
+    const before = puts(server).length;
+    expect(await result.saveChange("/city", "Bergen")).toBe(false);
+    expect(puts(server)).toHaveLength(before);
+  });
+
+  it("says when the document went", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    server.databases.set("db1", []);
+    expect(await result.saveChange("/notes", "ticked")).toBe(false);
+    expect(result.changedElsewhere.value).toBe("gone");
+    expect(result.error.value).toMatchObject({ status: 404 });
+  });
+
+  it("does nothing before a document is chosen", async () => {
+    const { result, server } = mount(() => useDocument("db1", null), { server: serverWithAddress() });
+    await settle();
+    expect(await result.saveChange("/notes", "x")).toBe(false);
+    expect(puts(server)).toHaveLength(0);
   });
 });
 

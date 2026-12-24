@@ -2,7 +2,7 @@
 // The built-in fields use it, and so can an app's own field, with
 // CromFieldShell for the label and the rest around its control.
 
-import { computed, toValue, useId, type ComputedRef, type MaybeRefOrGetter, type WritableComputedRef } from "vue";
+import { computed, ref, shallowRef, toValue, useId, type ComputedRef, type MaybeRefOrGetter, type Ref, type WritableComputedRef } from "vue";
 import type { FieldChange } from "@cromdb/vue";
 import { sameValue, valueAt } from "@cromdb/vue/internal";
 import { useForm, type FormMode, type Texts } from "./context.js";
@@ -17,6 +17,14 @@ export interface CromFieldOptions {
   readonly mode?: MaybeRefOrGetter<FormMode | undefined>;
   /** Offer no Restore for this field after someone else saved first. */
   readonly noRestore?: MaybeRefOrGetter<boolean | undefined>;
+  /**
+   * In a form in read mode, the field is still a control, for a person who
+   * may change the document, and saves as soon as it is changed, that field
+   * alone. If someone saved meanwhile, nothing is merged: the field shows
+   * the current value and a note says the change wasn't saved. In edit mode
+   * it is part of the draft, like any field.
+   */
+  readonly saveOnChange?: MaybeRefOrGetter<boolean | undefined>;
   /** The component's name, for the error when it is used outside a form. Default "useCromField". */
   readonly component?: string;
 }
@@ -38,6 +46,12 @@ export interface CromField<T> {
   readonly restorable: ComputedRef<boolean>;
   /** Puts the person's own value back into the draft. */
   restore(): void;
+  /** The field saves on change now (save-on-change, in read mode, for a person who may change the document). */
+  readonly savesOnChange: ComputedRef<boolean>;
+  /** A change is being saved (save-on-change). */
+  readonly saving: ComputedRef<boolean>;
+  /** Why the last change wasn't saved (save-on-change); null when it was, or before any. */
+  readonly note: Readonly<Ref<string | null>>;
   /** An ID for the control, unique in the app: its label's for, and the base of other IDs. */
   readonly id: string;
   /** The form's texts. */
@@ -50,25 +64,63 @@ export function useCromField<T = unknown>(options: CromFieldOptions): CromField<
   const form = useForm(options.component ?? "useCromField");
   const { name } = options;
   const id = useId();
-  const mode = computed<FormMode>(() => (form.mode.value === "read" ? "read" : (toValue(options.mode) ?? "edit")));
+  const savesOnChange = computed(() => form.mode.value === "read" && toValue(options.saveOnChange) === true && form.canSaveChange.value);
+  const mode = computed<FormMode>(() => {
+    if (form.mode.value === "read") return savesOnChange.value ? "edit" : "read";
+    return toValue(options.mode) ?? "edit";
+  });
   const editable = computed(() => mode.value === "edit");
   const mine = computed(() => form.pending.value.find((change) => change.field === name) ?? null);
+  /** The value on its way (save-on-change), shown until the answer comes. */
+  const sending = shallowRef<{ readonly value: unknown } | null>(null);
+  /** A value changed while another was on its way: sent next. */
+  let queued: { readonly value: unknown } | null = null;
+  const note = ref<string | null>(null);
+
+  const busy = () => sending.value !== null;
+
+  async function send(value: unknown): Promise<void> {
+    if (busy()) {
+      queued = { value };
+      sending.value = { value };
+      return;
+    }
+    note.value = null;
+    sending.value = { value };
+    const result = await form.saveChange(name, value);
+    const next = queued;
+    queued = null;
+    sending.value = null;
+    if (result === "saved" && next !== null && !sameValue(next.value, value)) {
+      await send(next.value);
+      return;
+    }
+    if (result === "stale") note.value = form.texts("field.changeNotSaved");
+    else if (result === "refused") note.value = form.texts("field.changeRefused");
+    else if (result === "failed") note.value = form.texts("field.changeFailed");
+  }
+
   return {
     name,
     value: computed({
-      get: () => valueAt(form.content.value, name) as T | undefined,
+      get: () => (sending.value !== null ? sending.value.value : valueAt(form.content.value, name)) as T | undefined,
       set: (value) => {
-        if (editable.value) form.set(name, value);
+        if (!editable.value) return;
+        if (form.mode.value === "edit") form.set(name, value);
+        else void send(value);
       },
     }),
     mode,
     editable,
-    edited: computed(() => mode.value === "edit" && !form.isNew.value && !sameValue(valueAt(form.content.value, name), form.saved(name))),
+    edited: computed(() => form.mode.value === "edit" && mode.value === "edit" && !form.isNew.value && !sameValue(valueAt(form.content.value, name), form.saved(name))),
     mine,
     restorable: computed(() => editable.value && toValue(options.noRestore) !== true && mine.value?.restorable === true),
     restore() {
       if (editable.value && toValue(options.noRestore) !== true && mine.value?.restorable === true) form.restore(name);
     },
+    savesOnChange,
+    saving: computed(() => sending.value !== null),
+    note,
     id,
     texts: form.texts,
     locale: form.locale,

@@ -98,10 +98,13 @@ const saved = (document: StoredDocument) => {
 
 <template>
   <CromSessionBar app-name="Tasks" />
-  <CromForm :db="props.db" :id="props.id" thing="task" title="/title" allow-delete after-save="stay" :texts="{ 'action.save': 'Save the task' }" @saved="saved">
+  <CromForm :db="props.db" :id="props.id" thing="task" title="/title" allow-delete after-save="stay" parent-gone="top-level" :conflict-link="(id: string) => \`/conflicts/\${id}\`" :texts="{ 'action.save': 'Save the task' }" @saved="saved">
+    <template #banner="{ state, title, actions }">
+      <p v-if="state === 'stale'">{{ title }} <button type="button" @click="actions.dismiss()">OK</button></p>
+    </template>
     <CromTextField name="/title" label="Title" />
     <CromDateField name="/due" label="Due" min="2026-01-01" />
-    <CromSelect name="/status" label="Status" :options="statuses" />
+    <CromSelect name="/status" label="Status" :options="statuses" save-on-change />
     <CromTextArea name="/notes" label="Notes" :rows="4" no-restore />
     <ColorField name="/color" label="Color" />
     <!-- @vue-expect-error: rows is a number -->
@@ -173,6 +176,7 @@ import {
   useCromField,
   type CromField,
   type CromFieldOptions,
+  type BannerState,
   type TextKey,
   type TextsProp,
 } from "@cromdb/vue/components";
@@ -194,11 +198,12 @@ const app = createApp({
 h(CromForm, { db: 1 });
 const key: TextKey = "form.meta.saved";
 const texts: TextsProp = { [key]: "Saved" };
-const options: CromFieldOptions = { name: "/color", mode: "read", noRestore: true };
+const options: CromFieldOptions = { name: "/color", mode: "read", noRestore: true, saveOnChange: true };
+const state: BannerState = "gone";
 export function useColor(): CromField<string> {
   return useCromField<string>(options);
 }
-export const used = [plugin, app, texts, englishTexts["action.save"]];
+export const used = [plugin, app, texts, state, englishTexts["action.save"]];
 `;
 
 const TS7_TSCONFIG = JSON.stringify(

@@ -2,7 +2,9 @@
 // What every field draws around its control: in read mode the label and
 // the value (a description list); in edit mode the label, the control (the
 // default slot), a hint, and after someone else saved first the person's
-// own value with Restore. An app's own field is useCromField plus this.
+// own value with Restore. A field that saves on change has its control in
+// read mode too, and a note when a change wasn't saved. An app's own field
+// is useCromField plus this.
 
 import { computed } from "vue";
 import type { CromField } from "./field.js";
@@ -34,9 +36,14 @@ const classes = computed(() => [
   `crom-field--${field.value.mode.value}`,
   props.type === undefined ? null : `crom-field--${props.type}`,
   field.value.edited.value ? "crom-field--edited" : null,
+  field.value.savesOnChange.value ? "crom-field--saves-on-change" : null,
 ]);
 const describedby = computed(() => {
-  const ids = [props.hint === undefined ? null : `${field.value.id}-hint`, field.value.mine.value === null ? null : `${field.value.id}-mine`].filter((id) => id !== null);
+  const ids = [
+    props.hint === undefined ? null : `${field.value.id}-hint`,
+    field.value.mine.value === null ? null : `${field.value.id}-mine`,
+    field.value.note.value === null ? null : `${field.value.id}-note`,
+  ].filter((id) => id !== null);
   return ids.length === 0 ? undefined : ids.join(" ");
 });
 const mine = computed(() => {
@@ -59,6 +66,7 @@ const mine = computed(() => {
     </label>
     <slot :describedby="describedby" />
     <p v-if="hint !== undefined" :id="`${field.id}-hint`" class="crom-field__hint">{{ hint }}</p>
+    <p v-if="field.savesOnChange.value || field.note.value !== null" :id="`${field.id}-note`" class="crom-field__note" role="status"><template v-if="field.note.value !== null">{{ field.note.value }}</template></p>
     <div v-if="mine !== null" :id="`${field.id}-mine`" class="crom-field__mine">
       <span>{{ field.texts("field.yourValue", { value: mine }) }}</span>
       <button v-if="field.restorable.value" type="button" class="crom-button crom-button--small" @click="field.restore()">

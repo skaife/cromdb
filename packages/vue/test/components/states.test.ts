@@ -1,0 +1,452 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { h } from "vue";
+import { CromForm, CromSelect, CromSessionBar, CromTextArea, CromTextField } from "../../src/components/index.js";
+import type { FakeServer } from "../fake-server.js";
+import { button, control, find, hasButton, show, settle, shownValue, taskServer, type, unmountShown } from "./helpers.js";
+
+afterEach(() => {
+  unmountShown();
+  sessionStorage.clear();
+  vi.useRealTimers();
+});
+
+const STATUSES = ["Open", "In progress", "Done"];
+
+/** The task form, with its events as spies. */
+function taskForm(props: Record<string, unknown> = {}, slots: Record<string, unknown> = {}) {
+  const events = { saved: vi.fn(), cancelled: vi.fn(), deleted: vi.fn() };
+  const render = () =>
+    h(
+      CromForm,
+      { db: "db1", id: "t1", thing: "task", title: "/title", checkEvery: false, onSaved: events.saved, onCancelled: events.cancelled, onDeleted: events.deleted, ...props },
+      {
+        default: () => [
+          h(CromTextField, { name: "/title", label: "Title" }),
+          h(CromSelect, { name: "/status", label: "Status", options: STATUSES }),
+          h(CromTextArea, { name: "/notes", label: "Notes" }),
+        ],
+        ...slots,
+      },
+    );
+  return { render, events };
+}
+
+/** Someone saves the task on the server, as person. */
+function savedBy(server: FakeServer, person: string, change: Record<string, unknown>): void {
+  const stored = server.document("db1", "t1");
+  if (stored === undefined) throw new Error("no t1");
+  server.saveDocument(stored, { ...stored.content, ...change });
+  stored.updatedBy = person;
+}
+
+/** Someone deletes documents on the server. */
+function deleted(server: FakeServer, ...ids: string[]): void {
+  server.databases.set("db1", (server.databases.get("db1") ?? []).filter((document) => !ids.includes(document.id)));
+}
+
+const banner = (root: HTMLElement) => find(root, ".crom-banner");
+const posts = (server: FakeServer) => server.requests.filter((request) => request.method === "POST" && request.path === "/api/v0/databases/db1/documents");
+const puts = (server: FakeServer) => server.requests.filter((request) => request.method === "PUT");
+
+/** Edits the notes and saves, with something done on the server first. */
+async function editAndSave(root: HTMLElement, meanwhile: () => void): Promise<void> {
+  type(control<HTMLTextAreaElement>(root, "Notes"), "Get two cans.");
+  await settle();
+  meanwhile();
+  button(root, "Save").click();
+  await settle();
+}
+
+describe("CromForm: someone saved first", () => {
+  it("names the person in an amber banner, moves the focus to it, and keeps Save off until a restore", async () => {
+    const { root, server } = await show(taskForm({ mode: "edit" }).render, { server: taskServer() });
+    await editAndSave(root, () => savedBy(server, "bob", { notes: "Bob has the color card.", due: "2027-01-05" }));
+    const shown = banner(root);
+    expect(shown.classList.contains("crom-banner--stale")).toBe(true);
+    expect(shown.getAttribute("role")).toBe("status");
+    expect(find(shown, ".crom-banner__title").textContent).toBe("Bob Baker saved this task first");
+    expect(find(shown, ".crom-banner__text").textContent).toBe(
+      "Bob Baker's version is in the form now. Each field you changed shows your value; restore what you want to keep, then save.",
+    );
+    expect(document.activeElement).toBe(find(shown, ".crom-banner__title"));
+    expect(control<HTMLTextAreaElement>(root, "Notes").value).toBe("Bob has the color card.");
+    expect(find(root, "[data-crom-field='/notes'] .crom-field__mine").textContent).toContain("Your value: Get two cans.");
+    expect(button(root, "Save").disabled).toBe(true);
+
+    button(find(root, "[data-crom-field='/notes']"), "Restore").click();
+    await settle();
+    expect(control<HTMLTextAreaElement>(root, "Notes").value).toBe("Get two cans.");
+    expect(button(root, "Save").disabled).toBe(false);
+  });
+
+  it("enables Save after typing too, and Done reviewing ends it", async () => {
+    const { root, server } = await show(taskForm({ mode: "edit" }).render, { server: taskServer() });
+    await editAndSave(root, () => savedBy(server, "bob", { notes: "Bob has the color card." }));
+    type(control(root, "Title"), "Paint the porch today");
+    await settle();
+    expect(button(root, "Save").disabled).toBe(false);
+    button(banner(root), "Done reviewing").click();
+    await settle();
+    expect(root.querySelector(".crom-banner")).toBeNull();
+    expect(root.querySelector(".crom-field__mine")).toBeNull();
+    expect(control(root, "Title").value).toBe("Paint the porch today");
+  });
+
+  it("says someone else when the person isn't known, and another tab when it was the person", async () => {
+    const unknown = await show(taskForm({ mode: "edit" }).render, { server: taskServer() });
+    await editAndSave(unknown.root, () => savedBy(unknown.server, "carol", { notes: "Carol's" }));
+    expect(find(banner(unknown.root), ".crom-banner__title").textContent).toBe("Someone else saved this task first");
+    expect(find(banner(unknown.root), ".crom-banner__text").textContent).toMatch(/^The newer version is in the form now\./);
+    unknown.unmount();
+    sessionStorage.clear();
+
+    const me = await show(taskForm({ mode: "edit" }).render, { server: taskServer() });
+    await editAndSave(me.root, () => savedBy(me.server, "alice", { notes: "From my other tab" }));
+    expect(find(banner(me.root), ".crom-banner__title").textContent).toBe("You saved this task in another tab or window first");
+  });
+});
+
+describe("CromForm: the document went", () => {
+  it("keeps the person's version under a red banner, and saves it as a new task", async () => {
+    const { render, events } = taskForm({ mode: "edit" });
+    const { root, server } = await show(render, { server: taskServer() });
+    await editAndSave(root, () => deleted(server, "t1"));
+    const shown = banner(root);
+    expect(shown.classList.contains("crom-banner--gone")).toBe(true);
+    expect(shown.getAttribute("role")).toBe("alert");
+    expect(find(shown, ".crom-banner__title").textContent).toBe("This task was deleted");
+    expect(find(shown, ".crom-banner__text").textContent).toBe(
+      "It was deleted while you were editing, or you can no longer read it. Your version is below, so nothing you typed is lost.",
+    );
+    expect(document.activeElement).toBe(find(shown, ".crom-banner__title"));
+    expect(control<HTMLTextAreaElement>(root, "Notes").value).toBe("Get two cans.");
+    expect(hasButton(root, "Save")).toBe(false);
+    expect(hasButton(root, "Discard")).toBe(true);
+
+    button(root, "Save as a new task").click();
+    await settle();
+    expect(posts(server)).toHaveLength(1);
+    expect(posts(server)[0]?.body).toMatchObject({ content: { title: "Paint the porch", notes: "Get two cans." } });
+    expect(events.saved).toHaveBeenCalledTimes(1);
+    expect(find(root, "form").classList.contains("crom-form--read")).toBe(true);
+    expect(root.querySelector(".crom-banner")).toBeNull();
+    expect(shownValue(root, "Notes")).toBe("Get two cans.");
+  });
+
+  it("offers no new task to a person who may not make documents", async () => {
+    const { root, server } = await show(taskForm({ mode: "edit" }).render, { server: taskServer() });
+    server.canCreate = false;
+    await editAndSave(root, () => deleted(server, "t1"));
+    expect(find(banner(root), ".crom-banner__text").textContent).toMatch(/You can't save it as a new task here\.$/);
+    expect(hasButton(root, "Save as a new task")).toBe(false);
+    expect(hasButton(root, "Discard")).toBe(true);
+  });
+
+  it("asks before Discard, then says it went, with nothing left to show", async () => {
+    const { root, server } = await show(taskForm({ mode: "edit", allowDelete: true }).render, { server: taskServer() });
+    await editAndSave(root, () => deleted(server, "t1"));
+    button(root, "Discard").click();
+    await settle();
+    const dialog = find<HTMLDialogElement>(root, "dialog");
+    expect(dialog.open).toBe(true);
+    button(dialog, "Discard").click();
+    await settle();
+    expect(find(banner(root), ".crom-banner__text").textContent).toBe("It was deleted, or you can no longer read it.");
+    expect(root.querySelector(".crom-form__fields")).toBeNull();
+    expect(root.querySelector(".crom-action-bar")).toBeNull();
+    expect(root.querySelector(".crom-form__meta")).toBeNull();
+  });
+
+  it("says so when a check finds it went while it was only being read", async () => {
+    const { root, server } = await show(taskForm().render, { server: taskServer() });
+    deleted(server, "t1");
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(find(banner(root), ".crom-banner__title").textContent).toBe("This task was deleted");
+    expect(find(banner(root), ".crom-banner__text").textContent).toBe("It was deleted, or you can no longer read it.");
+    expect(root.querySelector(".crom-form__fields")).toBeNull();
+    expect(hasButton(root, "Edit")).toBe(false);
+  });
+});
+
+describe("CromForm: the document and its parent went", () => {
+  /** A task under a list, both deleted while the task is edited. */
+  async function childGone(parentGone?: "ask" | "top-level" | "keep") {
+    const server = taskServer({ parentId: "list1" });
+    server.databases.get("db1")?.push({ id: "list1", version: "v1", content: { name: "Chores" }, createdAt: "2026-12-01T09:00:00.000Z" });
+    const shown = await show(taskForm({ mode: "edit", ...(parentGone === undefined ? {} : { parentGone }) }).render, { server });
+    await editAndSave(shown.root, () => deleted(server, "t1", "list1"));
+    return shown;
+  }
+
+  it("asks by default: says the parent went too, and saves it on its own", async () => {
+    const { root, server } = await childGone();
+    button(root, "Save as a new task").click();
+    await settle();
+    expect(posts(server)[0]?.body).toMatchObject({ parentId: "list1" });
+    expect(find(banner(root), ".crom-banner__text").textContent).toMatch(/The document it belonged to was deleted too, or you can no longer read it\.$/);
+    button(root, "Save as a new task on its own").click();
+    await settle();
+    expect(posts(server)).toHaveLength(2);
+    expect(posts(server)[1]?.body).not.toHaveProperty("parentId");
+    expect(find(root, "form").classList.contains("crom-form--read")).toBe(true);
+  });
+
+  it("saves it on its own without asking with parent-gone top-level", async () => {
+    const { root, server } = await childGone("top-level");
+    button(root, "Save as a new task").click();
+    await settle();
+    expect(posts(server).map((post) => (post.body as { parentId?: string }).parentId)).toEqual(["list1", undefined]);
+    expect(find(root, "form").classList.contains("crom-form--read")).toBe(true);
+  });
+
+  it("offers only Discard with parent-gone keep", async () => {
+    const { root } = await childGone("keep");
+    button(root, "Save as a new task").click();
+    await settle();
+    expect(find(banner(root), ".crom-banner__text").textContent).toMatch(/so it can't be saved as a new task\.$/);
+    expect(hasButton(root, "Save as a new task")).toBe(false);
+    expect(hasButton(root, "Save as a new task on its own")).toBe(false);
+    expect(hasButton(root, "Discard")).toBe(true);
+  });
+});
+
+describe("CromForm: the session ended", () => {
+  it("says so in a blue banner, keeps the work, and turns Save off; the session bar says it too", async () => {
+    const render = () => [h(CromSessionBar, { appName: "Tasks" }), taskForm({ mode: "edit" }).render()];
+    const { root, server } = await show(render, { server: taskServer() });
+    type(control(root, "Title"), "Paint the fence");
+    await settle();
+    server.person = null;
+    button(root, "Save").click();
+    await settle();
+    const shown = banner(root);
+    expect(shown.classList.contains("crom-banner--session")).toBe(true);
+    expect(shown.getAttribute("role")).toBe("alert");
+    expect(find(shown, ".crom-banner__title").textContent).toBe("Your session ended");
+    expect(find(shown, ".crom-banner__text").textContent).toBe(
+      "Sign in again to keep working. Your unsaved changes are kept in this tab and come back after you sign in.",
+    );
+    expect(hasButton(shown, "Sign in again")).toBe(true);
+    expect(button(root, "Save").disabled).toBe(true);
+    expect(control(root, "Title").value).toBe("Paint the fence");
+    expect(find(root, ".crom-session-bar").textContent).toContain("Session ended");
+  });
+
+  it("says only to sign in again when there is nothing unsaved", async () => {
+    const { root, server } = await show(taskForm().render, { server: taskServer() });
+    server.person = null;
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(find(banner(root), ".crom-banner__text").textContent).toBe("Sign in again to keep working.");
+  });
+});
+
+describe("CromForm: unsaved changes restored", () => {
+  it("says the changes came back, in edit mode, and Discard changes asks, then throws them away", async () => {
+    const server = taskServer();
+    const first = await show(taskForm({ mode: "edit" }).render, { server });
+    type(control(first.root, "Title"), "Paint the fence");
+    await settle();
+    first.unmount();
+
+    const { render, events } = taskForm();
+    const { root } = await show(render, { server });
+    const shown = banner(root);
+    expect(shown.classList.contains("crom-banner--restored")).toBe(true);
+    expect(shown.getAttribute("role")).toBe("status");
+    expect(find(shown, ".crom-banner__title").textContent).toBe("Unsaved changes restored");
+    expect(find(shown, ".crom-banner__text").textContent).toBe("You were editing this task before the page reloaded. Your changes are back in the form.");
+    expect(control(root, "Title").value).toBe("Paint the fence");
+    expect(button(root, "Save").disabled).toBe(false);
+
+    button(shown, "Discard changes").click();
+    await settle();
+    button(find(root, "dialog"), "Discard").click();
+    await settle();
+    expect(events.cancelled).toHaveBeenCalledTimes(1);
+    expect(root.querySelector(".crom-banner")).toBeNull();
+    expect(shownValue(root, "Title")).toBe("Paint the porch");
+  });
+});
+
+describe("CromForm: in conflict", () => {
+  function conflicted(): FakeServer {
+    const server = taskServer();
+    server.conflicts.set("t1", { version: "c1", versionIds: ["t1", "t1-other"] });
+    return server;
+  }
+
+  it("says so, and that someone who may resolve conflicts chooses, without a link", async () => {
+    const { root } = await show(taskForm().render, { server: conflicted() });
+    const shown = banner(root);
+    expect(shown.classList.contains("crom-banner--conflict")).toBe(true);
+    expect(shown.getAttribute("role")).toBe("status");
+    expect(find(shown, ".crom-banner__title").textContent).toBe("This task is in conflict");
+    expect(find(shown, ".crom-banner__text").textContent).toMatch(/Someone who may resolve conflicts can choose the version to keep\.$/);
+    expect(shown.querySelector("a")).toBeNull();
+  });
+
+  it("links to where it is resolved, by conflict-link or the conflict slot", async () => {
+    const linked = await show(taskForm({ conflictLink: (id: string) => `/conflicts/${id}` }).render, { server: conflicted() });
+    const link = find<HTMLAnchorElement>(banner(linked.root), "a");
+    expect(link.textContent).toBe("Resolve the conflict");
+    expect(link.getAttribute("href")).toBe("/conflicts/t1");
+    expect(find(banner(linked.root), ".crom-banner__text").textContent).toBe("Different versions of it were saved on different servers at the same time.");
+
+    const slotted = await show(taskForm({}, { conflict: ({ id }: { id: string }) => h("a", { href: `#/resolve/${id}` }, "Choose a version") }).render, { server: conflicted() });
+    expect(find<HTMLAnchorElement>(banner(slotted.root), "a").getAttribute("href")).toBe("#/resolve/t1");
+  });
+});
+
+describe("CromForm: Delete", () => {
+  it("is refused when someone saved meanwhile: says so, and shows the newer version", async () => {
+    const { render, events } = taskForm({ allowDelete: true });
+    const { root, server } = await show(render, { server: taskServer() });
+    savedBy(server, "bob", { title: "Paint the porch blue" });
+    button(root, "Delete").click();
+    await settle();
+    button(find(root, "dialog"), "Delete").click();
+    await settle();
+    expect(events.deleted).not.toHaveBeenCalled();
+    expect(server.document("db1", "t1")).toBeDefined();
+    const shown = find(root, "[role=alert]");
+    expect(find(shown, ".crom-banner__title").textContent).toBe("This task wasn't deleted");
+    expect(find(shown, ".crom-banner__text").textContent).toBe(
+      "Someone saved it after you opened it. The newer version is shown now; delete it again if you still want to.",
+    );
+    expect(shownValue(root, "Title")).toBe("Paint the porch blue");
+  });
+
+  it("says why the server refused it", async () => {
+    const { root, server } = await show(taskForm({ allowDelete: true }).render, { server: taskServer() });
+    server.interruptions.push({ status: 403, json: { error: { code: "ACCESS_DENIED", message: "You may not delete this document." } }, path: "/api/v0/databases/db1/documents/t1" });
+    button(root, "Delete").click();
+    await settle();
+    button(find(root, "dialog"), "Delete").click();
+    await settle();
+    expect(find(root, "[role=alert] .crom-banner__text").textContent).toBe("You may not delete this document.");
+  });
+});
+
+describe("save-on-change", () => {
+  /** The task in read mode, Status saving on change. */
+  function quickForm(props: Record<string, unknown> = {}) {
+    const events = { saved: vi.fn() };
+    const render = () =>
+      h(
+        CromForm,
+        { db: "db1", id: "t1", thing: "task", checkEvery: false, onSaved: events.saved, ...props },
+        {
+          default: () => [
+            h(CromTextField, { name: "/title", label: "Title" }),
+            h(CromSelect, { name: "/status", label: "Status", options: STATUSES, saveOnChange: true, hint: "Saves as soon as you choose" }),
+            h(CromTextArea, { name: "/notes", label: "Notes", saveOnChange: true }),
+          ],
+        },
+      );
+    return { render, events };
+  }
+
+  it("is a control in read mode, and saves that field alone at once", async () => {
+    const { render, events } = quickForm();
+    const { root, server } = await show(render, { server: taskServer() });
+    expect(find(root, "form").classList.contains("crom-form--read")).toBe(true);
+    expect(shownValue(root, "Title")).toBe("Paint the porch");
+    const status = control<HTMLSelectElement>(root, "Status");
+    expect(status.selectedOptions[0]?.textContent).toBe("In progress");
+    type(status, "2");
+    await settle();
+    expect(puts(server)).toHaveLength(1);
+    expect(puts(server)[0]?.ifMatch).toBe("v1");
+    expect(puts(server)[0]?.body).toMatchObject({ content: { title: "Paint the porch", status: "Done", notes: "Buy paint.\nCheck the color card first." } });
+    expect(events.saved).toHaveBeenCalledTimes(1);
+    expect(control<HTMLSelectElement>(root, "Status").selectedOptions[0]?.textContent).toBe("Done");
+    expect(find(root, "form").classList.contains("crom-form--read")).toBe(true);
+    expect(find(root, "[data-crom-field='/status']").classList.contains("crom-field--saves-on-change")).toBe(true);
+  });
+
+  it("merges nothing after someone saved first: shows the current value, and a note says the change wasn't saved", async () => {
+    const { root, server } = await show(quickForm().render, { server: taskServer() });
+    savedBy(server, "bob", { status: "Open", title: "Paint the porch blue" });
+    const status = control<HTMLSelectElement>(root, "Status");
+    type(status, "2");
+    await settle();
+    expect(puts(server)).toHaveLength(1);
+    expect(server.document("db1", "t1")?.content["status"]).toBe("Open");
+    expect(control<HTMLSelectElement>(root, "Status").selectedOptions[0]?.textContent).toBe("Open");
+    expect(shownValue(root, "Title")).toBe("Paint the porch blue");
+    const note = find(root, "[data-crom-field='/status'] .crom-field__note");
+    expect(note.getAttribute("role")).toBe("status");
+    expect(note.textContent).toBe("This changed while you were looking at it, so your change wasn't saved. Check it and change it again if you still want to.");
+    expect(control(root, "Status").getAttribute("aria-describedby")?.split(" ")).toContain(note.id);
+    expect(root.querySelector(".crom-banner")).toBeNull();
+
+    // Changed again, over the version it now shows: saved, and the note goes.
+    type(control<HTMLSelectElement>(root, "Status"), "2");
+    await settle();
+    expect(server.document("db1", "t1")?.content["status"]).toBe("Done");
+    expect(find(root, "[data-crom-field='/status'] .crom-field__note").textContent).toBe("");
+  });
+
+  it("is refused while the document has unsaved changes (another form editing it)", async () => {
+    const editing = () =>
+      h(CromForm, { db: "db1", id: "t1", mode: "edit", checkEvery: false }, { default: () => [h(CromTextField, { name: "/title", label: "Title" })] });
+    const { root, server } = await show(() => [editing(), quickForm().render()], { server: taskServer() });
+    type(control(root, "Title"), "Paint the fence");
+    await settle();
+    type(control<HTMLSelectElement>(root, "Status"), "2");
+    await settle();
+    expect(puts(server)).toHaveLength(0);
+    expect(find(root, "[data-crom-field='/status'] .crom-field__note").textContent).toBe("This can't be saved on its own while the task has unsaved changes.");
+    expect(control<HTMLSelectElement>(root, "Status").selectedOptions[0]?.textContent).toBe("In progress");
+  });
+
+  it("saves a text field when the person is done with it, not on each key", async () => {
+    const { root, server } = await show(quickForm().render, { server: taskServer() });
+    const notes = control<HTMLTextAreaElement>(root, "Notes");
+    type(notes, "Get two");
+    type(notes, "Get two cans.");
+    await settle();
+    expect(puts(server)).toHaveLength(0);
+    notes.dispatchEvent(new Event("change"));
+    await settle();
+    expect(puts(server)).toHaveLength(1);
+    expect(server.document("db1", "t1")?.content["notes"]).toBe("Get two cans.");
+  });
+
+  it("is read only for a person who may not change the document", async () => {
+    const { root, server } = await show(quickForm().render, { server: taskServer({ access: { read: true, update: false, delete: false } }) });
+    expect(shownValue(root, "Status")).toBe("In progress");
+    expect(root.querySelector("select")).toBeNull();
+    expect(puts(server)).toHaveLength(0);
+  });
+
+  it("is part of the draft in edit mode, like any field", async () => {
+    const { root, server } = await show(quickForm({ mode: "edit" }).render, { server: taskServer() });
+    type(control<HTMLSelectElement>(root, "Status"), "2");
+    await settle();
+    expect(puts(server)).toHaveLength(0);
+    expect(button(root, "Save").disabled).toBe(false);
+    expect(root.querySelector(".crom-field__note")).toBeNull();
+  });
+});
+
+describe("CromForm: the banner slot", () => {
+  it("replaces the banner, with the state, the built-in words, and the actions", async () => {
+    const seen: { state: string | null; title: string; text: string }[] = [];
+    const bannerSlot = (props: { state: string | null; title: string; text: string; actions: { dismiss: () => void } }) => {
+      seen.push({ state: props.state, title: props.title, text: props.text });
+      return props.state === "stale" ? h("div", { class: "mine" }, [props.title, h("button", { type: "button", onClick: () => props.actions.dismiss() }, "Got it")]) : null;
+    };
+    const { root, server } = await show(taskForm({ mode: "edit" }, { banner: bannerSlot }).render, { server: taskServer() });
+    await editAndSave(root, () => savedBy(server, "bob", { notes: "Bob has the color card." }));
+    expect(root.querySelector(".crom-banner")).toBeNull();
+    expect(find(root, ".mine").textContent).toContain("Bob Baker saved this task first");
+    expect(seen.at(-1)).toMatchObject({ state: "stale", title: "Bob Baker saved this task first" });
+    button(root, "Got it").click();
+    await settle();
+    expect(root.querySelector(".mine")).toBeNull();
+    expect(root.querySelector(".crom-field__mine")).toBeNull();
+  });
+});

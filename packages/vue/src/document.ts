@@ -108,7 +108,7 @@ export interface EditedDocument<T extends object> {
   readonly draftKept: Readonly<Ref<boolean>>;
   /** Saves the draft. True when saved. */
   save(): Promise<boolean>;
-  /** Puts the draft back to the document, and ends stale. */
+  /** Puts the draft back to the document, and ends stale. A document that went stays gone (changedElsewhere). */
   discard(): void;
   /** Loads the document again, replacing the draft. */
   reload(): Promise<void>;
@@ -128,6 +128,16 @@ export interface EditedDocument<T extends object> {
   saveAsNew(options?: { readonly parentId?: string | null }): Promise<StoredDocument<T> | null>;
   /** Ends stale without changing the draft. */
   dismiss(): void;
+  /**
+   * Saves one field at once, for a control that saves as soon as it is
+   * changed: the document as last loaded, with that field set to value,
+   * over its version. True when saved; the draft follows. Nothing is merged:
+   * if someone saved meanwhile (412), the document is loaded again (the
+   * draft too), error is STALE_VERSION, and it returns false, with no stale
+   * state. Refused (false, error unchanged) while the draft has changes,
+   * while someone else's save is being looked at, or while saving.
+   */
+  saveChange(field: FieldOf<T>, value: unknown): Promise<boolean>;
 }
 
 /** One document's shared state. */
@@ -148,7 +158,7 @@ interface DocumentState<T extends object> {
   readonly draftRestored: Ref<boolean>;
   readonly draftKept: Ref<boolean>;
   readonly options: { computed: string[]; noRestore: string[] };
-  readonly actions: Pick<EditedDocument<T>, "save" | "discard" | "reload" | "remove" | "restore" | "markEdited" | "saveAsNew" | "dismiss">;
+  readonly actions: Pick<EditedDocument<T>, "save" | "discard" | "reload" | "remove" | "restore" | "markEdited" | "saveAsNew" | "dismiss" | "saveChange">;
 }
 
 interface Held {
@@ -529,8 +539,11 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
         return saved;
       },
       discard() {
+        // A document that went is still gone: the old copy comes back to the draft, not the document's state.
+        const wasGone = changedElsewhere.value === "gone";
         if (document.value !== null) show(document.value);
         else draft.value = null;
+        if (wasGone) changedElsewhere.value = "gone";
         stale.value = null;
         restoredSince.clear();
         error.value = null;
@@ -595,6 +608,41 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
         stale.value = null;
         restoredSince.clear();
         if (changedElsewhere.value !== "gone") error.value = null;
+      },
+      async saveChange(field, value) {
+        const current = document.value;
+        if (current === null || saving.value || dirty.value || stale.value !== null) return false;
+        saving.value = true;
+        const next = { content: copyValue(current.content), readers: [...current.readers], writers: [...current.writers] };
+        if (field === "readers" || field === "writers") next[field] = Array.isArray(value) ? value.map(String) : [];
+        else putValue(next.content as Record<string, unknown>, field, copyValue(value));
+        try {
+          const saved = await client.saveDocument<T>(db, id, current.version, next);
+          // Typed into meanwhile (another form on the same document): the draft is kept.
+          if (dirty.value) {
+            document.value = saved.document;
+            inConflict.value = saved.document.inConflict;
+            access.value = saved.document.access;
+          } else {
+            show(saved.document);
+          }
+          error.value = null;
+          return true;
+        } catch (thrown) {
+          error.value = asError(thrown);
+          if (thrown instanceof CromDBError && thrown.code === "STALE_VERSION") {
+            const kept = error.value;
+            await load();
+            // The load clears error; the person still needs to know the change wasn't saved.
+            if (document.value !== null) error.value = kept;
+            else changedElsewhere.value = "gone";
+          } else if (thrown instanceof CromDBError && thrown.status === 404) {
+            changedElsewhere.value = "gone";
+          }
+          return false;
+        } finally {
+          saving.value = false;
+        }
       },
     },
   };
@@ -707,6 +755,7 @@ export function useDocument<T extends object = Record<string, unknown>>(
     markEdited: act("markEdited"),
     saveAsNew: act("saveAsNew"),
     dismiss: act("dismiss"),
+    saveChange: act("saveChange"),
   };
   if (options.warnOnUnload !== false) warnBeforeLeaving(draftRoom(context), edited.unsavedWork, edited.draftKept);
   return edited;

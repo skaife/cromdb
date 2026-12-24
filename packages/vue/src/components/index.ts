@@ -17,5 +17,5 @@ export { default as CromDateField } from "./CromDateField.vue";
 export { default as CromSessionBar } from "./CromSessionBar.vue";
 export { default as CromPersonName } from "./CromPersonName.vue";
 export { useCromField, type CromField, type CromFieldOptions, type SelectOption } from "./field.js";
-export type { ConfirmOptions, FormMode, Texts } from "./context.js";
+export type { BannerActions, BannerState, ConfirmOptions, FormMode, Texts } from "./context.js";
 export { ENGLISH as englishTexts, type TextKey, type TextsProp } from "./texts.js";

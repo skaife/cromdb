@@ -61,10 +61,48 @@ export interface FormContext {
   /** Delete is offered. */
   readonly allowDelete: ComputedRef<boolean>;
   edit(): void;
+  /** Saves; when the document went, saves the person's version as a new document. */
   save(): Promise<boolean>;
   cancel(): Promise<boolean>;
   remove(): Promise<boolean>;
+  /** The document went (deleted, or no longer readable) while the person had work: the draft is their version. */
+  readonly gone: ComputedRef<boolean>;
+  /** The session ended: nothing can be saved until the person signs in again. */
+  readonly sessionEnded: Readonly<Ref<boolean>>;
+  /** What Save does now: save, save as a new document (the document went), or save it as a new one on its own (its parent went too); null: nothing can be saved. */
+  readonly saveAs: ComputedRef<SaveAs | null>;
+  /** A field may save on change now: the document is shown in read mode and the person may change it. */
+  readonly canSaveChange: ComputedRef<boolean>;
+  /** Saves one field at once (save-on-change). */
+  saveChange(field: string, value: unknown): Promise<SaveChangeResult>;
 }
+
+/** What the banner shows. */
+export type BannerState = "loading" | "openFailed" | "saveFailed" | "deleteFailed" | "sessionEnded" | "gone" | "stale" | "restored" | "conflict";
+
+/** What a replaced banner can do, for its buttons. */
+export interface BannerActions {
+  /** Session ended: sign in again (the person's work is kept in the tab). */
+  signIn(): void;
+  /** Someone else saved first: done looking at the person's own values. */
+  dismiss(): void;
+  /** Throws the person's changes away, asking first (restored changes, a document that went). */
+  discard(): Promise<boolean>;
+  /** The document went: saves the person's version as a new document. */
+  saveAsNew(): Promise<boolean>;
+  /** The document and its parent went: saves it as a new document on its own. */
+  saveAsNewOnItsOwn(): Promise<boolean>;
+}
+
+/** What the form's Save does. */
+export type SaveAs = "save" | "new" | "newOnItsOwn";
+
+/**
+ * How a save-on-change went: saved; stale, someone saved first and nothing
+ * was merged (the document was loaded again); refused, the document has
+ * unsaved changes or can't be changed now; failed, any other error.
+ */
+export type SaveChangeResult = "saved" | "stale" | "refused" | "failed";
 
 /** A question for CromConfirmDialog's ask(). */
 export interface ConfirmOptions {

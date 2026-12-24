@@ -15,10 +15,12 @@ const props = defineProps<{
   options: readonly SelectOption[];
   mode?: "read" | "edit";
   noRestore?: boolean;
+  /** In read mode, save the field as soon as a choice is made (see useCromField). */
+  saveOnChange?: boolean;
   hint?: string;
 }>();
 
-const field = useCromField<unknown>({ name: props.name, mode: () => props.mode, noRestore: () => props.noRestore, component: "CromSelect" });
+const field = useCromField<unknown>({ name: props.name, mode: () => props.mode, noRestore: () => props.noRestore, saveOnChange: () => props.saveOnChange, component: "CromSelect" });
 const items = computed(() => props.options.map((option) => (typeof option === "string" ? { value: option, label: option } : option)));
 const labelOf = (value: unknown) => items.value.find((item) => sameValue(item.value, value))?.label ?? plainText(value);
 /** The current value isn't among the options. */
@@ -42,7 +44,7 @@ const chosen = computed({
 
 <template>
   <CromFieldShell v-slot="{ describedby }" :field="field" :label="label" :hint="hint" type="select" :format="labelOf">
-    <select :id="field.id" v-model="chosen" class="crom-field__control" :aria-describedby="describedby">
+    <select :id="field.id" v-model="chosen" class="crom-field__control" :aria-describedby="describedby" :aria-busy="field.saving.value || undefined">
       <option value="">{{ field.texts("select.none") }}</option>
       <option v-for="(item, index) in items" :key="index" :value="String(index)">{{ item.label }}</option>
       <option v-if="other" value="other">{{ plainText(field.value.value) }}</option>
