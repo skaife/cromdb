@@ -4,4 +4,5 @@
 // in any release.
 
 export { useCromDBContext, type CromDBContext, type ComponentSettings } from "./plugin.js";
-export { putValue, sameValue, valueAt } from "./fields.js";
+export { copyValue, hasField, putValue, sameValue, valueAt } from "./fields.js";
+export { addComputedFields, addDefaultValue } from "./document.js";

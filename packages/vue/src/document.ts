@@ -29,6 +29,7 @@ import { computed, effectScope, ref, shallowRef, toValue, watch, type ComputedRe
 import {
   changesBetween,
   copyValue,
+  hasField,
   isPlainObject,
   pendingChanges,
   putValue,
@@ -136,8 +137,10 @@ export interface EditedDocument<T extends object> {
    * draft too), error is STALE_VERSION, and it returns false, with no stale
    * state. Refused (false, error unchanged) while the draft has changes,
    * while someone else's save is being looked at, or while saving.
+   * also: other fields that go with the change, by pointer, or readers and
+   * writers (values computed from it, say), set in the same save.
    */
-  saveChange(field: FieldOf<T>, value: unknown): Promise<boolean>;
+  saveChange(field: FieldOf<T>, value: unknown, also?: Readonly<Partial<Record<FieldOf<T>, unknown>>>): Promise<boolean>;
 }
 
 /** One document's shared state. */
@@ -609,13 +612,16 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
         restoredSince.clear();
         if (changedElsewhere.value !== "gone") error.value = null;
       },
-      async saveChange(field, value) {
+      async saveChange(field, value, also) {
         const current = document.value;
         if (current === null || saving.value || dirty.value || stale.value !== null) return false;
         saving.value = true;
         const next = { content: copyValue(current.content), readers: [...current.readers], writers: [...current.writers] };
-        if (field === "readers" || field === "writers") next[field] = Array.isArray(value) ? value.map(String) : [];
-        else putValue(next.content as Record<string, unknown>, field, copyValue(value));
+        const changes: [string, unknown][] = [[field, value], ...Object.entries(also ?? {})];
+        for (const [changed, changedValue] of changes) {
+          if (changed === "readers" || changed === "writers") next[changed] = Array.isArray(changedValue) ? changedValue.map(String) : [];
+          else putValue(next.content as Record<string, unknown>, changed, copyValue(changedValue));
+        }
         try {
           const saved = await client.saveDocument<T>(db, id, current.version, next);
           // Typed into meanwhile (another form on the same document): the draft is kept.
@@ -692,6 +698,8 @@ export function useDocument<T extends object = Record<string, unknown>>(
 ): EditedDocument<T> {
   const context = useCromDBContext();
   const current = shallowRef<DocumentState<T> | null>(null);
+  /** Computed fields added later (addComputedFields): they count for every document this one opens. */
+  const laterComputed: string[] = [];
   const target = computed(() => {
     const db = toValue(databaseId);
     const id = toValue(documentId);
@@ -705,7 +713,7 @@ export function useDocument<T extends object = Record<string, unknown>>(
         return;
       }
       const [db, id] = JSON.parse(key) as [string, string];
-      const { state, release } = holdDocument<T>(context, db, id, options);
+      const { state, release } = holdDocument<T>(context, db, id, { ...options, computed: [...(options.computed ?? []), ...laterComputed] });
       current.value = state;
       onCleanup(release);
     },
@@ -758,7 +766,26 @@ export function useDocument<T extends object = Record<string, unknown>>(
     saveChange: act("saveChange"),
   };
   if (options.warnOnUnload !== false) warnBeforeLeaving(draftRoom(context), edited.unsavedWork, edited.draftKept);
+  laterRules.set(edited, (fields) => {
+    for (const field of fields) {
+      if (!laterComputed.includes(field)) laterComputed.push(field);
+      const state = current.value;
+      if (state !== null && !state.options.computed.includes(field)) state.options.computed.push(field);
+    }
+  });
   return edited;
+}
+
+/** How addComputedFields reaches a useDocument's state. */
+const laterRules = new WeakMap<object, (fields: readonly string[]) => void>();
+
+/**
+ * @internal Adds fields the app computes to what useDocument was given
+ * (computed), for parts that come later than the useDocument call: a form's
+ * fields, mounted after the form. For the components only.
+ */
+export function addComputedFields(edited: EditedDocument<object>, fields: readonly string[]): void {
+  laterRules.get(edited)?.(fields);
 }
 
 export interface NewDocumentOptions<T extends object> {
@@ -802,15 +829,22 @@ export function useNewDocument<T extends object = Record<string, unknown>>(
 ): NewDocument<T> {
   const context = useCromDBContext();
   const { client } = context;
-  const start = (): T => copyValue(options.initial?.() ?? ({} as T));
-  const initial = start();
+  /** Values for fields a new document starts with when initial has none (addDefaultValue). */
+  const defaults = new Map<string, unknown>();
+  const start = (): T => {
+    const content = copyValue(options.initial?.() ?? ({} as T)) as T & Record<string, unknown>;
+    for (const [field, value] of defaults) if (!hasField(content, field)) putValue(content, field, copyValue(value));
+    return content;
+  };
+  /** How the draft started: dirty compares with it. */
+  const initial = shallowRef(start());
   const draft = ref(start()) as Ref<T>;
   const readers = ref<string[] | undefined>(options.readers === undefined ? undefined : [...options.readers]);
   const writers = ref<string[] | undefined>(options.writers === undefined ? undefined : [...options.writers]);
   const saving = ref(false);
   const error = shallowRef<ComposableError | null>(null);
   const created = shallowRef<StoredDocument<T> | null>(null);
-  const dirty = computed(() => !sameValue(draft.value, initial));
+  const dirty = computed(() => !sameValue(draft.value, initial.value));
   const session = sessionState(context);
   const room = draftRoom(context);
   const keeping = room.storage !== null && options.draft !== false;
@@ -877,7 +911,7 @@ export function useNewDocument<T extends object = Record<string, unknown>>(
   );
   if (options.warnOnUnload !== false) warnBeforeLeaving(room, dirty, draftKept);
 
-  return {
+  const made: NewDocument<T> = {
     draft,
     readers,
     writers,
@@ -919,4 +953,30 @@ export function useNewDocument<T extends object = Record<string, unknown>>(
       persist();
     },
   };
+  laterDefaults.set(made, (field, value) => {
+    if (defaults.has(field)) return;
+    defaults.set(field, copyValue(value));
+    // Part of how the document started, not a change: in the draft, and in what dirty compares with.
+    const wasDirty = dirty.value;
+    const started = copyValue(initial.value) as T & Record<string, unknown>;
+    if (!hasField(started, field)) {
+      putValue(started, field, copyValue(value));
+      initial.value = started;
+    }
+    if (!wasDirty && !hasField(draft.value, field)) putValue(draft.value as Record<string, unknown>, field, copyValue(value));
+  });
+  return made;
+}
+
+/** How addDefaultValue reaches a useNewDocument's state. */
+const laterDefaults = new WeakMap<object, (field: string, value: unknown) => void>();
+
+/**
+ * @internal Gives a new document a field's value when it has none: part of
+ * how it starts (not a change, so the draft isn't dirty), also after a save
+ * or discard() starts it again. For a form's fields, mounted after the
+ * form. For the components only.
+ */
+export function addDefaultValue(made: NewDocument<object>, field: string, value: unknown): void {
+  laterDefaults.get(made)?.(field, value);
 }

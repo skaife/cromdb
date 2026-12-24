@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computed, ref, watch } from "vue";
 import { hasField, valueAt } from "../src/fields.js";
-import { useDocument, useNewDocument, type DocumentOptions } from "../src/index.js";
+import { useDocument, useNewDocument, type DocumentOptions, type EditedDocument, type NewDocument } from "../src/index.js";
+import { addComputedFields, addDefaultValue } from "../src/internal.js";
 import { FakeServer } from "./fake-server.js";
 import { mount, mountAll, settle, unmountAll } from "./mount.js";
 
@@ -609,6 +610,30 @@ describe("useDocument: saveChange", () => {
     expect(result.error.value).toBeNull();
   });
 
+  it("saves the other fields that go with the change in the same save, over the same version", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    expect(await result.saveChange("/notes", "ticked", { "/zip": "0151", writers: ["alice", "bob"] })).toBe(true);
+    expect(puts(server)).toHaveLength(1);
+    expect(puts(server)[0]?.ifMatch).toBe("v1");
+    expect(puts(server)[0]?.body).toMatchObject({ content: { city: "Oslo", zip: "0151", notes: "ticked" }, writers: ["alice", "bob"] });
+    expect(result.draft.value).toMatchObject({ zip: "0151", notes: "ticked" });
+    expect(result.writers.value).toEqual(["alice", "bob"]);
+    expect(result.dirty.value).toBe(false);
+  });
+
+  it("merges nothing with other fields either when someone saved meanwhile", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    bobSaves(server, { city: "Bergen", zip: "5003", notes: "Bob's" });
+    expect(await result.saveChange("/notes", "ticked", { "/zip": "0151", writers: ["alice"] })).toBe(false);
+    expect(puts(server)).toHaveLength(1);
+    expect(server.document("db1", "a1")?.content).toEqual({ city: "Bergen", zip: "5003", notes: "Bob's" });
+    expect(result.draft.value).toMatchObject({ zip: "5003", notes: "Bob's" });
+    expect(result.error.value).toMatchObject({ code: "STALE_VERSION" });
+    expect(result.stale.value).toBeNull();
+  });
+
   it("is refused while the draft has changes, sending nothing", async () => {
     const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
     await settle();
@@ -675,5 +700,53 @@ describe("useNewDocument", () => {
     result.discard();
     expect(result.draft.value).toEqual({});
     expect(result.error.value).toBeNull();
+  });
+});
+
+describe("the components' hooks (internal)", () => {
+  it("addComputedFields: a field added later is computed too, not the person's change", async () => {
+    const { result, server } = mount(
+      () => {
+        const edited = useDocument<Address>("db1", "a1");
+        watch(
+          () => edited.draft.value?.city,
+          (city) => {
+            if (edited.draft.value !== null && city !== undefined) edited.draft.value.zip = ZIPS[city] ?? "";
+          },
+        );
+        addComputedFields(edited as EditedDocument<object>, ["/zip"]);
+        return edited;
+      },
+      { server: serverWithAddress() },
+    );
+    await settle();
+    result.draft.value!.city = "Bergen";
+    await settle();
+    bobSaves(server, { city: "Oslo", zip: "0150", notes: "bob's" });
+    await result.save();
+    expect(result.stale.value?.changes.map((change) => [change.field, change.edited])).toEqual([
+      ["/city", true],
+      ["/zip", false],
+    ]);
+  });
+
+  it("addDefaultValue: a new document starts with the value, not a change, and again after a save", async () => {
+    const { result, server } = mount(
+      () => {
+        const made = useNewDocument<Address>("db1", { initial: () => ({ city: "", zip: "" }) });
+        addDefaultValue(made as NewDocument<object>, "/notes", "none yet");
+        addDefaultValue(made as NewDocument<object>, "/city", "Oslo");
+        return made;
+      },
+      { server: serverWithAddress() },
+    );
+    // initial has a city: its value stays.
+    expect(result.draft.value).toEqual({ city: "", zip: "", notes: "none yet" });
+    expect(result.dirty.value).toBe(false);
+    result.draft.value.city = "Bergen";
+    await result.save();
+    expect(server.requests.at(-1)?.body).toMatchObject({ content: { city: "Bergen", zip: "", notes: "none yet" } });
+    expect(result.draft.value).toEqual({ city: "", zip: "", notes: "none yet" });
+    expect(result.dirty.value).toBe(false);
   });
 });
