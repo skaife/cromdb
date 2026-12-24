@@ -6,21 +6,14 @@
 import { computed } from "vue";
 import { sameValue } from "@cromdb/vue/internal";
 import CromFieldShell from "./CromFieldShell.vue";
-import { useCromField, type SelectOption } from "./field.js";
+import { fieldOptions, useCromField, type FieldProps, type SelectOption } from "./field.js";
 import { plainText } from "./format.js";
 
-const props = defineProps<{
-  name: string;
-  label: string;
+const props = defineProps<FieldProps & {
   options: readonly SelectOption[];
-  mode?: "read" | "edit";
-  noRestore?: boolean;
-  /** In read mode, save the field as soon as a choice is made (see useCromField). */
-  saveOnChange?: boolean;
-  hint?: string;
 }>();
 
-const field = useCromField<unknown>({ name: props.name, mode: () => props.mode, noRestore: () => props.noRestore, saveOnChange: () => props.saveOnChange, component: "CromSelect" });
+const field = useCromField<unknown>(fieldOptions(props, "CromSelect"));
 const items = computed(() => props.options.map((option) => (typeof option === "string" ? { value: option, label: option } : option)));
 const labelOf = (value: unknown) => items.value.find((item) => sameValue(item.value, value))?.label ?? plainText(value);
 /** The current value isn't among the options. */

@@ -75,6 +75,18 @@ export interface FormContext {
   readonly canSaveChange: ComputedRef<boolean>;
   /** Saves one field at once (save-on-change). */
   saveChange(field: string, value: unknown): Promise<SaveChangeResult>;
+  /** A field whose value is worked out from the content (derive): written into the draft when its inputs change, and before each save. Returns what removes it. */
+  addDerived(field: string, derive: (content: Record<string, unknown>) => unknown): () => void;
+  /** A field's value for a new document that has none (default). */
+  addDefault(field: string, value: unknown): void;
+  /** Asks before unsaved changes are thrown away; true when the person says so, or there are none. */
+  confirmDiscard(): Promise<boolean>;
+}
+
+/** The documents of a CromFormGroup, by the names its fields give as doc. */
+export interface FormGroupContext {
+  /** The document's form context; throws, naming the known ones, for a name the group doesn't have. */
+  document(name: string, component: string): FormContext;
 }
 
 /** What the banner shows. */
@@ -117,11 +129,20 @@ export interface ConfirmOptions {
 }
 
 export const FORM_KEY: InjectionKey<FormContext> = Symbol("cromdb-form");
+export const FORM_GROUP_KEY: InjectionKey<FormGroupContext> = Symbol("cromdb-form-group");
 
-/** The form around a component; throws, naming the component, when there is none. */
-export function useForm(component: string): FormContext {
+/**
+ * The form around a component; throws, naming the component, when there is
+ * none. With doc, the document of that name in the CromFormGroup around it.
+ */
+export function useForm(component: string, doc?: string): FormContext {
+  if (doc !== undefined) {
+    const group = inject(FORM_GROUP_KEY, null);
+    if (group === null) throw new Error(`${component} has doc="${doc}", so it must be inside a CromFormGroup`);
+    return group.document(doc, component);
+  }
   const form = inject(FORM_KEY, null);
-  if (form === null) throw new Error(`${component} must be inside a CromForm`);
+  if (form === null) throw new Error(`${component} must be inside a CromForm or a CromFormGroup`);
   return form;
 }
 

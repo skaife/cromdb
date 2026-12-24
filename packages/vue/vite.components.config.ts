@@ -7,7 +7,7 @@
 // (scripts/components-types.mjs). Run after tsc: "npm run build" does both.
 
 import vue from "@vitejs/plugin-vue";
-import { cpSync, rmSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 
@@ -22,7 +22,8 @@ const copyStyles: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [vue(), copyStyles],
+  // The fields' props are a type from field.ts: Vue's compiler reads that file itself (TypeScript 7 gives it no way to).
+  plugins: [vue({ script: { fs: { fileExists: existsSync, readFile: (file) => readFileSync(file, "utf8"), realpath: realpathSync } } }), copyStyles],
   build: {
     outDir: here("dist/components"),
     emptyOutDir: true,

@@ -85,11 +85,38 @@ console.log("@cromdb/vue/components: they use the app's plugin, and the CSS is t
 const COMPONENTS_APP = `<script setup lang="ts">
 import { ref } from "vue";
 import type { StoredDocument } from "@cromdb/client";
-import { CromDateField, CromForm, CromPersonName, CromSelect, CromSessionBar, CromTextArea, CromTextField, type SelectOption } from "@cromdb/vue/components";
+import {
+  CromCheckbox,
+  CromComboBox,
+  CromDateField,
+  CromDateTimeField,
+  CromField,
+  CromForm,
+  CromFormGroup,
+  CromMultiSelect,
+  CromNumberField,
+  CromPersonField,
+  CromPersonName,
+  CromRadioGroup,
+  CromSelect,
+  CromSessionBar,
+  CromTagInput,
+  CromTextArea,
+  CromTextField,
+  CromTimeField,
+  CromCheckboxGroup,
+  type AccessRule,
+  type DocumentSaveResult,
+  type PersonOption,
+  type SelectOption,
+} from "@cromdb/vue/components";
 import ColorField from "./ColorField.vue";
 
 const props = defineProps<{ db: string; id: string | null }>();
 const statuses: SelectOption[] = ["Open", { value: 2, label: "Done" }];
+const family: PersonOption[] = [{ id: "p1", name: "Ana Reyes" }];
+const access: AccessRule = (content) => ({ writers: [String((content["assignee"] as PersonOption | null)?.id ?? "p1")] });
+const groupSaved = (results: Record<string, DocumentSaveResult>) => Object.values(results).every((result) => result === true);
 const savedId = ref<string | null>(null);
 const saved = (document: StoredDocument) => {
   savedId.value = document.id;
@@ -107,9 +134,29 @@ const saved = (document: StoredDocument) => {
     <CromSelect name="/status" label="Status" :options="statuses" save-on-change />
     <CromTextArea name="/notes" label="Notes" :rows="4" no-restore />
     <ColorField name="/color" label="Color" />
+    <CromNumberField name="/share" label="Share" percent :decimals="1" />
+    <CromNumberField name="/price" label="Price" currency="EUR" :derive="(content) => Number(content['count'] ?? 0) * 2" />
+    <CromCheckbox name="/done" label="Done" save-on-change :default="false" />
+    <CromRadioGroup name="/size" label="Size" :options="statuses" />
+    <CromComboBox name="/store" label="Store" :options="['Market']" />
+    <CromCheckboxGroup name="/days" label="Days" :options="['Mon', 'Tue']" />
+    <CromMultiSelect name="/items" label="Items" :options="statuses" />
+    <CromTagInput name="/tags" label="Tags" :options="['paint']" />
+    <CromTimeField name="/at" label="At" min="08:00" />
+    <CromDateTimeField name="/starts" label="Starts" time-zone="Europe/Madrid" />
+    <CromPersonField name="/assignee" label="Assignee" :options="family" />
+    <CromPersonField name="/helpers" label="Helpers" :options="family" multiple />
+    <CromField type="date" name="/when" label="When" />
     <!-- @vue-expect-error: rows is a number -->
     <CromTextArea name="/more" label="More" rows="many" />
+    <!-- @vue-expect-error: options are { id, name } -->
+    <CromPersonField name="/bad" label="Bad" :options="['Ana']" />
   </CromForm>
+  <CromForm :db="props.db" :access="access" />
+  <CromFormGroup :documents="{ task: [props.db, props.id], notes: [props.db, null] }" :things="{ notes: 'note' }" @saved="groupSaved">
+    <CromTextField name="/title" label="Title" />
+    <CromTextArea name="/text" label="Notes" doc="notes" />
+  </CromFormGroup>
   <CromPersonName :id="savedId" fallback="Someone" />
 </template>
 `;
@@ -170,12 +217,16 @@ const TS7_CHECK = `import { createApp, h } from "vue";
 import { createCromDB } from "@cromdb/vue";
 import {
   CromForm,
+  CromFormGroup,
+  CromNumberField,
+  CromPersonField,
   CromTextField,
   CromSelect,
   englishTexts,
   useCromField,
-  type CromField,
+  type CromFieldState,
   type CromFieldOptions,
+  type FieldProps,
   type BannerState,
   type TextKey,
   type TextsProp,
@@ -196,14 +247,18 @@ const app = createApp({
 });
 // @ts-expect-error: db is a string
 h(CromForm, { db: 1 });
+h(CromNumberField, { name: "/share", label: "Share", percent: true, derive: (content) => content["a"] });
+h(CromPersonField, { name: "/assignee", label: "Assignee", options: [{ id: "p1", name: "Ana Reyes" }], multiple: true });
+h(CromFormGroup, { documents: { task: ["db1", "t1"] }, onSaved: (results) => results["task"] === true });
+const props: FieldProps = { name: "/title", label: "Title", doc: "task", default: "" };
 const key: TextKey = "form.meta.saved";
 const texts: TextsProp = { [key]: "Saved" };
 const options: CromFieldOptions = { name: "/color", mode: "read", noRestore: true, saveOnChange: true };
 const state: BannerState = "gone";
-export function useColor(): CromField<string> {
+export function useColor(): CromFieldState<string> {
   return useCromField<string>(options);
 }
-export const used = [plugin, app, texts, state, englishTexts["action.save"]];
+export const used = [plugin, app, texts, state, props, englishTexts["action.save"]];
 `;
 
 const TS7_TSCONFIG = JSON.stringify(

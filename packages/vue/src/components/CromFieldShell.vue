@@ -3,16 +3,17 @@
 // the value (a description list); in edit mode the label, the control (the
 // default slot), a hint, and after someone else saved first the person's
 // own value with Restore. A field that saves on change has its control in
-// read mode too, and a note when a change wasn't saved. An app's own field
-// is useCromField plus this.
+// read mode too, and a note when a change wasn't saved. A group of controls
+// (radio buttons, checkboxes) is a fieldset, its label the legend. An app's
+// own field is useCromField plus this.
 
 import { computed } from "vue";
-import type { CromField } from "./field.js";
+import type { CromFieldState } from "./field.js";
 import { isEmpty, plainText } from "./format.js";
 
 const props = defineProps<{
   /** What useCromField returned. */
-  field: CromField<unknown>;
+  field: CromFieldState<unknown>;
   label: string;
   /** A short help text under the control. */
   hint?: string;
@@ -20,11 +21,13 @@ const props = defineProps<{
   type?: string;
   /** Writes a value as text, for read mode and the person's own value. Default: strings as they are, anything else as JSON. */
   format?: (value: unknown) => string;
+  /** The control is a group of controls: a fieldset, the label its legend. */
+  group?: boolean;
 }>();
 
 defineSlots<{
   /** The control, in edit mode. describedby: the IDs the control's aria-describedby should name. */
-  default(props: { describedby: string | undefined }): unknown;
+  default(props: { describedby: string | undefined; labelId: string }): unknown;
   /** The value, in read mode. Default: the value as format writes it. */
   read?(props: { value: unknown }): unknown;
 }>();
@@ -37,6 +40,7 @@ const classes = computed(() => [
   props.type === undefined ? null : `crom-field--${props.type}`,
   field.value.edited.value ? "crom-field--edited" : null,
   field.value.savesOnChange.value ? "crom-field--saves-on-change" : null,
+  props.group === true && field.value.mode.value === "edit" ? "crom-field--group" : null,
 ]);
 const describedby = computed(() => {
   const ids = [
@@ -60,11 +64,14 @@ const mine = computed(() => {
       <slot name="read" :value="field.value.value">{{ isEmpty(field.value.value) ? field.texts("field.empty") : write(field.value.value) }}</slot>
     </dd>
   </dl>
-  <div v-else :class="classes" :data-crom-field="field.name">
-    <label class="crom-field__label" :for="field.id">
+  <component :is="group ? 'fieldset' : 'div'" v-else :class="classes" :data-crom-field="field.name" :aria-describedby="group ? describedby : undefined">
+    <legend v-if="group" :id="`${field.id}-label`" class="crom-field__label">
+      {{ label }}<span v-if="field.edited.value" class="crom-visually-hidden"> ({{ field.texts("field.edited") }})</span>
+    </legend>
+    <label v-else :id="`${field.id}-label`" class="crom-field__label" :for="field.id">
       {{ label }}<span v-if="field.edited.value" class="crom-visually-hidden"> ({{ field.texts("field.edited") }})</span>
     </label>
-    <slot :describedby="describedby" />
+    <slot :describedby="describedby" :label-id="`${field.id}-label`" />
     <p v-if="hint !== undefined" :id="`${field.id}-hint`" class="crom-field__hint">{{ hint }}</p>
     <p v-if="field.savesOnChange.value || field.note.value !== null" :id="`${field.id}-note`" class="crom-field__note" role="status"><template v-if="field.note.value !== null">{{ field.note.value }}</template></p>
     <div v-if="mine !== null" :id="`${field.id}-mine`" class="crom-field__mine">
@@ -73,5 +80,5 @@ const mine = computed(() => {
         {{ field.texts("field.restore") }}
       </button>
     </div>
-  </div>
+  </component>
 </template>

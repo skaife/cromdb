@@ -13,7 +13,7 @@ export interface Task {
   title: string;
   due: string | null;
   status: string | null;
-  assignee: string | null;
+  assignee: { id: string; name: string } | null;
   notes: string;
 }
 
@@ -21,7 +21,7 @@ export const PORCH: Task = {
   title: "Paint the porch",
   due: "2026-12-30",
   status: "In progress",
-  assignee: "Ada Admin",
+  assignee: null,
   notes: "Buy paint for the porch. Check the color card in the garage first.",
 };
 
@@ -56,6 +56,16 @@ export async function checkScreen(page: Page, info: TestInfo, name: string, prob
   }
 }
 
+/**
+ * Drops the console errors browsers log for requests the server refused as
+ * the test meant it to (Chromium logs "Failed to load resource" with the
+ * status); any other problem stays, for checkScreen to report.
+ */
+export function refusalsExpected(problems: string[], ...statuses: number[]): void {
+  const refused = new RegExp(`status of (${statuses.join("|")})\\b`);
+  problems.splice(0, problems.length, ...problems.filter((problem) => !refused.test(problem)));
+}
+
 /** A page of its own for who, signed in through the session bar, at path. */
 export async function personAt(browser: Browser, who: Person, path: string, options: { viewport?: { width: number; height: number }; colorScheme?: "light" | "dark" } = {}) {
   const context = await browser.newContext({ locale: "en-US", timezoneId: "UTC", ...options });
@@ -82,6 +92,19 @@ export async function taskIn(page: Page, info: TestInfo, task: Task = PORCH, wri
 /** Ada, signed in on the app's first page, ready to make tasks. */
 export async function ada(browser: Browser, options: Parameters<typeof personAt>[3] = {}) {
   return personAt(browser, "ada", "/", options);
+}
+
+/** The family the person fields offer (the app's own list), as a document in db. */
+export async function familyIn(page: Page, db: string, people: { id: string; name: string }[]): Promise<void> {
+  const made = await api(page, "POST", `/api/v0/databases/${db}/documents`, { content: { kind: "family", people } });
+  expect(made.status).toBe(201);
+}
+
+/** The ID of the person signed in on page. */
+export async function personIdOn(page: Page): Promise<string> {
+  const me = await api<{ personId: string }>(page, "GET", "/api/v0/me");
+  expect(me.status).toBe(200);
+  return me.body.personId;
 }
 
 export const field = (page: Page, label: string) => page.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd[1]");

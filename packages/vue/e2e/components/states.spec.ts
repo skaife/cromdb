@@ -7,7 +7,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { api } from "../helpers.ts";
-import { ada, checkScreen, field, personAt, PORCH, taskIn, type Task } from "./screens.ts";
+import { ada, checkScreen, field, personAt, PORCH, refusalsExpected, taskIn, type Task } from "./screens.ts";
 
 const MY_NOTES = "Buy paint for the porch. Check the color card in the garage first. Get two cans.";
 
@@ -36,16 +36,6 @@ async function editNotes(page: Page, path: string): Promise<void> {
 }
 
 const banner = (page: Page) => page.locator(".crom-banner");
-
-/**
- * Drops the console errors browsers log for requests the server refused as
- * the test meant it to (Chromium logs "Failed to load resource" with the
- * status); any other problem stays, for checkScreen to report.
- */
-function refusalsExpected(problems: string[], ...statuses: number[]): void {
-  const refused = new RegExp(`status of (${statuses.join("|")})\\b`);
-  problems.splice(0, problems.length, ...problems.filter((problem) => !refused.test(problem)));
-}
 
 test("someone saved first: Bob's version in the form, Ada's values to restore, by keyboard", async ({ browser }, info) => {
   const adaPage = await ada(browser);

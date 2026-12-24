@@ -21,6 +21,16 @@ body {
   gap: var(--crom-field-gap);
 }
 
+.heading {
+  margin-block: 0 16px;
+  font-size: 20px;
+}
+
+.results {
+  margin-block: 12px 0;
+  font-size: 13px;
+}
+
 @media (max-width: 480px) {
   .page {
     padding-block: 16px;

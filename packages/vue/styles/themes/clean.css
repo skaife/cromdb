@@ -52,6 +52,7 @@
   --crom-color-disabled-bg: #e8ebf0;
   --crom-color-disabled-text: #5b6372;
   --crom-color-backdrop: rgb(27 31 39 / 0.45);
+  --crom-color-shadow: rgb(27 31 39 / 0.15);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -83,5 +84,6 @@
     --crom-color-disabled-bg: #2a2f38;
     --crom-color-disabled-text: #a0a8b5;
     --crom-color-backdrop: rgb(0 0 0 / 0.6);
+    --crom-color-shadow: rgb(0 0 0 / 0.5);
   }
 }

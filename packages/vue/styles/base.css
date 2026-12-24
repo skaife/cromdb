@@ -95,6 +95,206 @@ textarea.crom-field__control {
   outline-offset: 2px;
 }
 
+/* A group of controls (radio buttons, checkboxes): a fieldset, drawn as a field. */
+.crom-field--group {
+  padding: 0;
+  border: 0;
+}
+
+.crom-field--group > .crom-field__label {
+  padding: 0;
+  margin-block-end: var(--crom-space-2);
+}
+
+/* A checkbox on its own: the box, then its label beside it. */
+.crom-field--checkbox.crom-field--edit {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: var(--crom-space-3);
+}
+
+.crom-field--checkbox.crom-field--edit > .crom-field__check {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+.crom-field--checkbox.crom-field--edit > .crom-field__label {
+  grid-row: 1;
+  grid-column: 2;
+  font-size: var(--crom-font-size);
+  font-weight: normal;
+  color: var(--crom-color-text);
+}
+
+.crom-field--checkbox.crom-field--edit > :not(.crom-field__check, .crom-field__label) {
+  grid-column: 1 / -1;
+}
+
+.crom-field__check {
+  inline-size: 20px;
+  block-size: 20px;
+  margin: 0;
+  accent-color: var(--crom-color-accent);
+}
+
+.crom-field__check:focus-visible,
+.crom-listbox:focus-visible,
+.crom-tag__remove:focus-visible {
+  outline: 2px solid var(--crom-color-focus);
+  outline-offset: 2px;
+}
+
+.crom-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-2);
+}
+
+.crom-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--crom-space-3);
+  min-block-size: var(--crom-control-height-small);
+}
+
+.crom-choice__label {
+  overflow-wrap: anywhere;
+}
+
+/* A control with its unit after it: "%", "EUR", a time zone. */
+.crom-field__with-unit {
+  display: flex;
+  align-items: center;
+  gap: var(--crom-space-2);
+}
+
+.crom-field__unit {
+  flex: none;
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-text-muted);
+}
+
+/* Lists to choose from: in the page (multi-select), or under a text box (combobox). */
+.crom-combobox {
+  position: relative;
+}
+
+.crom-listbox {
+  box-sizing: border-box;
+  max-block-size: 15rem;
+  margin: 0;
+  padding: var(--crom-space-1);
+  overflow-y: auto;
+  list-style: none;
+  background: var(--crom-color-input);
+  border: 1px solid var(--crom-color-input-border);
+  border-radius: var(--crom-radius);
+}
+
+.crom-listbox--popup {
+  position: absolute;
+  z-index: 10;
+  inset-block-start: calc(100% + var(--crom-space-1));
+  inset-inline: 0;
+  box-shadow: 0 6px 18px var(--crom-color-shadow);
+}
+
+.crom-listbox__option {
+  display: flex;
+  align-items: center;
+  gap: var(--crom-space-2);
+  min-block-size: var(--crom-control-height-small);
+  padding-block: var(--crom-space-1);
+  padding-inline: var(--crom-space-3);
+  border-radius: var(--crom-radius);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+/* Chosen: a check mark before the text, so it isn't told by color alone. */
+.crom-listbox__option::before {
+  content: "";
+  flex: none;
+  inline-size: 1em;
+}
+
+.crom-listbox__option[aria-selected="true"]::before {
+  content: "✓";
+  font-weight: 700;
+}
+
+.crom-listbox__option:hover {
+  background: var(--crom-color-hover);
+}
+
+/* The option moved to: in a popup while it is open, in a list in the page while it has the focus. */
+.crom-listbox--popup .crom-listbox__option--active,
+.crom-listbox--popup .crom-listbox__option--active:hover,
+.crom-listbox:focus .crom-listbox__option--active,
+.crom-listbox:focus .crom-listbox__option--active:hover {
+  color: var(--crom-color-on-accent);
+  background: var(--crom-color-accent);
+}
+
+/* Values added one by one (tags, people), each with its remove button, then the text box. */
+.crom-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--crom-space-2);
+}
+
+.crom-tags__list {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.crom-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--crom-space-1);
+  max-inline-size: 100%;
+  padding-block: var(--crom-space-1);
+  padding-inline: var(--crom-space-3) var(--crom-space-1);
+  font-size: var(--crom-font-size-button);
+  color: var(--crom-color-info-text);
+  background: var(--crom-color-info-bg);
+  border: 1px solid var(--crom-color-info-border);
+  border-radius: 999px;
+}
+
+.crom-tag__text {
+  overflow-wrap: anywhere;
+}
+
+.crom-tag__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.crom-tag__remove:hover {
+  background: var(--crom-color-hover);
+}
+
+.crom-tags__input {
+  flex: 1 1 10rem;
+  inline-size: auto;
+}
+
 .crom-field__hint {
   margin: 0;
   font-size: var(--crom-font-size-small);

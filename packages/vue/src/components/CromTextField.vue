@@ -3,22 +3,15 @@
 
 import { computed } from "vue";
 import CromFieldShell from "./CromFieldShell.vue";
-import { useCromField } from "./field.js";
+import { fieldOptions, useCromField, type FieldProps } from "./field.js";
 import { plainText } from "./format.js";
 
-const props = defineProps<{
-  name: string;
-  label: string;
-  mode?: "read" | "edit";
-  noRestore?: boolean;
-  /** In read mode, save the field as soon as it is changed (see useCromField). */
-  saveOnChange?: boolean;
-  hint?: string;
+const props = defineProps<FieldProps & {
   placeholder?: string;
   autocomplete?: string;
 }>();
 
-const field = useCromField<unknown>({ name: props.name, mode: () => props.mode, noRestore: () => props.noRestore, saveOnChange: () => props.saveOnChange, component: "CromTextField" });
+const field = useCromField<unknown>(fieldOptions(props, "CromTextField"));
 const text = computed({
   get: () => plainText(field.value.value),
   set: (value: string) => {

@@ -21,6 +21,16 @@ const HOOKS = new Set([
   "crom-field--text",
   "crom-field--select",
   "crom-field--date",
+  "crom-field--number",
+  "crom-field--radio",
+  "crom-field--combobox",
+  "crom-field--checkbox-group",
+  "crom-field--multi-select",
+  "crom-field--tags",
+  "crom-field--time",
+  "crom-field--datetime",
+  "crom-field--person",
+  "crom-form--group",
   "crom-session-bar__person",
   "crom-session-bar__checking",
 ]);
@@ -50,7 +60,8 @@ describe("the styles", () => {
       for (const match of readFileSync(join(SOURCE, file), "utf8").matchAll(/\bcrom-[a-z]+(?:-[a-z]+)*(?:__[a-z]+(?:-[a-z]+)*)?(?:--[a-z]+(?:-[a-z]+)*)?\b/g)) used.add(match[0]);
     }
     // Made from a name in the source: crom-field--${type}, crom-form--${mode}.
-    for (const made of ["crom-form--read", "crom-form--edit", "crom-field--read", "crom-field--edit", "crom-field--text", "crom-field--textarea", "crom-field--select", "crom-field--date"]) used.add(made);
+    const types = ["text", "textarea", "select", "date", "number", "checkbox", "radio", "combobox", "checkbox-group", "multi-select", "tags", "time", "datetime", "person"];
+    for (const made of ["crom-form--read", "crom-form--edit", "crom-field--read", "crom-field--edit", ...types.map((type) => `crom-field--${type}`)]) used.add(made);
     const unstyled = [...used].filter((name) => !HOOKS.has(name) && !new RegExp(`\\.${name}(?![\\w-])`).test(base));
     expect(unstyled).toEqual([]);
   });
