@@ -1,0 +1,93 @@
+/*
+ * A starting point for the page around the components, for an app that has
+ * no styles of its own yet: body type and colors from the theme's
+ * variables, a header (.crom-page-header), a content column of a readable
+ * width (.crom-page-content), headings and links. Unlike base.css, it
+ * styles the page's own elements, so it does nothing until the app imports
+ * it (after base.css and a theme). :where() gives every rule no weight: the
+ * app's own styles win.
+ */
+
+:where(html) {
+  color-scheme: var(--crom-color-scheme);
+}
+
+:where(body) {
+  margin: 0;
+  font-family: var(--crom-font-family);
+  font-size: var(--crom-font-size);
+  line-height: var(--crom-line-height);
+  color: var(--crom-color-text);
+  background: var(--crom-color-page);
+}
+
+:where(h1, h2, h3) {
+  margin-block: 0 var(--crom-space-3);
+  line-height: 1.25;
+}
+
+:where(h1) {
+  font-size: calc(var(--crom-font-size-title) * 1.3);
+}
+
+:where(h2) {
+  font-size: var(--crom-font-size-title);
+}
+
+:where(h3) {
+  font-size: var(--crom-font-size);
+}
+
+:where(p) {
+  margin-block: 0 var(--crom-space-3);
+}
+
+:where(a) {
+  color: var(--crom-color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+:where(a:hover) {
+  color: var(--crom-color-accent-hover);
+}
+
+:where(a:focus-visible) {
+  outline: 2px solid var(--crom-color-focus);
+  outline-offset: 2px;
+}
+
+:where(.crom-page-header) {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--crom-space-3);
+  padding-block: var(--crom-space-3);
+  padding-inline: var(--crom-space-5);
+  background: var(--crom-color-surface);
+  border-block-end: 1px solid var(--crom-color-border);
+}
+
+:where(.crom-page-content) {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-5);
+  max-inline-size: 48rem;
+  margin-inline: auto;
+  padding-block: var(--crom-space-5);
+  padding-inline: var(--crom-space-5);
+}
+
+/* The header's own content (the app's name, links) sits in one line. */
+:where(.crom-page-header) :where(h1, h2, p) {
+  margin: 0;
+  font-size: var(--crom-font-size-title);
+}
+
+@media (max-width: 480px) {
+  :where(.crom-page-header, .crom-page-content) {
+    padding-inline: var(--crom-space-4);
+  }
+}

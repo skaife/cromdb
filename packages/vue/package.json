@@ -30,6 +30,7 @@
     },
     "./components/base.css": "./dist/styles/base.css",
     "./components/themes/*.css": "./dist/styles/themes/*.css",
+    "./components/starter-page.css": "./dist/styles/starter-page.css",
     "./internal": {
       "types": "./dist/internal.d.ts",
       "import": "./dist/internal.js"

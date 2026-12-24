@@ -81,6 +81,10 @@ export interface FormContext {
   addDefault(field: string, value: unknown): void;
   /** Asks before unsaved changes are thrown away; true when the person says so, or there are none. */
   confirmDiscard(): Promise<boolean>;
+  /** The form is inside another (a list's row in a form): it is drawn as a group, not a form element, and Save is a plain button. */
+  readonly nested?: boolean;
+  /** Where a field keeps its save-on-change note, when the form's list keeps it (a row, drawn again when it moves to another group). */
+  readonly fieldNote?: (field: string) => Ref<string | null>;
 }
 
 /** The documents of a CromFormGroup, by the names its fields give as doc. */
@@ -104,6 +108,8 @@ export interface BannerActions {
   saveAsNew(): Promise<boolean>;
   /** The document and its parent went: saves it as a new document on its own. */
   saveAsNewOnItsOwn(): Promise<boolean>;
+  /** In conflict, with no conflictLink and no conflict slot: opens the form's resolver (CromConflictResolver) in a dialog. */
+  resolveConflict(): void;
 }
 
 /** What the form's Save does. */

@@ -135,7 +135,8 @@ export function useCromField<T = unknown>(options: CromFieldOptions): CromFieldS
   const sending = shallowRef<{ readonly value: unknown } | null>(null);
   /** A value changed while another was on its way: sent next. */
   let queued: { readonly value: unknown } | null = null;
-  const note = ref<string | null>(null);
+  // In a list's row the list keeps it, so it stays when the row moves to another group.
+  const note = form.fieldNote?.(name) ?? ref<string | null>(null);
 
   const busy = () => sending.value !== null;
 

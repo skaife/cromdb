@@ -1,0 +1,95 @@
+/*
+ * The Compact theme: the Clean theme's colors, denser, for apps that show
+ * a lot of data (32 px controls, smaller type and gaps). Every variable
+ * base.css uses, light, and dark when the person's system asks for it.
+ * :where() gives them no weight, so an app sets any of them again anywhere
+ * to change it. No fonts are loaded: Inter is used where it is installed.
+ */
+
+:where(:root) {
+  --crom-font-family: Inter, system-ui, sans-serif;
+  --crom-font-family-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --crom-font-size: 14px;
+  --crom-font-size-small: 12px;
+  --crom-font-size-button: 13px;
+  --crom-font-size-title: 17px;
+  --crom-line-height: 1.4;
+  --crom-label-weight: 600;
+
+  --crom-radius: 4px;
+  --crom-radius-large: 6px;
+  --crom-space-1: 2px;
+  --crom-space-2: 4px;
+  --crom-space-3: 8px;
+  --crom-space-4: 12px;
+  --crom-space-5: 16px;
+  --crom-control-height: 32px;
+  --crom-control-height-small: 26px;
+  --crom-field-gap: 12px;
+
+  --crom-color-scheme: light;
+  --crom-color-page: #f4f5f7;
+  --crom-color-surface: #ffffff;
+  --crom-color-input: #ffffff;
+  --crom-color-hover: #f4f5f7;
+  --crom-color-text: #1b1f27;
+  --crom-color-text-muted: #4a5160;
+  --crom-color-border: #e3e6eb;
+  --crom-color-divider: #eef0f3;
+  --crom-color-input-border: #c9ced8;
+  --crom-color-accent: #2449c7;
+  --crom-color-accent-hover: #18328c;
+  --crom-color-on-accent: #ffffff;
+  --crom-color-focus: #2449c7;
+  --crom-color-warning-bg: #fff6e5;
+  --crom-color-warning-border: #e7b661;
+  --crom-color-warning-text: #5c3d00;
+  --crom-color-danger-bg: #fdecec;
+  --crom-color-danger-border: #e79a9a;
+  --crom-color-danger-text: #7a1c1c;
+  --crom-color-on-danger: #ffffff;
+  --crom-color-info-bg: #eaf0fd;
+  --crom-color-info-border: #9db3ee;
+  --crom-color-info-text: #18328c;
+  --crom-color-disabled-bg: #e8ebf0;
+  --crom-color-disabled-text: #5b6372;
+  --crom-color-disabled-border: #e8ebf0;
+  --crom-color-quiet-border: transparent;
+  --crom-color-backdrop: rgb(27 31 39 / 0.45);
+  --crom-color-shadow: rgb(27 31 39 / 0.15);
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root) {
+    --crom-color-scheme: dark;
+    --crom-color-page: #12151b;
+    --crom-color-surface: #1b1f27;
+    --crom-color-input: #12151b;
+    --crom-color-hover: #262b35;
+    --crom-color-text: #e8ebf0;
+    --crom-color-text-muted: #b0b7c3;
+    --crom-color-border: #2e3440;
+    --crom-color-divider: #2a2f38;
+    --crom-color-input-border: #5b6372;
+    --crom-color-accent: #8ea8f5;
+    --crom-color-accent-hover: #b3c5fa;
+    --crom-color-on-accent: #0b1530;
+    --crom-color-focus: #8ea8f5;
+    --crom-color-warning-bg: #3a2c10;
+    --crom-color-warning-border: #8a6420;
+    --crom-color-warning-text: #f7d9a0;
+    --crom-color-danger-bg: #3b1717;
+    --crom-color-danger-border: #8c3030;
+    --crom-color-danger-text: #f5b5b5;
+    --crom-color-on-danger: #2a0b0b;
+    --crom-color-info-bg: #16223f;
+    --crom-color-info-border: #3b5bb5;
+    --crom-color-info-text: #b9cbf7;
+    --crom-color-disabled-bg: #2a2f38;
+    --crom-color-disabled-text: #a0a8b5;
+    --crom-color-disabled-border: #2a2f38;
+    --crom-color-quiet-border: transparent;
+    --crom-color-backdrop: rgb(0 0 0 / 0.6);
+    --crom-color-shadow: rgb(0 0 0 / 0.5);
+  }
+}

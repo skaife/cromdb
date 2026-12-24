@@ -7,13 +7,16 @@
 // true, false (someone else saved it first, or it went: its banner and
 // fields say so) or the error. Nothing is saved all at once: a document can
 // be saved while the next one isn't. What must change together belongs in
-// one document. Each document has its own banner.
+// one document. Each document has its own banner; in conflict, with no
+// conflictLink and no conflict slot, it opens CromConflictResolver in a
+// dialog.
 
-import { computed, provide, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, provide, ref, useTemplateRef, watch } from "vue";
 import type { DocumentAccess } from "@cromdb/client";
 import CromActionBar from "./CromActionBar.vue";
 import CromConfirmDialog from "./CromConfirmDialog.vue";
 import CromFormBanner from "./CromFormBanner.vue";
+import CromResolverDialog from "./CromResolverDialog.vue";
 import { FORM_GROUP_KEY, FORM_KEY, useTexts, type BannerActions, type BannerState, type FormContext, type FormMode } from "./context.js";
 import { useFormDocument, type AccessRule, type BannerView, type DocumentSaveResult, type FormDocument } from "./form.js";
 import type { TextsProp } from "./texts.js";
@@ -71,6 +74,9 @@ const first = names[0];
 if (first === undefined) throw new Error("CromFormGroup needs at least one document");
 
 const dialog = useTemplateRef<InstanceType<typeof CromConfirmDialog>>("dialog");
+const resolverDialog = useTemplateRef<InstanceType<typeof CromResolverDialog>>("resolverDialog");
+/** The resolver's dialog is made the first time it is needed (a list's rows would each have one). */
+const resolverWanted = ref(false);
 const { texts: groupTexts } = useTexts(() => props.texts);
 const allNew = names.every((name) => props.documents[name]?.[1] === null);
 const chosenMode = ref<FormMode>(props.mode ?? (allNew ? "edit" : "read"));
@@ -182,7 +188,20 @@ provide(FORM_GROUP_KEY, {
   },
 });
 
-const banners: { readonly name: string; readonly view: BannerView }[] = names.map((name, index) => ({ name, view: (all[index] as FormDocument).banner }));
+/** Opens the resolver for a document's conflict; once it is resolved, the document is read again. */
+async function resolveConflict(name: string, doc: FormDocument): Promise<void> {
+  const id = doc.banner.currentId.value;
+  const db = props.documents[name]?.[0];
+  if (id === null || db === undefined) return;
+  resolverWanted.value = true;
+  await nextTick();
+  if (resolverDialog.value !== null && (await resolverDialog.value.open(db, id, props.things[name] ?? props.thing))) await doc.reload();
+}
+
+const banners: { readonly name: string; readonly view: BannerView }[] = names.map((name, index) => {
+  const doc = all[index] as FormDocument;
+  return { name, view: { ...doc.banner, actions: { ...doc.banner.actions, resolveConflict: () => void resolveConflict(name, doc) } } };
+});
 
 defineExpose({ edit, save, cancel, mode, dirty, saving });
 </script>
@@ -213,5 +232,6 @@ defineExpose({ edit, save, cancel, mode, dirty, saving });
       <CromActionBar v-if="actionBar && ready" />
     </slot>
     <CromConfirmDialog ref="dialog" :texts="props.texts" />
+    <CromResolverDialog v-if="resolverWanted" ref="resolverDialog" :texts="props.texts" />
   </form>
 </template>

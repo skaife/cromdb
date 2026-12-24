@@ -74,7 +74,13 @@ const app = createSSRApp({
 app.use(createCromDB({ baseUrl: "https://cromdb.example", fetch, texts: { "person.unknown": "Nobody known", "form.loading": "Loading the task" } }));
 const html = await renderToString(app);
 if (!html.includes("Nobody known") || !html.includes("Loading the task")) throw new Error("The components didn't find the app's plugin: " + html);
-for (const css of ["@cromdb/vue/components/base.css", "@cromdb/vue/components/themes/clean.css"]) {
+for (const css of [
+  "@cromdb/vue/components/base.css",
+  "@cromdb/vue/components/themes/clean.css",
+  "@cromdb/vue/components/themes/compact.css",
+  "@cromdb/vue/components/themes/high-contrast.css",
+  "@cromdb/vue/components/starter-page.css",
+]) {
   if (!existsSync(fileURLToPath(import.meta.resolve(css)))) throw new Error(css + " isn't in the package");
 }
 console.log("@cromdb/vue/components: they use the app's plugin, and the CSS is there");
@@ -105,10 +111,15 @@ import {
   CromTextField,
   CromTimeField,
   CromCheckboxGroup,
+  CromConflictResolver,
+  CromList,
+  CromTable,
   type AccessRule,
   type DocumentSaveResult,
+  type ListGroup,
   type PersonOption,
   type SelectOption,
+  type TableColumn,
 } from "@cromdb/vue/components";
 import ColorField from "./ColorField.vue";
 
@@ -118,6 +129,8 @@ const family: PersonOption[] = [{ id: "p1", name: "Ana Reyes" }];
 const access: AccessRule = (content) => ({ writers: [String((content["assignee"] as PersonOption | null)?.id ?? "p1")] });
 const groupSaved = (results: Record<string, DocumentSaveResult>) => Object.values(results).every((result) => result === true);
 const savedId = ref<string | null>(null);
+const shopping: ListGroup[] = [{ key: "get", label: "To get" }, { key: "got", label: "Got" }];
+const columns: TableColumn[] = [{ field: "/title", label: "Title", sortable: true }, { field: "/due", label: "Due", format: (value) => String(value ?? "") }];
 const saved = (document: StoredDocument) => {
   savedId.value = document.id;
 };
@@ -151,7 +164,21 @@ const saved = (document: StoredDocument) => {
     <CromTextArea name="/more" label="More" rows="many" />
     <!-- @vue-expect-error: options are { id, name } -->
     <CromPersonField name="/bad" label="Bad" :options="['Ana']" />
+    <CromList :db="props.db" children thing="item" title="/text">
+      <template #add><CromForm :db="props.db" thing="item" after-save="reset"><CromTextField name="/text" label="Item" /></CromForm></template>
+    </CromList>
   </CromForm>
+  <CromList :db="props.db" :filter="{ where: { kind: 'item' } }" mode="all" sort-by="/text" :group-by="(document) => (document.content['got'] === true ? 'got' : 'get')" :groups="shopping" label="Shopping">
+    <template #row="{ document }">
+      <CromForm :db="props.db" :id="document.id" :action-bar="false"><CromCheckbox name="/got" :label="String(document.content['text'])" save-on-change /></CromForm>
+    </template>
+    <template #group-header="{ group, count }"><h3>{{ group.label }}: {{ count }}</h3></template>
+    <template #footer="{ refreshedAt, refresh }"><button type="button" @click="refresh()">{{ refreshedAt?.toISOString() }}</button></template>
+  </CromList>
+  <CromTable :db="props.db" :columns="columns" mode="all" caption="Tasks" selectable @selection-changed="(ids: string[]) => ids.length">
+    <template #cell-title="{ document, value }">{{ document.id }} {{ value }}</template>
+  </CromTable>
+  <CromConflictResolver :db="props.db" id="t1" thing="task" @resolved="(how) => how === 'kept'" />
   <CromForm :db="props.db" :access="access" />
   <CromFormGroup :documents="{ task: [props.db, props.id], notes: [props.db, null] }" :things="{ notes: 'note' }" @saved="groupSaved">
     <CromTextField name="/title" label="Title" />

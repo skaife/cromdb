@@ -40,10 +40,11 @@ watch(
     <div v-else-if="view.state.value === 'restored'" class="crom-banner__actions">
       <button type="button" class="crom-button crom-button--small" @click="view.actions.discard()">{{ view.texts("form.restored.discard") }}</button>
     </div>
-    <div v-else-if="view.state.value === 'conflict' && view.hasConflictLink.value && view.currentId.value !== null" class="crom-banner__actions">
-      <slot name="conflict" :id="view.currentId.value">
+    <div v-else-if="view.state.value === 'conflict' && view.currentId.value !== null" class="crom-banner__actions">
+      <slot v-if="view.hasConflictLink.value" name="conflict" :id="view.currentId.value">
         <a v-if="view.conflictHref.value !== null" class="crom-banner__link" :href="view.conflictHref.value">{{ view.texts("form.conflict.link") }}</a>
       </slot>
+      <button v-else type="button" class="crom-button crom-button--small" aria-haspopup="dialog" @click="view.actions.resolveConflict()">{{ view.texts("form.conflict.link") }}</button>
     </div>
   </div>
 </template>

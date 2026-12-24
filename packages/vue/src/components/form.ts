@@ -32,6 +32,8 @@ export interface FormDocumentOptions {
   readonly initial?: (() => Content) | undefined;
   readonly checkEvery: number | false;
   readonly checkOnFocus: boolean;
+  /** The document, when the form's list already has it (a row): shown with no GET. */
+  readonly document?: (() => StoredDocument | null) | undefined;
   readonly allowDelete: () => boolean;
   readonly afterSave: () => "read" | "stay" | "reset";
   readonly parentGone: () => "ask" | "top-level" | "keep";
@@ -98,6 +100,8 @@ export interface FormDocument {
   dismiss(): void;
   /** Ends a failure the banner shows. */
   clearFailure(): void;
+  /** Loads the document again (after its conflict was resolved). */
+  reload(): Promise<void>;
 }
 
 export function useFormDocument(options: FormDocumentOptions): FormDocument {
@@ -112,7 +116,12 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
   });
   const isNew = computed(() => currentId.value === null);
 
-  const existing: EditedDocument<Content> = useDocument<Content>(options.db, currentId, { checkEvery: options.checkEvery, checkOnFocus: options.checkOnFocus });
+  const given = options.document;
+  const existing: EditedDocument<Content> = useDocument<Content>(options.db, currentId, {
+    checkEvery: options.checkEvery,
+    checkOnFocus: options.checkOnFocus,
+    ...(given === undefined ? {} : { document: () => given() }),
+  });
   const fresh = useNewDocument<Content>(() => (isNew.value ? options.db() : null), {
     ...(options.parentId === undefined ? {} : { parentId: options.parentId }),
     ...(options.initial === undefined ? {} : { initial: options.initial }),
@@ -311,7 +320,7 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
       case "restored":
         return texts("form.restored.text");
       case "conflict":
-        return hasConflictLink.value ? texts("form.conflict.text") : texts("form.conflict.noLink");
+        return texts("form.conflict.text");
       default:
         return "";
     }
@@ -493,6 +502,8 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
     discard: () => options.controls().cancel(),
     saveAsNew: async () => (await saveAsNew(false)) !== null,
     saveAsNewOnItsOwn: async () => (await saveAsNew(true)) !== null,
+    // CromForm opens its resolver dialog.
+    resolveConflict: () => undefined,
   };
 
   const context: FormContext = {
@@ -570,5 +581,6 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
     remove,
     dismiss: () => existing.dismiss(),
     clearFailure: () => fail(null),
+    reload: () => existing.reload(),
   };
 }

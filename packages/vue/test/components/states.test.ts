@@ -277,14 +277,35 @@ describe("CromForm: in conflict", () => {
     return server;
   }
 
-  it("says so, and that someone who may resolve conflicts chooses, without a link", async () => {
-    const { root } = await show(taskForm().render, { server: conflicted() });
+  it("says so, and with no link opens the resolver in a dialog: once resolved, the task is read again", async () => {
+    const server = conflicted();
+    server.conflicts.set("t1", { version: "c1", versionIds: ["t1", "t1-other"], versions: { "t1-other": { content: { title: "Paint the porch green" } } } });
+    const { root } = await show(taskForm().render, { server });
     const shown = banner(root);
     expect(shown.classList.contains("crom-banner--conflict")).toBe(true);
     expect(shown.getAttribute("role")).toBe("status");
     expect(find(shown, ".crom-banner__title").textContent).toBe("This task is in conflict");
-    expect(find(shown, ".crom-banner__text").textContent).toMatch(/Someone who may resolve conflicts can choose the version to keep\.$/);
+    expect(find(shown, ".crom-banner__text").textContent).toBe("Different versions of it were saved on different servers at the same time.");
     expect(shown.querySelector("a")).toBeNull();
+    const open = button(shown, "Resolve the conflict");
+    expect(open.getAttribute("aria-haspopup")).toBe("dialog");
+    open.click();
+    await settle();
+    // The dialog is in the body, outside the form: Enter in its fields can't submit the form.
+    const dialog = find<HTMLDialogElement>(document.body, "dialog.crom-dialog--wide");
+    expect(root.contains(dialog)).toBe(false);
+    expect(dialog.open).toBe(true);
+    expect(dialog.getAttribute("aria-label")).toBe("Resolve the conflict");
+    button(dialog, "Keep version 2").click();
+    await settle();
+    button(find(dialog, "dialog"), "Keep version 2").click();
+    await settle();
+    expect(find(dialog, "[role=status]").textContent).toBe("The conflict is resolved.");
+    button(dialog, "Close").click();
+    await settle();
+    expect(dialog.open).toBe(false);
+    expect(root.querySelector(".crom-banner")).toBeNull();
+    expect(shownValue(root, "Title")).toBe("Paint the porch green");
   });
 
   it("links to where it is resolved, by conflict-link or the conflict slot", async () => {

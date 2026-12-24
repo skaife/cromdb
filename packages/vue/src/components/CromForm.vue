@@ -9,16 +9,29 @@
 // the document went (deleted, or no longer readable); it is loading or
 // couldn't be opened; someone else saved first; unsaved changes came back
 // from the tab; it is in conflict. The banner slot replaces it.
+//
+// In a CromList's row, a form for the row's document shows the document the
+// list has (no GET) with no checks of its own (the list refreshes), follows
+// the mode of a children list's parent form, and tells the list what it
+// saved or deleted. In a children list's add slot, a new document gets the
+// parent. In conflict, with no conflictLink and no conflict slot, the
+// banner opens CromConflictResolver in a dialog.
+//
+// Inside another form (a children list's rows and add slot), it is drawn as
+// a group, not a form element, as HTML has no forms in forms: Save saves it
+// alone, and Enter in one of its text boxes saves it, not the outer form.
 
-import { computed, provide, ref, useId, useTemplateRef, watch } from "vue";
+import { computed, inject, nextTick, onScopeDispose, provide, ref, useId, useTemplateRef, watch } from "vue";
 import type { StoredDocument } from "@cromdb/client";
 import { valueAt } from "@cromdb/vue/internal";
 import CromActionBar from "./CromActionBar.vue";
 import CromConfirmDialog from "./CromConfirmDialog.vue";
 import CromFormBanner from "./CromFormBanner.vue";
+import CromResolverDialog from "./CromResolverDialog.vue";
 import { FORM_KEY, type BannerActions, type BannerState, type FormContext, type FormMode } from "./context.js";
 import { plainText } from "./format.js";
 import { useFormDocument, type AccessRule } from "./form.js";
+import { useListSlot } from "./list.js";
 import type { TextsProp } from "./texts.js";
 
 type Content = Record<string, unknown>;
@@ -41,6 +54,8 @@ const props = withDefaults(
     initial?: () => Content;
     /** Draw the buttons (CromActionBar) at the end. */
     actionBar?: boolean;
+    /** Show who made and who last saved the document, under the fields in read mode (a list's rows may not want it). */
+    meta?: boolean;
     /** Offer Delete, to a person who may delete the document. */
     allowDelete?: boolean;
     /**
@@ -72,7 +87,7 @@ const props = withDefaults(
     /** Texts for this form only, by key. */
     texts?: TextsProp;
   }>(),
-  { id: null, mode: undefined, thing: "document", title: undefined, actionBar: true, afterSave: "read", parentGone: "ask", conflictLink: undefined, access: undefined, checkEvery: 60, checkOnFocus: true },
+  { id: null, mode: undefined, thing: "document", title: undefined, actionBar: true, meta: true, afterSave: "read", parentGone: "ask", conflictLink: undefined, access: undefined, checkEvery: 60, checkOnFocus: true },
 );
 
 const emit = defineEmits<{
@@ -95,10 +110,22 @@ const slots = defineSlots<{
   meta?(props: { document: StoredDocument }): unknown;
 }>();
 
+/** Inside another CromForm or CromFormGroup. */
+const nested = inject(FORM_KEY, null) !== null;
 const headingId = useId();
 const dialog = useTemplateRef<InstanceType<typeof CromConfirmDialog>>("dialog");
+const resolverDialog = useTemplateRef<InstanceType<typeof CromResolverDialog>>("resolverDialog");
+/** The resolver's dialog is made the first time it is needed (a list's rows would each have one). */
+const resolverWanted = ref(false);
 
-const chosenMode = ref<FormMode>(props.mode ?? (props.id === null ? "edit" : "read"));
+// A list's row or add slot around the form (none past the next form in).
+const listSlot = useListSlot();
+const rowDocument = listSlot?.document;
+/** The form is for its row's document: the list has it. */
+const inRow = rowDocument !== undefined && props.id !== null && rowDocument().id === props.id;
+const listMode = () => (props.mode === undefined ? listSlot?.mode?.() : undefined);
+
+const chosenMode = ref<FormMode>(props.mode ?? listMode() ?? (props.id === null ? "edit" : "read"));
 function setMode(mode: FormMode): void {
   if (chosenMode.value === mode) return;
   chosenMode.value = mode;
@@ -110,16 +137,22 @@ watch(
     if (mode !== undefined) setMode(mode);
   },
 );
+// A children list's rows follow the parent form's mode.
+watch(listMode, (mode) => {
+  if (mode !== undefined) setMode(mode);
+});
+const parentId = props.parentId ?? (props.id === null ? (listSlot?.parentId?.() ?? undefined) : undefined);
 
 const doc = useFormDocument({
   db: () => props.db,
   id: () => props.id,
   thing: () => props.thing,
   texts: () => props.texts,
-  parentId: props.parentId,
+  parentId,
   initial: props.initial,
-  checkEvery: props.checkEvery,
-  checkOnFocus: props.checkOnFocus,
+  checkEvery: inRow ? false : props.checkEvery,
+  checkOnFocus: inRow ? false : props.checkOnFocus,
+  ...(inRow ? { document: () => (rowDocument?.().id === props.id ? rowDocument() : null) } : {}),
   allowDelete: () => props.allowDelete,
   afterSave: () => props.afterSave,
   parentGone: () => props.parentGone,
@@ -129,10 +162,21 @@ const doc = useFormDocument({
   chosenMode,
   setMode,
   ask: async (question) => (await dialog.value?.ask(question)) ?? false,
-  onChangeSaved: (document) => emit("saved", document),
+  onChangeSaved: (document) => {
+    listSlot?.saved(document);
+    emit("saved", document);
+  },
   controls: () => ({ save, cancel }),
 });
 const { mode, content, shownDocument, dirty, saving } = doc;
+if (inRow && listSlot?.holdsWork !== undefined) onScopeDispose(listSlot.holdsWork(() => doc.unsavedWork.value));
+// Another version loaded in the row (a refused save, someone saving first): the list takes it, so its groups and order follow.
+if (inRow && listSlot?.seen !== undefined) {
+  const seen = listSlot.seen;
+  watch(shownDocument, (shown) => {
+    if (shown !== null && shown.id === props.id) seen(shown);
+  });
+}
 
 const heading = computed(() => {
   const title = props.title;
@@ -150,6 +194,7 @@ async function save(): Promise<boolean> {
   const done = await doc.saveDocument();
   if (done === null || done.result !== true || done.document === null) return false;
   if (!(wasNew && props.afterSave === "reset")) setMode(props.afterSave === "stay" ? "edit" : "read");
+  listSlot?.saved(done.document);
   emit("saved", done.document);
   return true;
 }
@@ -164,7 +209,9 @@ async function cancel(): Promise<boolean> {
 }
 
 async function remove(): Promise<boolean> {
+  const id = doc.banner.currentId.value;
   if (!(await doc.remove())) return false;
+  if (id !== null) listSlot?.deleted(id);
   emit("deleted");
   return true;
 }
@@ -174,18 +221,39 @@ async function saveAsNew(onItsOwn = false): Promise<boolean> {
   const created = await doc.saveAsNew(onItsOwn);
   if (created === null) return false;
   setMode(props.afterSave === "stay" ? "edit" : "read");
+  listSlot?.saved(created);
   emit("saved", created);
   return true;
+}
+
+/** Opens the resolver for the document's conflict; once it is resolved, the document is read again. */
+async function resolveConflict(): Promise<void> {
+  const id = doc.banner.currentId.value;
+  if (id === null) return;
+  resolverWanted.value = true;
+  await nextTick();
+  if (resolverDialog.value !== null && (await resolverDialog.value.open(props.db, id, props.thing))) await doc.reload();
 }
 
 const actions: BannerActions = {
   ...doc.banner.actions,
   saveAsNew: () => saveAsNew(false),
   saveAsNewOnItsOwn: () => saveAsNew(true),
+  resolveConflict: () => void resolveConflict(),
 };
 
 const bannerView = { ...doc.banner, actions };
-const context: FormContext = { ...doc.context, remove };
+const fieldNote = inRow ? listSlot?.note : undefined;
+const context: FormContext = { ...doc.context, remove, nested, ...(fieldNote === undefined ? {} : { fieldNote }) };
+
+/** Enter in a text box of a form inside another: saves this form, never the outer one. */
+function enterInNested(event: KeyboardEvent): void {
+  const target = event.target;
+  if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || !(target instanceof HTMLInputElement)) return;
+  if (["button", "submit", "reset", "checkbox", "radio", "file", "image", "color", "range"].includes(target.type)) return;
+  event.preventDefault();
+  void save();
+}
 provide(FORM_KEY, context);
 
 defineExpose({
@@ -207,12 +275,15 @@ defineExpose({
 </script>
 
 <template>
-  <form
+  <component
+    :is="nested ? 'div' : 'form'"
     :class="['crom-form', `crom-form--${mode}`]"
+    :role="nested ? 'group' : undefined"
     :aria-labelledby="heading === null ? undefined : headingId"
     :aria-busy="saving"
-    novalidate
+    :novalidate="nested ? undefined : true"
     @submit.prevent="save()"
+    @keydown="nested ? enterInNested($event) : undefined"
   >
     <h2 v-if="heading !== null" :id="headingId" class="crom-form__title">{{ heading }}</h2>
     <slot
@@ -232,7 +303,7 @@ defineExpose({
     <div v-if="content !== null" class="crom-form__fields">
       <slot />
     </div>
-    <template v-if="mode === 'read' && shownDocument !== null && content !== null">
+    <template v-if="meta && mode === 'read' && shownDocument !== null && content !== null">
       <slot name="meta" :document="shownDocument">
         <p class="crom-form__meta">{{ doc.meta.value }}</p>
       </slot>
@@ -241,5 +312,6 @@ defineExpose({
       <CromActionBar v-if="actionBar && content !== null" />
     </slot>
     <CromConfirmDialog ref="dialog" :texts="props.texts" />
-  </form>
+    <CromResolverDialog v-if="resolverWanted" ref="resolverDialog" :texts="props.texts" />
+  </component>
 </template>

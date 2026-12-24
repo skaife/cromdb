@@ -33,6 +33,12 @@ const HOOKS = new Set([
   "crom-form--group",
   "crom-session-bar__person",
   "crom-session-bar__checking",
+  "crom-list--children",
+  "crom-table__row--conflict",
+  "crom-table__sort-mark",
+  "crom-resolver__row",
+  "crom-list__group-header",
+  "crom-list__title",
 ]);
 
 describe("the styles", () => {
@@ -66,14 +72,92 @@ describe("the styles", () => {
     expect(unstyled).toEqual([]);
   });
 
-  it("are given every variable they use by the Clean theme, light and dark", () => {
-    const usedVariables = new Set([...base.matchAll(/var\((--crom-[a-z0-9-]+)\)/g)].map((match) => match[1]));
-    const theme = read(join(STYLES, "themes", "clean.css"));
-    const [light, dark] = theme.split("@media (prefers-color-scheme: dark)");
-    const set = (block: string | undefined) => new Set([...(block ?? "").matchAll(/(--crom-[a-z0-9-]+)\s*:/g)].map((match) => match[1]));
-    const lightSet = set(light);
-    const darkSet = set(dark);
-    expect([...usedVariables].filter((name) => !lightSet.has(name))).toEqual([]);
-    expect([...lightSet].filter((name) => name?.startsWith("--crom-color-") === true && !darkSet.has(name))).toEqual([]);
+  const THEMES = readdirSync(join(STYLES, "themes")).filter((name) => name.endsWith(".css"));
+  const starter = read(join(STYLES, "starter-page.css"));
+  const usedVariables = new Set([...`${base}${starter}`.matchAll(/var\((--crom-[a-z0-9-]+)\)/g)].map((match) => match[1] as string));
+  /** A theme's variables: light (outside the dark block) and dark, by name. */
+  function themeValues(file: string): { light: Map<string, string>; dark: Map<string, string> } {
+    const [light, dark] = read(join(STYLES, "themes", file)).split("@media (prefers-color-scheme: dark)");
+    const values = (block: string | undefined) => new Map([...(block ?? "").matchAll(/(--crom-[a-z0-9-]+)\s*:\s*([^;]+);/g)].map((match) => [match[1] as string, (match[2] as string).trim()]));
+    return { light: values(light), dark: values(dark) };
+  }
+
+  it("are the Clean, Compact and High contrast themes", () => {
+    expect(THEMES.sort()).toEqual(["clean.css", "compact.css", "high-contrast.css"]);
+  });
+
+  it.each(THEMES)("are given every variable they use by %s, light, and every color dark too", (file) => {
+    const { light, dark } = themeValues(file);
+    expect([...usedVariables].filter((name) => !light.has(name))).toEqual([]);
+    expect([...light.keys()].filter((name) => !usedVariables.has(name))).toEqual([]);
+    expect([...light.keys()].filter((name) => name.startsWith("--crom-color-") && !dark.has(name))).toEqual([]);
+    expect([...dark.keys()].filter((name) => !name.startsWith("--crom-color-"))).toEqual([]);
+  });
+
+  it("set the same variables in every theme", () => {
+    const names = THEMES.map((file) => [...themeValues(file).light.keys()].sort());
+    for (const list of names) expect(list).toEqual(names[0]);
+  });
+
+  it("make Compact's controls 32 px high, with Clean's colors", () => {
+    const clean = themeValues("clean.css");
+    const compact = themeValues("compact.css");
+    expect(compact.light.get("--crom-control-height")).toBe("32px");
+    for (const scheme of ["light", "dark"] as const) {
+      for (const [name, value] of clean[scheme]) if (name.startsWith("--crom-color-")) expect(compact[scheme].get(name), `${scheme} ${name}`).toBe(value);
+    }
+  });
+
+  /** WCAG's contrast ratio of two #rrggbb colors. */
+  function contrast(a: string, b: string): number {
+    const luminance = (hex: string) => {
+      const [r, g, bl] = [1, 3, 5].map((at) => {
+        const channel = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+        return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      }) as [number, number, number];
+      return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+    };
+    const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m) as [number, number];
+    return (x + 0.05) / (y + 0.05);
+  }
+
+  it("give High contrast text 7:1 or more against what it is on, light and dark", () => {
+    const pairs = [
+      ["text", "page"],
+      ["text", "surface"],
+      ["text", "input"],
+      ["text", "hover"],
+      ["text-muted", "surface"],
+      ["text-muted", "page"],
+      ["accent", "surface"],
+      ["accent-hover", "surface"],
+      ["on-accent", "accent"],
+      ["on-accent", "accent-hover"],
+      ["warning-text", "warning-bg"],
+      ["danger-text", "danger-bg"],
+      ["on-danger", "danger-text"],
+      ["info-text", "info-bg"],
+      ["disabled-text", "disabled-bg"],
+      ["text", "info-bg"],
+      ["text", "warning-bg"],
+    ];
+    const { light, dark } = themeValues("high-contrast.css");
+    for (const [scheme, values] of [["light", light], ["dark", new Map([...light, ...dark])]] as const) {
+      for (const [front, back] of pairs) {
+        const a = values.get(`--crom-color-${front}`) ?? "";
+        const b = values.get(`--crom-color-${back}`) ?? "";
+        expect(contrast(a, b), `${scheme}: ${front} on ${back} (${a} on ${b})`).toBeGreaterThanOrEqual(7);
+      }
+      // Every control has a border: the quiet ones too.
+      expect(values.get("--crom-color-quiet-border"), scheme).toBe("currentColor");
+      expect(contrast(values.get("--crom-color-input-border") ?? "", values.get("--crom-color-surface") ?? ""), scheme).toBeGreaterThanOrEqual(7);
+    }
+  });
+
+  it("leave the page alone in base.css and the themes: only starter-page.css styles its elements, at no weight", () => {
+    for (const selector of starter.matchAll(/(^|\})\s*([^{}@]+)\{/g)) {
+      // Commas inside :where() don't part selectors.
+      for (const part of (selector[2] ?? "").split(/,(?![^(]*\))/)) if (part.trim() !== "") expect(part.trim(), part).toMatch(/^:where\(/);
+    }
   });
 });

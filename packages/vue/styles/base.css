@@ -271,6 +271,7 @@ textarea.crom-field__control {
 }
 
 .crom-tag__remove {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -281,7 +282,7 @@ textarea.crom-field__control {
   font-weight: 700;
   color: inherit;
   background: none;
-  border: 0;
+  border: 1px solid var(--crom-color-quiet-border);
   border-radius: 999px;
   cursor: pointer;
 }
@@ -380,7 +381,7 @@ textarea.crom-field__control {
 .crom-button:disabled:hover {
   color: var(--crom-color-disabled-text);
   background: var(--crom-color-disabled-bg);
-  border-color: var(--crom-color-disabled-bg);
+  border-color: var(--crom-color-disabled-border);
   cursor: default;
 }
 
@@ -397,7 +398,7 @@ textarea.crom-field__control {
   font-weight: 600;
   color: var(--crom-color-accent);
   background: none;
-  border: 0;
+  border: 1px solid var(--crom-color-quiet-border);
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
@@ -576,6 +577,382 @@ textarea.crom-field__control {
   display: flex;
   flex-wrap: wrap;
   gap: var(--crom-space-3);
+}
+
+/* The resolver in a dialog: as wide as the window allows. */
+.crom-dialog--wide {
+  max-inline-size: min(60rem, calc(100vi - 2rem));
+  max-block-size: calc(100vb - 2rem);
+}
+
+.crom-dialog--wide .crom-dialog__actions {
+  margin-block-start: var(--crom-space-5);
+}
+
+/* Lists */
+
+.crom-list {
+  box-sizing: border-box;
+  color-scheme: var(--crom-color-scheme);
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-4);
+  min-inline-size: 0;
+  font-family: var(--crom-font-family);
+  font-size: var(--crom-font-size);
+  line-height: var(--crom-line-height);
+  color: var(--crom-color-text);
+}
+
+.crom-list__note {
+  margin: 0;
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-text-muted);
+}
+
+.crom-list__note--parent {
+  padding-block: var(--crom-space-3);
+  padding-inline: var(--crom-space-4);
+  color: var(--crom-color-info-text);
+  background: var(--crom-color-info-bg);
+  border: 1px solid var(--crom-color-info-border);
+  border-radius: var(--crom-radius);
+}
+
+.crom-list__groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-5);
+}
+
+.crom-list__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-2);
+}
+
+.crom-list__group-title {
+  margin: 0;
+  font-size: var(--crom-font-size);
+  font-weight: 700;
+}
+
+.crom-list__items {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--crom-color-surface);
+  border: 1px solid var(--crom-color-border);
+  border-radius: var(--crom-radius-large);
+}
+
+.crom-list__row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-2);
+  min-inline-size: 0;
+  padding-block: var(--crom-space-3);
+  padding-inline: var(--crom-space-4);
+  overflow-wrap: anywhere;
+}
+
+.crom-list__row + .crom-list__row {
+  border-block-start: 1px solid var(--crom-color-divider);
+}
+
+/* A form in a row: the row draws the box. */
+.crom-list__row > .crom-form {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.crom-list__row--kept {
+  background: var(--crom-color-warning-bg);
+}
+
+.crom-list__kept {
+  margin: 0;
+  font-size: var(--crom-font-size-small);
+  font-weight: 600;
+  color: var(--crom-color-warning-text);
+}
+
+.crom-list__pages,
+.crom-list__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--crom-space-3);
+}
+
+.crom-list__page,
+.crom-list__refreshed {
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-text-muted);
+}
+
+.crom-list__add {
+  min-inline-size: 0;
+}
+
+/* Tables */
+
+.crom-table {
+  box-sizing: border-box;
+  color-scheme: var(--crom-color-scheme);
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-3);
+  min-inline-size: 0;
+  font-family: var(--crom-font-family);
+  font-size: var(--crom-font-size);
+  line-height: var(--crom-line-height);
+  color: var(--crom-color-text);
+}
+
+.crom-table__selected {
+  margin: 0;
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-text-muted);
+}
+
+/* Wider than the page: the table scrolls, not the page. */
+.crom-table__scroll,
+.crom-resolver__scroll {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  background: var(--crom-color-surface);
+  border: 1px solid var(--crom-color-border);
+  border-radius: var(--crom-radius-large);
+}
+
+.crom-table__scroll:focus-visible,
+.crom-resolver__scroll:focus-visible,
+.crom-table__sort:focus-visible,
+.crom-resolver__editor-title:focus-visible {
+  outline: 2px solid var(--crom-color-focus);
+  outline-offset: 2px;
+}
+
+.crom-resolver__editor-title:focus {
+  outline: none;
+}
+
+.crom-table__table,
+.crom-resolver__table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+
+.crom-table__caption {
+  padding-block: var(--crom-space-3);
+  padding-inline: var(--crom-space-4);
+  font-weight: 700;
+  text-align: start;
+}
+
+.crom-table__table th,
+.crom-table__table td,
+.crom-resolver__table th,
+.crom-resolver__table td {
+  padding-block: var(--crom-space-2);
+  padding-inline: var(--crom-space-3);
+  text-align: start;
+  vertical-align: top;
+  border-block-start: 1px solid var(--crom-color-divider);
+}
+
+.crom-table__table thead th,
+.crom-resolver__table thead th {
+  font-size: var(--crom-font-size-small);
+  font-weight: var(--crom-label-weight);
+  color: var(--crom-color-text-muted);
+  white-space: nowrap;
+  vertical-align: middle;
+  border-block-start: 0;
+}
+
+.crom-table__table tbody th,
+.crom-table__cell {
+  font-weight: normal;
+  overflow-wrap: anywhere;
+}
+
+.crom-table__check {
+  inline-size: 1%;
+  vertical-align: middle;
+}
+
+.crom-table__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--crom-space-1);
+  min-block-size: var(--crom-control-height-small);
+  padding-block: 0;
+  padding-inline: var(--crom-space-1);
+  margin-inline: calc(var(--crom-space-1) * -1);
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--crom-color-quiet-border);
+  border-radius: var(--crom-radius);
+  cursor: pointer;
+}
+
+.crom-table__sort:hover {
+  color: var(--crom-color-text);
+  background: var(--crom-color-hover);
+}
+
+.crom-table__sort-mark {
+  font-size: 0.8em;
+}
+
+.crom-table__row--selected {
+  background: var(--crom-color-info-bg);
+}
+
+.crom-table__empty {
+  color: var(--crom-color-text-muted);
+}
+
+/* In conflict: an icon and the words, not color alone. */
+.crom-table__conflict {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--crom-space-1);
+  margin-inline-start: var(--crom-space-2);
+  padding-inline: var(--crom-space-2);
+  font-size: var(--crom-font-size-small);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--crom-color-warning-text);
+  background: var(--crom-color-warning-bg);
+  border: 1px solid var(--crom-color-warning-border);
+  border-radius: 999px;
+}
+
+.crom-table__conflict-icon {
+  flex: none;
+}
+
+/* The conflict resolver */
+
+.crom-resolver {
+  box-sizing: border-box;
+  color-scheme: var(--crom-color-scheme);
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-4);
+  min-inline-size: 0;
+  font-family: var(--crom-font-family);
+  font-size: var(--crom-font-size);
+  line-height: var(--crom-line-height);
+  color: var(--crom-color-text);
+}
+
+.crom-resolver__title {
+  margin: 0;
+  font-size: var(--crom-font-size-title);
+  line-height: 1.25;
+}
+
+.crom-resolver__intro,
+.crom-resolver__note {
+  margin: 0;
+}
+
+.crom-resolver__note {
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-text-muted);
+}
+
+.crom-resolver__table tbody th {
+  font-weight: var(--crom-label-weight);
+}
+
+.crom-resolver__row--envelope th,
+.crom-resolver__row--envelope td {
+  font-size: var(--crom-font-size-small);
+}
+
+.crom-resolver__row--differs {
+  background: var(--crom-color-warning-bg);
+}
+
+/* Differs: in words beside the field's name, not color alone. */
+.crom-resolver__differs {
+  display: inline-block;
+  margin-inline-start: var(--crom-space-2);
+  padding-inline: var(--crom-space-2);
+  font-size: var(--crom-font-size-small);
+  font-weight: 600;
+  color: var(--crom-color-warning-text);
+  border: 1px solid var(--crom-color-warning-border);
+  border-radius: 999px;
+}
+
+.crom-resolver__field {
+  font-family: var(--crom-font-family-mono);
+  overflow-wrap: anywhere;
+}
+
+.crom-resolver__table td {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+/* A choice's button is never broken mid-word: the table scrolls instead. */
+.crom-resolver__table tfoot td,
+.crom-resolver__table .crom-button {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.crom-resolver__value--muted {
+  color: var(--crom-color-text-muted);
+}
+
+.crom-resolver__value--json {
+  font-family: var(--crom-font-family-mono);
+  font-size: var(--crom-font-size-small);
+}
+
+.crom-resolver__person {
+  white-space: normal;
+}
+
+.crom-resolver__stale {
+  margin: 0;
+  padding-block: var(--crom-space-3);
+  padding-inline: var(--crom-space-4);
+  color: var(--crom-color-warning-text);
+  background: var(--crom-color-warning-bg);
+  border: 1px solid var(--crom-color-warning-border);
+  border-radius: var(--crom-radius);
+}
+
+.crom-resolver__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--crom-space-3);
+}
+
+.crom-resolver__editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-field-gap);
+  padding-block-start: var(--crom-space-4);
+  border-block-start: 1px solid var(--crom-color-divider);
+}
+
+.crom-resolver__editor-title {
+  margin: 0;
+  font-size: var(--crom-font-size);
+  font-weight: 700;
 }
 
 /* Text for screen readers only */
