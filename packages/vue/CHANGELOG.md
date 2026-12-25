@@ -3,6 +3,40 @@
 `@cromdb/vue`, Vue 3 composables on `@cromdb/client`. While it is 0.x, a
 release may change the API; this file says what changed.
 
+## 0.2.1 (2026-12-25)
+
+Fixes to the components.
+
+- A row of `CromList` or `CromTable` now shows a conflict that arrives, or
+  ends, at the version already shown, and a change in what the person may
+  do, when the list is read again. Before, a row's form kept what it had
+  until the document's version changed. Unsaved work and a save on its way
+  are left as they are. `useDocument`'s `document` option takes them the
+  same way.
+- `CromConflictResolver` offers only what the person may do: Keep for a
+  version whose writers include the person, new content starting from
+  those versions, and Delete for a person who may delete the document.
+  Someone who may not change the document sees the versions with a note
+  saying who can resolve it, under the title "This task is in conflict"
+  (`form.conflict.title`) in place of Resolve the conflict, and the form's
+  banner says See the versions. The resolver's dialog is named by its
+  title.
+- On a narrow screen (under 30rem), `CromConflictResolver` shows the
+  versions one under the other, each with its fields, the ones that differ
+  marked, and its own Keep button, in place of a table that scrolls
+  sideways. Its introduction says "shown below" in place of "side by side
+  below", which fits both.
+- When the server can't be reached, the components say "The server can't
+  be reached. Check the connection and try again." in place of the
+  browser's words. A change or deletion refused for access (403) says "You
+  may not change this task." (or delete) in place of the server's message,
+  which names IDs. A field that saves on change says the same. The
+  composables' `error` still holds the error itself.
+- New texts, for translations: `form.conflict.see`,
+  `resolver.introReadOnly`, `resolver.readOnly`, `resolver.keepNotWriter`,
+  `resolver.versionsStacked`, `error.unreachable`, `error.notAllowed` and
+  `error.notAllowedDelete`.
+
 ## 0.2.0 (2026-12-24)
 
 Components, in `@cromdb/vue/components`, and some additions and fixes to

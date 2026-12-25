@@ -1,6 +1,6 @@
 {
   "name": "@cromdb/vue",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Vue 3 composables for apps that use a CromDB Server: live, component-bound state on @cromdb/client.",
   "license": "MIT",
   "author": "Scott Skaife <crom@skaife.org>",
