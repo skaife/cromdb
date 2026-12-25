@@ -134,6 +134,73 @@ describe("CromCheckbox", () => {
     await save(root);
     expect(savedContent(fake)).toEqual({ state: "closed" });
   });
+
+  const readOnly = { access: { read: true, update: false, delete: false } };
+
+  it("shows a disabled box in read mode with read-as box, ticked or not, with its label and hint", async () => {
+    const fake = server({ done: true, other: false });
+    const { root } = await show(
+      () =>
+        h(CromForm, { db: "db1", id: "f1", checkEvery: false }, {
+          default: () => [
+            h(CromCheckbox, { name: "/done", label: "Done", hint: "Ticked when bought", readAs: "box" }),
+            h(CromCheckbox, { name: "/other", label: "Other", readAs: "box" }),
+          ],
+        }),
+      { server: fake },
+    );
+    expect(root.querySelector("dt")).toBeNull();
+    const done = control(root, "Done");
+    expect([done.type, done.disabled, done.checked]).toEqual(["checkbox", true, true]);
+    expect(done.getAttribute("aria-describedby")).toBe(find(root, ".crom-field__hint").id);
+    expect(find(root, ".crom-field__hint").textContent).toBe("Ticked when bought");
+    const other = control(root, "Other");
+    expect([other.disabled, other.checked, other.hasAttribute("aria-describedby")]).toEqual([true, false, false]);
+    other.click();
+    await settle();
+    expect(other.checked).toBe(false);
+    expect(puts(fake)).toEqual([]);
+    // Edit mode is the ordinary checkbox.
+    await edit(root);
+    expect(control(root, "Done").disabled).toBe(false);
+  });
+
+  it("says Yes or No by default, also without update access", async () => {
+    const { root } = await show(form(CromCheckbox, { name: "/done", label: "Done", saveOnChange: true }), { server: server({ done: true }, readOnly) });
+    expect(shownValue(root, "Done")).toBe("Yes");
+    expect(root.querySelector("input")).toBeNull();
+  });
+
+  it("ticks the box by true-value and false-value, and shows any other value as text", async () => {
+    const closed = await show(form(CromCheckbox, { name: "/state", label: "Closed", trueValue: "closed", falseValue: "open", readAs: "box" }), { server: server({ state: "closed" }) });
+    expect(control(closed.root, "Closed").checked).toBe(true);
+    unmountShown();
+    const open = await show(form(CromCheckbox, { name: "/state", label: "Closed", trueValue: "closed", falseValue: "open", readAs: "box" }), { server: server({ state: "open" }) });
+    expect([control(open.root, "Closed").checked, control(open.root, "Closed").disabled]).toEqual([false, true]);
+    unmountShown();
+    const neither = await show(form(CromCheckbox, { name: "/state", label: "Closed", trueValue: "closed", falseValue: "open", readAs: "box" }), { server: server({ state: "lost" }) });
+    expect(shownValue(neither.root, "Closed")).toBe("lost");
+    expect(neither.root.querySelector("input")).toBeNull();
+  });
+
+  it("saves on change with update access, and shows the disabled box without it", async () => {
+    const fake = server({ done: false });
+    const live = await show(form(CromCheckbox, { name: "/done", label: "Done", saveOnChange: true, readAs: "box" }), { server: fake });
+    const box = control(live.root, "Done");
+    expect(box.disabled).toBe(false);
+    box.click();
+    await settle();
+    expect(savedContent(fake)).toEqual({ done: true });
+    unmountShown();
+    const refused = server({ done: false }, readOnly);
+    const shown = await show(form(CromCheckbox, { name: "/done", label: "Done", saveOnChange: true, readAs: "box" }), { server: refused });
+    const disabled = control(shown.root, "Done");
+    expect([disabled.disabled, disabled.checked]).toEqual([true, false]);
+    disabled.click();
+    await settle();
+    expect(puts(refused)).toEqual([]);
+    expect(hasButton(shown.root, "Edit")).toBe(false);
+  });
 });
 
 describe("CromRadioGroup", () => {
@@ -236,6 +303,39 @@ describe("CromCheckboxGroup, CromMultiSelect and CromTagInput", () => {
     for (const box of root.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked")) box.click();
     await save(root);
     expect(savedContent(fake, 1)).toEqual({ items: [] });
+  });
+
+  it("show a checkbox group's choices as disabled boxes in read mode with read-as box, a value the options don't hold as one more", async () => {
+    const fake = server({ items: ["Eggs", "Jam"] });
+    const { root } = await show(form(CromCheckboxGroup, { name: "/items", label: "Items", options: ITEMS, hint: "What we need", readAs: "box" }), { server: fake });
+    expect(root.querySelector("dt")).toBeNull();
+    const fieldset = find(root, "fieldset");
+    expect(find(fieldset, "legend").textContent?.trim()).toBe("Items");
+    expect(fieldset.getAttribute("aria-describedby")).toBe(find(root, ".crom-field__hint").id);
+    const boxes = ["Milk", "Bread", "Eggs", "Jam"].map((label) => control(root, label));
+    expect(boxes.map((box) => box.checked)).toEqual([false, false, true, true]);
+    expect(boxes.every((box) => box.disabled)).toBe(true);
+    boxes[0]?.click();
+    await settle();
+    expect(boxes[0]?.checked).toBe(false);
+    expect(puts(fake)).toEqual([]);
+    // Edit mode: the live boxes.
+    await edit(root);
+    expect(control(root, "Milk").disabled).toBe(false);
+  });
+
+  it("list a checkbox group's labels in read mode by default, and show empty boxes for none with read-as box", async () => {
+    const text = await show(form(CromCheckboxGroup, { name: "/items", label: "Items", options: ITEMS }), { server: server({ items: ["Eggs"] }) });
+    expect(shownValue(text.root, "Items")).toBe("Eggs");
+    expect(text.root.querySelector("input")).toBeNull();
+    unmountShown();
+    const none = await show(form(CromCheckboxGroup, { name: "/items", label: "Items", options: ITEMS, readAs: "box" }), { server: server({ items: [] }) });
+    const boxes = [...none.root.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    expect(boxes.map((box) => [box.checked, box.disabled])).toEqual([
+      [false, true],
+      [false, true],
+      [false, true],
+    ]);
   });
 
   it("move through a multi-select with the keyboard, and store in the options' order", async () => {

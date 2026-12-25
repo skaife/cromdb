@@ -235,6 +235,69 @@ test("phone width, dark, and right to left", async ({ browser }, info) => {
   await rtl.context.close();
 });
 
+/** Contrast between two colors given as rgb() or rgba() (alpha ignored). */
+function contrast(one: string, two: string): number {
+  const luminance = (color: string) => {
+    const [r = 0, g = 0, b = 0] = (color.match(/[\d.]+/g) ?? []).map(Number);
+    const channel = (value: number) => {
+      const c = value / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+  };
+  const [light, dark] = [luminance(one), luminance(two)].sort((a, b) => b - a) as [number, number];
+  return (light + 0.05) / (dark + 0.05);
+}
+
+for (const theme of ["clean", "compact", "high-contrast"] as const) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`a checkbox and a checkbox group read as boxes, in the ${theme} theme, ${colorScheme}: disabled, and ticked plain to see`, async ({ browser }, info) => {
+      const { context, page, problems } = await ada(browser, { colorScheme });
+      const { path } = await jobIn(page, info, { ...JOB, ordered: true, delivered: false, rooms: ["Porch", "Shed"] });
+      await page.goto(`${path}&boxes&theme=${theme}`);
+      const ordered = page.getByRole("checkbox", { name: "Ordered" });
+      const delivered = page.getByRole("checkbox", { name: "Delivered" });
+      await expect(ordered).toBeChecked();
+      await expect(ordered).toBeDisabled();
+      await expect(ordered).toHaveAccessibleDescription("From the hardware store");
+      await expect(delivered).not.toBeChecked();
+      await expect(delivered).toBeDisabled();
+      // The group: every choice a disabled box, Shed (not an option) one more.
+      const rooms = page.getByRole("group", { name: "Rooms" });
+      await expect(rooms).toHaveAccessibleDescription("Where the paint goes");
+      for (const [room, ticked] of [["Hall", false], ["Kitchen", false], ["Porch", true], ["Shed", true]] as const) {
+        const box = rooms.getByRole("checkbox", { name: room });
+        await expect(box).toBeDisabled();
+        if (ticked) await expect(box).toBeChecked();
+        else await expect(box).not.toBeChecked();
+      }
+      // Paid and Days keep the default: words.
+      await expect(field(page, "Paid")).toHaveText("No");
+      await expect(field(page, "Days")).toHaveText("Sat, Sun");
+      const look = await page.evaluate(() => {
+        const style = (label: string) => {
+          const box = document.querySelector(`[data-crom-field="/${label}"] input`) as HTMLInputElement;
+          return getComputedStyle(box);
+        };
+        const surface = getComputedStyle(document.querySelector(".crom-form") as Element).backgroundColor;
+        return { ticked: style("ordered").backgroundColor, empty: style("delivered").backgroundColor, border: style("delivered").borderTopColor, surface };
+      });
+      // The ticked box is filled dark, the empty one quietly (not the form's
+      // own color, so it doesn't look like a box to click); the ticked fill
+      // and the border are each told from the form, and the border from the
+      // quiet fill, at 3:1 or more.
+      expect(look.ticked).not.toBe(look.empty);
+      expect(look.empty).not.toBe(look.surface);
+      expect(contrast(look.ticked, look.empty)).toBeGreaterThanOrEqual(3);
+      expect(contrast(look.ticked, look.surface)).toBeGreaterThanOrEqual(3);
+      expect(contrast(look.border, look.surface)).toBeGreaterThanOrEqual(3);
+      expect(contrast(look.border, look.empty)).toBeGreaterThanOrEqual(3);
+      await checkScreen(page, info, `checkbox-box-${theme}-${colorScheme}`, problems);
+      await context.close();
+    });
+  }
+}
+
 test("fields that save at once: Done, Status with the Progress made from it, and the assignee who may then change the task", async ({ browser }, info) => {
   const adaPage = await ada(browser);
   const { db, id, path } = await taskIn(adaPage.page, info);

@@ -106,25 +106,31 @@ textarea.crom-field__control {
   margin-block-end: var(--crom-space-2);
 }
 
-/* A checkbox on its own: the box, then its label beside it. */
-.crom-field--checkbox.crom-field--edit {
+/* A checkbox on its own: the box, then its label beside it. In read mode
+   with read-as "box" too, the box drawn by the theme's colors rather than
+   the browser's grey, so ticked stays plain to see from not ticked. */
+.crom-field--checkbox:is(.crom-field--edit, .crom-field--box) {
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: center;
   column-gap: var(--crom-space-3);
 }
 
-.crom-field--checkbox.crom-field--edit > .crom-field__check {
+.crom-field--checkbox:is(.crom-field--edit, .crom-field--box) > .crom-field__check {
   grid-row: 1;
   grid-column: 1;
 }
 
-.crom-field--checkbox.crom-field--edit > .crom-field__label {
+.crom-field--checkbox:is(.crom-field--edit, .crom-field--box) > .crom-field__label {
   grid-row: 1;
   grid-column: 2;
   font-size: var(--crom-font-size);
   font-weight: normal;
   color: var(--crom-color-text);
+}
+
+.crom-field--checkbox:is(.crom-field--edit, .crom-field--box) > :not(.crom-field__check, .crom-field__label) {
+  grid-column: 2;
 }
 
 .crom-field--checkbox.crom-field--edit > :not(.crom-field__check, .crom-field__label) {
@@ -136,6 +142,43 @@ textarea.crom-field__control {
   block-size: 20px;
   margin: 0;
   accent-color: var(--crom-color-accent);
+}
+
+/* Not ticked: a quiet fill, so it doesn't look like a box to click. */
+.crom-field__check--read {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  box-sizing: border-box;
+  border: 2px solid var(--crom-color-text-muted);
+  border-radius: var(--crom-radius);
+  background: var(--crom-color-disabled-bg);
+  cursor: default;
+}
+
+.crom-field__check--read:checked {
+  background: var(--crom-color-text-muted);
+}
+
+/* The tick: two sides of a box, turned. */
+.crom-field__check--read:checked::before {
+  content: "";
+  inline-size: 5px;
+  block-size: 10px;
+  margin-block-start: -2px;
+  border: solid var(--crom-color-surface);
+  border-width: 0 2.5px 2.5px 0;
+  transform: rotate(45deg);
+}
+
+@media (forced-colors: active) {
+  .crom-field__check--read {
+    appearance: auto;
+  }
+
+  .crom-field__check--read:checked::before {
+    content: none;
+  }
 }
 
 .crom-field__check:focus-visible,

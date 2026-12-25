@@ -1,5 +1,7 @@
 <script setup lang="ts">
-// Every field type, in one form: what the screenshots of S3 show.
+// Every field type, in one form: what the screenshots of S3 show. ?boxes
+// adds two checkboxes and a checkbox group that read mode shows as boxes
+// (read-as box).
 import { CromCheckbox, CromCheckboxGroup, CromComboBox, CromDateField, CromDateTimeField, CromField, CromForm, CromMultiSelect, CromNumberField, CromPersonField, CromRadioGroup, CromSelect, CromTagInput, CromTextArea, CromTextField, CromTimeField } from "@cromdb/vue/components";
 import { useFamily } from "./family.ts";
 
@@ -9,6 +11,7 @@ const stores = ["Corner shop", "Farmers' market", "Garden centre", "Hardware sto
 const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const items = ["Brushes", "Drop cloth", "Masking tape", "Paint", "Primer", "Sandpaper"];
 const progress: Record<string, number> = { Open: 0, "In progress": 0.5, Done: 1 };
+const boxes = new URLSearchParams(location.search).has("boxes");
 const progressOf = (content: Record<string, unknown>) => progress[String(content["status"])] ?? null;
 </script>
 
@@ -36,6 +39,11 @@ const progressOf = (content: Record<string, unknown>) => progress[String(content
     <CromPersonField name="/assignee" label="Assignee" :options="family" />
     <CromPersonField name="/helpers" label="Helpers" :options="family" multiple />
     <CromCheckbox name="/paid" label="Paid" />
+    <template v-if="boxes">
+      <CromCheckbox name="/ordered" label="Ordered" hint="From the hardware store" read-as="box" />
+      <CromCheckbox name="/delivered" label="Delivered" read-as="box" />
+      <CromCheckboxGroup name="/rooms" label="Rooms" :options="['Hall', 'Kitchen', 'Porch']" hint="Where the paint goes" read-as="box" />
+    </template>
     <CromField type="textarea" name="/notes" label="Notes" />
   </CromForm>
 </template>
