@@ -58,6 +58,20 @@ with tarballs packed from the repository's build, the files a release
 would publish. It changes neither `package.json` nor the lockfile.
 Without it, the app gets the versions its lockfile names from npm.
 
+### A built copy, served on its own
+
+`npm run build` writes the app to `dist`. Any web server can serve it, as
+long as every address the app has (`/lists/...`, `/items/...`) gets
+`index.html`. Name the CromDB server in `dist/config.json`:
+
+```json
+{ "server": "https://db.home.example.org" }
+```
+
+The `config.json` the build writes names none, and the app then calls the
+address it is served from. `VITE_CROMDB_SERVER`, when set for the build or
+for `npm run dev`, comes first.
+
 ## Check it
 
 ```sh

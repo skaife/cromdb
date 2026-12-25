@@ -9,10 +9,10 @@ import "@cromdb/vue/components/themes/clean.css";
 import "@cromdb/vue/components/starter-page.css";
 import "./app.css";
 import App from "./App.vue";
+import { serverAddress } from "./config";
 
-// The server's address, when the app isn't served from it (see vite.config.ts).
-const baseUrl = import.meta.env.VITE_CROMDB_SERVER;
+const baseUrl = await serverAddress();
 
 createApp(App)
-  .use(createCromDB(baseUrl === undefined || baseUrl === "" ? {} : { baseUrl }))
+  .use(createCromDB(baseUrl === undefined ? {} : { baseUrl }))
   .mount("#app");

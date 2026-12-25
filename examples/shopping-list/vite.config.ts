@@ -7,6 +7,9 @@
 // - CROMDB_SERVER: vite sends /api and /auth on to that server, so the app
 //   and the API share one address. The browser tests use this, with the
 //   test server's public URL set to the app's address.
+//
+// A built copy served on its own can name its server in config.json
+// instead (see src/config.ts).
 
 import vue from "@vitejs/plugin-vue";
 import { defineConfig, type ProxyOptions } from "vite";
