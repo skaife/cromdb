@@ -209,16 +209,27 @@ describe("CromForm: edit mode", () => {
 
   it("says when a save fails, until the next change", async () => {
     const { root, server } = await show(taskForm({ mode: "edit" }).render, { server: taskServer() });
-    server.interruptions.push({ status: 403, json: { error: { code: "ACCESS_DENIED", message: "You may not change this document." } }, path: "/api/v0/databases/db1/documents/t1" });
+    server.interruptions.push({ status: 403, json: { error: { code: "ACCESS_DENIED", message: "Principal p-1 may not update t1." } }, path: "/api/v0/databases/db1/documents/t1" });
     type(control(root, "Title"), "Paint the fence");
     await settle();
     button(root, "Save").click();
     await settle();
     expect(find(root, "[role=alert] .crom-banner__title").textContent).toBe("Your changes weren't saved");
-    expect(find(root, "[role=alert] .crom-banner__text").textContent).toBe("You may not change this document.");
+    expect(find(root, "[role=alert] .crom-banner__text").textContent).toBe("You may not change this task.");
     type(control(root, "Title"), "Paint the gate");
     await settle();
     expect(root.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("says the server can't be reached when a save gets no answer, without the browser's words, and keeps the changes", async () => {
+    const { root, server } = await show(taskForm({ mode: "edit" }).render, { server: taskServer() });
+    type(control(root, "Title"), "Paint the fence");
+    await settle();
+    server.down = true;
+    button(root, "Save").click();
+    await settle();
+    expect(find(root, "[role=alert] .crom-banner__text").textContent).toBe("The server can't be reached. Check the connection and try again.");
+    expect(control<HTMLInputElement>(root, "Title").value).toBe("Paint the fence");
   });
 
   it("shows the person's own value with Restore when someone else saved first", async () => {

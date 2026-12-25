@@ -140,3 +140,14 @@ export function editorContent(rows: readonly EditorRow[]): { readonly ok: true; 
   }
   return problems.size > 0 ? { ok: false, problems } : { ok: true, content };
 }
+
+/**
+ * Whether an access list admits the person, as the server's databases match
+ * it: "anonymous" admits everyone, "*" everyone signed in, and an ID that
+ * person. personId null: nobody signed in.
+ */
+export function listAdmits(list: readonly string[], personId: string | null): boolean {
+  if (list.includes("anonymous")) return true;
+  if (personId === null) return false;
+  return list.includes("*") || list.includes(personId);
+}

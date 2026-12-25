@@ -200,6 +200,15 @@ describe("CromList: paged", () => {
 });
 
 describe("CromList: all, sorted and grouped", () => {
+  it("says the server can't be reached, without the browser's words", async () => {
+    const server = new FakeServer();
+    server.down = true;
+    const { root } = await show(() => h(CromList, { db: "db1" }), { server });
+    const alert = find(root, "[role=alert]");
+    expect(alert.textContent).toContain("The server can't be reached. Check the connection and try again.");
+    expect(alert.textContent).not.toContain("Failed to fetch");
+  });
+
   it("reads every match, sorts, and groups with counts in the headings, in the groups' order", async () => {
     const server = shoppingServer();
     const { root } = await show(shoppingList({ limit: 2 }), { server });
@@ -260,6 +269,21 @@ describe("CromList: all, sorted and grouped", () => {
     const row = control(root, "Milk").closest(".crom-list__row") as HTMLElement;
     expect(find(row, ".crom-field__note").textContent).toBe("This changed while you were looking at it, so your change wasn't saved. Check it and change it again if you still want to.");
     expect(control<HTMLInputElement>(root, "Milk").checked).toBe(false);
+    expect(server.document("db1", "i0")?.content["got"]).toBe(false);
+  });
+
+  it("says in its row when a tick is refused for access, or gets no answer, never in the server's or the browser's words", async () => {
+    const server = shoppingServer();
+    const { root } = await show(shoppingList(), { server });
+    const note = () => find(control(root, "Milk").closest(".crom-list__row") as HTMLElement, ".crom-field__note").textContent;
+    server.interruptions.push({ status: 403, json: { error: { code: "ACCESS_DENIED", message: "Principal p-1 may not update i0." } }, path: "/api/v0/databases/db1/documents/i0" });
+    control(root, "Milk").click();
+    await settle();
+    expect(note()).toBe("You may not change this item.");
+    server.down = true;
+    control(root, "Milk").click();
+    await settle();
+    expect(note()).toBe("The server can't be reached. Check the connection and try again.");
     expect(server.document("db1", "i0")?.content["got"]).toBe(false);
   });
 
@@ -324,6 +348,36 @@ describe("CromList: all, sorted and grouped", () => {
     expect(rows).toHaveLength(4);
     expect(find(rows[2] as Element, ".crom-banner__title").textContent).toBe("This item was deleted");
     expect(find(rows[2] as Element, ".crom-banner__text").textContent).toBe("It was deleted, or you can no longer read it.");
+  });
+
+  it("shows in its row a conflict that arrives at the version shown, and its end, at the next read; and access lost or gained", async () => {
+    const server = shoppingServer();
+    const { root } = await show(shoppingList(), { server });
+    const refresh = async () => {
+      button(find(root, ".crom-list__footer"), "Refresh").click();
+      await settle();
+    };
+    const rowOf = (name: string) => [...root.querySelectorAll(".crom-list__row")].find((row) => row.textContent?.includes(name)) as HTMLElement;
+    const banner = (name: string) => rowOf(name).querySelector(".crom-banner__title")?.textContent ?? null;
+    expect(banner("Milk")).toBeNull();
+
+    server.conflicts.set("i0", { version: "c1", versionIds: ["i0", "i0-other"] });
+    await refresh();
+    expect(server.document("db1", "i0")?.version).toBe("v1");
+    expect(banner("Milk")).toBe("This item is in conflict");
+
+    server.conflicts.delete("i0");
+    await refresh();
+    expect(banner("Milk")).toBeNull();
+
+    const milk = server.document("db1", "i0") as FakeDocument;
+    milk.access = { read: true, update: false, delete: false };
+    await refresh();
+    expect(rowOf("Milk").querySelector("input[type=checkbox]")).toBeNull();
+    milk.access = { read: true, update: true, delete: true };
+    await refresh();
+    expect(control<HTMLInputElement>(root, "Milk").disabled).toBe(false);
+    expect(gets(server)).toHaveLength(0);
   });
 
   it("reads again only when asked: the footer's Refresh, saying when it was read", async () => {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { h } from "vue";
+import { h, ref } from "vue";
 import type { StoredDocument } from "@cromdb/client";
 import { CromCheckbox, CromForm, CromTable, type TableColumn } from "../../src/components/index.js";
 import { FakeServer, type FakeDocument } from "../fake-server.js";
@@ -135,12 +135,65 @@ describe("CromTable", () => {
     expect(root.querySelectorAll(".crom-table__conflict")).toHaveLength(1);
   });
 
+  it("shows a conflict that arrives at the version shown in a cell's form after refresh(), and its end, and access lost or gained", async () => {
+    const server = tasksServer();
+    const table = ref<{ refresh: () => Promise<void> } | null>(null);
+    const { root } = await show(
+      () =>
+        h(
+          CromTable,
+          { ref: table, db: "db1", columns: COLUMNS, mode: "all", sortBy: "/title", caption: "Tasks" },
+          {
+            "cell-size": ({ document }: { document: Doc }) =>
+              h(CromForm, { db: "db1", id: document.id, thing: "task", actionBar: false, meta: false }, { default: () => [h(CromCheckbox, { name: "/done", label: `Done: ${String(document.content["title"])}`, saveOnChange: true })] }),
+          },
+        ),
+      { server },
+    );
+    const refresh = async () => {
+      await table.value?.refresh();
+      await settle();
+    };
+    const rowOf = (title: string) => [...root.querySelectorAll("tbody tr")].find((row) => row.querySelector("th")?.textContent?.includes(title)) as HTMLElement;
+    const banner = () => rowOf("Fix the gate").querySelector(".crom-banner__title")?.textContent ?? null;
+    expect(banner()).toBeNull();
+
+    server.conflicts.set("t2", { version: "c1", versionIds: ["t2", "t2b"] });
+    await refresh();
+    expect(server.document("db1", "t2")?.version).toBe("v1");
+    expect(banner()).toBe("This task is in conflict");
+    expect(rowOf("Fix the gate").querySelector(".crom-table__conflict")).not.toBeNull();
+
+    server.conflicts.delete("t2");
+    await refresh();
+    expect(banner()).toBeNull();
+    expect(rowOf("Fix the gate").querySelector(".crom-table__conflict")).toBeNull();
+
+    const gate = server.document("db1", "t2") as FakeDocument;
+    gate.access = { read: true, update: false, delete: false };
+    await refresh();
+    expect(rowOf("Fix the gate").querySelector("input[type=checkbox]")).toBeNull();
+    gate.access = { read: true, update: true, delete: true };
+    await refresh();
+    expect(control<HTMLInputElement>(root, "Done: Fix the gate").disabled).toBe(false);
+    expect(server.requests.filter((request) => request.method === "GET" && request.path.includes("/documents/"))).toHaveLength(0);
+  });
+
   it("says when there is nothing, across every column", async () => {
     const { root } = await show(() => h(CromTable, { db: "db1", columns: COLUMNS, selectable: true, label: "Tasks" }));
     const cell = find(root, "tbody td");
     expect(cell.getAttribute("colspan")).toBe("4");
     expect(cell.textContent?.trim()).toBe("There's nothing here yet.");
     expect(checkbox(root, "Select all 0 rows").disabled).toBe(true);
+  });
+
+  it("says the server can't be reached, without the browser's words", async () => {
+    const server = new FakeServer();
+    server.down = true;
+    const { root } = await show(() => h(CromTable, { db: "db1", columns: COLUMNS, label: "Tasks" }), { server });
+    const alert = find(root, "[role=alert]");
+    expect(alert.textContent).toContain("The server can't be reached. Check the connection and try again.");
+    expect(alert.textContent).not.toContain("Failed to fetch");
   });
 
   it("sorts a row again by the version a form in its cells loaded, with no read, and the focus moves with it", async () => {

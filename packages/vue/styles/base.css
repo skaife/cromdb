@@ -978,6 +978,72 @@ textarea.crom-field__control {
   border-radius: var(--crom-radius);
 }
 
+.crom-resolver__read-only {
+  margin: 0;
+  padding-block: var(--crom-space-3);
+  padding-inline: var(--crom-space-4);
+  background: var(--crom-color-surface);
+  border: 1px solid var(--crom-color-border);
+  border-radius: var(--crom-radius);
+}
+
+/* Narrow screens: the versions one under the other, nothing to swipe. */
+.crom-resolver__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.crom-resolver__card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--crom-space-3);
+  padding-block: var(--crom-space-3);
+  padding-inline: var(--crom-space-4);
+  background: var(--crom-color-surface);
+  border: 1px solid var(--crom-color-border);
+  border-radius: var(--crom-radius-large);
+}
+
+.crom-resolver__card-title {
+  margin: 0;
+  font-size: var(--crom-font-size);
+  font-weight: 700;
+}
+
+.crom-resolver__card-fields {
+  align-self: stretch;
+  margin: 0;
+}
+
+.crom-resolver__item {
+  padding-block: var(--crom-space-2);
+  padding-inline: var(--crom-space-2);
+  border-block-start: 1px solid var(--crom-color-divider);
+}
+
+.crom-resolver__item dt {
+  font-weight: var(--crom-label-weight);
+}
+
+.crom-resolver__item dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.crom-resolver__item--envelope {
+  font-size: var(--crom-font-size-small);
+}
+
+.crom-resolver__item--differs {
+  background: var(--crom-color-warning-bg);
+}
+
 .crom-resolver__actions {
   display: flex;
   flex-wrap: wrap;

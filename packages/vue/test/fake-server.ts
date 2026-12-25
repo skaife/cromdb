@@ -25,7 +25,7 @@ export interface FakeConflict {
   version: string;
   versionIds: string[];
   /** A version's own content and who saved it, by its ID; default: the document's. */
-  versions?: Record<string, { content?: Record<string, unknown>; updatedBy?: string; readers?: string[]; deleted?: boolean; authorized?: boolean }>;
+  versions?: Record<string, { content?: Record<string, unknown>; updatedBy?: string; readers?: string[]; writers?: string[]; deleted?: boolean; authorized?: boolean }>;
 }
 
 export interface Request {
@@ -53,6 +53,8 @@ export class FakeServer {
   private versions = 1;
   /** While set, every answer waits for it. */
   hold: Promise<void> | undefined;
+  /** Out of reach: every request fails as fetch fails when no answer comes. */
+  down = false;
 
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
@@ -68,6 +70,7 @@ export class FakeServer {
     this.requests.push(request);
     if (this.hold !== undefined) await this.hold;
     init?.signal?.throwIfAborted();
+    if (this.down) throw new TypeError("Failed to fetch");
     const index = this.interruptions.findIndex((interruption) => interruption.path === undefined || interruption.path === request.path);
     const answer = index === -1 ? this.answer(request) : (this.interruptions.splice(index, 1)[0] as Answer);
     return new Response(answer.json === undefined ? null : JSON.stringify(answer.json), { status: answer.status, headers: answer.headers ?? {} });
@@ -162,6 +165,7 @@ export class FakeServer {
               ...(own.content === undefined ? {} : { content: own.content }),
               ...(own.updatedBy === undefined ? {} : { updatedBy: own.updatedBy }),
               ...(own.readers === undefined ? {} : { readers: own.readers }),
+              ...(own.writers === undefined ? {} : { writers: own.writers }),
             }),
             isPrimary: index === 0,
             authorized: own.authorized ?? true,

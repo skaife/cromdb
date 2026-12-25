@@ -9,6 +9,7 @@ import type { DocumentAccess, StoredDocument } from "@cromdb/client";
 import { useDocument, useNewDocument, usePersonName, useSession, type EditedDocument, type FieldChange, type Stale } from "@cromdb/vue";
 import { addComputedFields, addDefaultValue, copyValue, putValue, sameValue, valueAt } from "@cromdb/vue/internal";
 import { useTexts, type BannerActions, type BannerState, type ConfirmOptions, type FormContext, type FormMode, type SaveAs, type SaveChangeResult, type Texts } from "./context.js";
+import { errorText, unreachable } from "./errors.js";
 import { formatMoment } from "./format.js";
 import type { TextsProp } from "./texts.js";
 
@@ -65,6 +66,8 @@ export interface BannerView {
   readonly className: ComputedRef<string>;
   readonly conflictHref: ComputedRef<string | null>;
   readonly hasConflictLink: ComputedRef<boolean>;
+  /** The conflict button's or link's text: Resolve the conflict, or See the versions for someone who may not change the document. */
+  readonly conflictAction: ComputedRef<string>;
   readonly currentId: Readonly<Ref<string | null>>;
   readonly actions: BannerActions;
   readonly texts: Texts;
@@ -295,7 +298,11 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
       case "openFailed":
       case "saveFailed":
       case "deleteFailed":
-        return failedText.value ?? message.value ?? "";
+        return failedText.value ?? errorText(
+            isNew.value ? fresh.error.value : existing.error.value,
+            texts,
+            bannerState.value === "saveFailed" ? "change" : bannerState.value === "deleteFailed" ? "delete" : undefined,
+          ) ?? "";
       case "sessionEnded": {
         if (!unsavedWork.value) return texts("form.session.text");
         const kept = isNew.value ? fresh.draftKept.value : existing.draftKept.value;
@@ -477,7 +484,10 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
       return "saved";
     }
     if (errorCode.value === "STALE_VERSION") return "stale";
-    return existing.unsavedWork.value ? "refused" : "failed";
+    if (existing.unsavedWork.value) return "refused";
+    const error = existing.error.value;
+    if (unreachable(error)) return "unreachable";
+    return error !== null && "status" in error && error.status === 403 ? "denied" : "failed";
   }
 
   function edit(): void {
@@ -557,6 +567,7 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
         return link === undefined || currentId.value === null ? null : link(currentId.value);
       }),
       hasConflictLink,
+      conflictAction: computed(() => (access.value?.update === true ? texts("form.conflict.link") : texts("form.conflict.see"))),
       currentId,
       actions,
       texts,

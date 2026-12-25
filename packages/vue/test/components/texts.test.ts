@@ -20,8 +20,8 @@ function calls(): { file: string; key: string; params: string[]; thing: boolean 
     const text = readFileSync(join(SOURCE, file), "utf8");
     for (const match of text.matchAll(/\b((?:[\w.]+\.)?texts)\(\s*"([\w.]+)"\s*(?:,\s*\{([^}]*)\})?/g)) {
       const params = (match[3] ?? "").split(",").map((part) => part.trim().split(/[\s:]/)[0] ?? "").filter((name) => name !== "");
-      // The form's texts (form.texts, field.texts, view.texts, doc.texts, and form.ts's own) fill in {thing}, as do a list's, a table's and the resolver's.
-      const thing = ["form.texts", "field.texts", "view.texts", "doc.texts", "list.texts", "table.texts", "resolver.texts"].includes(match[1] ?? "") || (file === "form.ts" && match[1] === "texts");
+      // The form's texts (form.texts, field.texts, view.texts, doc.texts, and form.ts's own) fill in {thing}, as do a list's, a table's and the resolver's, and errors.ts is only given those.
+      const thing = ["form.texts", "field.texts", "view.texts", "doc.texts", "list.texts", "table.texts", "resolver.texts"].includes(match[1] ?? "") || ((file === "form.ts" || file === "errors.ts") && match[1] === "texts");
       found.push({ file, key: match[2] as string, params, thing });
     }
   }

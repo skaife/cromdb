@@ -308,6 +308,70 @@ describe("useDocument: a document the caller has", () => {
     expect(gets(server)).toHaveLength(1);
   });
 
+  it("takes whether it is in conflict, and the access, from a copy of the version it shows", async () => {
+    const server = serverWithAddress();
+    const given = ref<StoredDocument<Address>>(await listed(server));
+    const { result } = mount(() => useDocument<Address>("db1", "a1", { document: given, checkEvery: false, checkOnFocus: false }), { server });
+    await settle();
+    expect(result.inConflict.value).toBe(false);
+
+    // A conflict arrives (the version shown stays the same: it won for now).
+    server.conflicts.set("a1", { version: "c1", versionIds: ["a1", "a1-other"] });
+    given.value = await listed(server);
+    await settle();
+    expect(given.value.version).toBe("v1");
+    expect(result.inConflict.value).toBe(true);
+
+    // Resolved elsewhere, at the same version.
+    server.conflicts.delete("a1");
+    given.value = await listed(server);
+    await settle();
+    expect(result.inConflict.value).toBe(false);
+
+    // Access lost, then gained, at the same version.
+    const stored = server.document("db1", "a1")!;
+    stored.access = { read: true, update: false, delete: false };
+    given.value = await listed(server);
+    await settle();
+    expect(result.access.value).toEqual({ read: true, update: false, delete: false });
+    stored.access = { read: true, update: true, delete: true };
+    given.value = await listed(server);
+    await settle();
+    expect(result.access.value).toEqual({ read: true, update: true, delete: true });
+    expect(gets(server)).toHaveLength(0);
+  });
+
+  it("takes them over unsaved work without touching the draft, and not while a save is on its way", async () => {
+    const server = serverWithAddress();
+    const given = ref<StoredDocument<Address>>(await listed(server));
+    const { result } = mount(() => useDocument<Address>("db1", "a1", { document: given, checkEvery: false, checkOnFocus: false }), { server });
+    await settle();
+    result.draft.value!.notes = "mine";
+    server.conflicts.set("a1", { version: "c1", versionIds: ["a1", "a1-other"] });
+    given.value = await listed(server);
+    await settle();
+    expect(result.inConflict.value).toBe(true);
+    expect(result.draft.value?.notes).toBe("mine");
+    expect(result.dirty.value).toBe(true);
+
+    // A save on its way: a copy given meanwhile changes nothing; the save's answer counts.
+    let release = () => {};
+    server.hold = new Promise<void>((resolve) => (release = resolve));
+    const saving = result.save();
+    await settle();
+    server.conflicts.delete("a1");
+    const copy = { ...given.value, inConflict: false, access: { read: true, update: false, delete: false } };
+    given.value = copy;
+    await settle();
+    expect(result.inConflict.value).toBe(true);
+    expect(result.access.value?.update).toBe(true);
+    server.hold = undefined;
+    release();
+    expect(await saving).toBe(true);
+    expect(result.inConflict.value).toBe(false);
+    expect(result.access.value?.update).toBe(true);
+  });
+
   it("gives a component that opens it later the newer copy too", async () => {
     const server = serverWithAddress();
     const first = await listed(server);

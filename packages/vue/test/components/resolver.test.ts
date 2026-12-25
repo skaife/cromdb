@@ -135,7 +135,7 @@ describe("CromConflictResolver", () => {
     const { root } = await resolver(conflicted());
     expect(find(root, "h2").textContent).toBe("Resolve the conflict");
     expect(find(root, ".crom-resolver__intro").textContent).toBe(
-      "This task has 2 versions you can read, side by side below. The fields that differ are marked. Keep one, save new content, or delete the task. Versions you can't read aren't shown.",
+      "This task has 2 versions you can read, shown below. The fields that differ are marked. Keep one, save new content, or delete the task. Versions you can't read aren't shown.",
     );
     expect(find(root, "caption").textContent).toBe("The versions, side by side");
     expect([...root.querySelectorAll("thead th")].map((cell) => cell.textContent)).toEqual(["Field", "Version 1 (shown now)", "Version 2"]);
@@ -281,8 +281,118 @@ describe("CromConflictResolver", () => {
     expect(resolved).not.toHaveBeenCalled();
     const alert = find(root, ".crom-resolver [role=alert]");
     expect(alert.textContent).toContain("The conflict wasn't resolved");
-    expect(alert.textContent).toContain("ACCESS_DENIED (fake)");
+    // Not the engine's words, which name IDs.
+    expect(alert.textContent).toContain("You may not change this task.");
+    expect(alert.textContent).not.toContain("ACCESS_DENIED (fake)");
     expect(hasButton(root, "Keep version 2")).toBe(true);
+  });
+});
+
+describe("CromConflictResolver: only what the person may do", () => {
+  const taskOf = (server: FakeServer) => server.databases.get("db1")?.[0] as NonNullable<ReturnType<FakeServer["databases"]["get"]>>[number];
+
+  it("offers someone who may not change the task no way out, and still shows the versions", async () => {
+    const server = conflicted();
+    taskOf(server).access = { read: true, update: false, delete: false };
+    const { root } = await resolver(server);
+    // Not an instruction this person can't follow: the title says what it is.
+    expect(find(root, "h2").textContent).toBe("This task is in conflict");
+    expect(find(root, "section").getAttribute("aria-labelledby")).toBe(find(root, "h2").id);
+    expect(find(root, ".crom-resolver__intro").textContent).toBe(
+      "This task has 2 versions you can read, shown below. The fields that differ are marked. Versions you can't read aren't shown.",
+    );
+    expect(find(root, ".crom-resolver__read-only").textContent).toBe("Only someone who may change this task can resolve it.");
+    expect([...root.querySelectorAll("thead th")].map((cell) => cell.textContent)).toEqual(["Field", "Version 1 (shown now)", "Version 2"]);
+    expect(root.querySelector("tfoot")).toBeNull();
+    expect(root.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  it("offers Keep only for a version whose writers would still admit the person, and new content only from those", async () => {
+    const server = conflicted({ versions: { t1b: { content: { title: "Paint the porch green" }, updatedBy: "bob", writers: ["bob"] } } });
+    const { root } = await resolver(server);
+    expect(find(root, "h2").textContent).toBe("Resolve the conflict");
+    expect(hasButton(root, "Keep version 1")).toBe(true);
+    expect(hasButton(root, "Keep version 2")).toBe(false);
+    expect(find(root, "tfoot").textContent).toContain("Keeping this one would take away the right to change the task.");
+    button(root, "Save new content").click();
+    await settle();
+    expect([...root.querySelectorAll("select option")].map((option) => option.textContent)).toEqual(["Version 1 (shown now)"]);
+  });
+
+  it("matches writers as the server does: everyone signed in, or the person's own ID", async () => {
+    const server = conflicted({ versions: { t1b: { content: { title: "Paint the porch green" }, writers: ["alice"] } } });
+    taskOf(server).writers = ["*"];
+    const { root } = await resolver(server);
+    expect(hasButton(root, "Keep version 1")).toBe(true);
+    expect(hasButton(root, "Keep version 2")).toBe(true);
+  });
+
+  it("offers everything when what the person may do couldn't be read: the server decides", async () => {
+    const server = conflicted();
+    server.interruptions.push({ ...FakeServer.error(503, "UNAVAILABLE"), path: "/api/v0/databases/db1/documents/t1" });
+    const { root } = await resolver(server);
+    expect(hasButton(root, "Keep version 1")).toBe(true);
+    expect(hasButton(root, "Save new content")).toBe(true);
+    expect(hasButton(root, "Delete the task")).toBe(true);
+  });
+
+  it("says the server can't be reached, without the browser's words", async () => {
+    const server = conflicted();
+    server.down = true;
+    const { root } = await resolver(server);
+    const alert = find(root, "[role=alert]");
+    expect(alert.textContent).toContain("The server can't be reached. Check the connection and try again.");
+    expect(alert.textContent).not.toContain("Failed to fetch");
+  });
+});
+
+describe("CromConflictResolver on a narrow screen", () => {
+  /** Makes every element observed this wide. */
+  function width(pixels: number): void {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly report: ResizeObserverCallback) {}
+        observe(target: Element): void {
+          this.report([{ target, contentRect: { width: pixels } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+        }
+        disconnect(): void {}
+      },
+    );
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("draws the versions one under the other, each with its differences marked and its own Keep, and no table", async () => {
+    width(360);
+    const server = conflicted();
+    const { root } = await resolver(server);
+    await settle();
+    expect(root.querySelector("table")).toBeNull();
+    const list = find(root, "ol.crom-resolver__stack");
+    expect(list.getAttribute("aria-label")).toBe("The versions, one under the other");
+    const cards = [...list.querySelectorAll(":scope > li")] as HTMLElement[];
+    expect(cards.map((card) => find(card, "h3").textContent)).toEqual(["Version 1 (shown now)", "Version 2"]);
+    const item = (card: HTMLElement, name: string) => [...card.querySelectorAll(".crom-resolver__item")].find((candidate) => candidate.querySelector("dt")?.textContent?.trim().startsWith(name)) as HTMLElement;
+    const [first, second] = cards as [HTMLElement, HTMLElement];
+    expect(item(first, "title").querySelector("dt")?.textContent).toContain("Differs");
+    expect(item(first, "title").querySelector("dd")?.textContent).toBe("Paint the porch");
+    expect(item(second, "title").querySelector("dd")?.textContent).toBe("Paint the porch green");
+    expect(item(first, "size").querySelector("dt")?.textContent).not.toContain("Differs");
+    expect(item(second, "notes").querySelector("dd")?.textContent).toBe("Bob's");
+    expect(item(second, "By").textContent).toContain("Bob Baker");
+    button(second, "Keep version 2").click();
+    await settle();
+    await answer(root, "Keep version 2");
+    expect(resolves(server)).toHaveLength(1);
+    expect(resolves(server)[0]?.body).toEqual({ chooseId: "t1b" });
+  });
+
+  it("keeps the table when there is room", async () => {
+    width(1000);
+    const { root } = await resolver(conflicted());
+    await settle();
+    expect(root.querySelector("table")).not.toBeNull();
+    expect(root.querySelector("ol")).toBeNull();
   });
 });
 

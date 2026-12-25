@@ -158,6 +158,8 @@ export function useCromField<T = unknown>(options: CromFieldOptions): CromFieldS
     }
     if (result === "stale") note.value = form.texts("field.changeNotSaved");
     else if (result === "refused") note.value = form.texts("field.changeRefused");
+    else if (result === "denied") note.value = form.texts("error.notAllowed");
+    else if (result === "unreachable") note.value = form.texts("error.unreachable");
     else if (result === "failed") note.value = form.texts("field.changeFailed");
   }
 

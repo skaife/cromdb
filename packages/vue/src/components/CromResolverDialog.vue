@@ -15,6 +15,9 @@ const props = defineProps<{ texts?: TextsProp }>();
 const { texts } = useTexts(() => props.texts);
 const title = computed(() => texts("resolver.title"));
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
+// The dialog is named by the resolver's heading, so its name follows the
+// heading's text; the fixed title is the fallback until the heading is there.
+const labelledBy = ref<string | null>(null);
 const shown = ref<{ db: string; id: string; thing: string } | null>(null);
 let resolvedIt = false;
 let closed: ((resolved: boolean) => void) | null = null;
@@ -27,6 +30,8 @@ async function open(db: string, documentId: string, thing: string): Promise<bool
   await nextTick();
   const element = dialog.value;
   if (element === null) return false;
+  const heading = element.querySelector(".crom-resolver__title");
+  labelledBy.value = heading !== null && heading.id !== "" ? heading.id : null;
   if (typeof element.showModal === "function") element.showModal();
   else element.setAttribute("open", "");
   return new Promise<boolean>((resolve) => {
@@ -43,6 +48,7 @@ function close(): void {
     else element.removeAttribute("open");
   }
   shown.value = null;
+  labelledBy.value = null;
   resolve?.(resolvedIt);
 }
 
@@ -55,7 +61,7 @@ defineExpose({ open });
 
 <template>
   <Teleport to="body">
-  <dialog ref="dialog" class="crom-dialog crom-dialog--wide" :aria-label="title" @close="close()">
+  <dialog ref="dialog" class="crom-dialog crom-dialog--wide" :aria-labelledby="labelledBy ?? undefined" :aria-label="labelledBy === null ? title : undefined" @close="close()">
     <template v-if="shown !== null">
       <CromConflictResolver :db="shown.db" :id="shown.id" :thing="shown.thing" :texts="props.texts" @resolved="resolved" />
       <div class="crom-dialog__actions">

@@ -25,6 +25,7 @@ import { computed, inject, useId, useTemplateRef, watch } from "vue";
 import type { FindFilter, StoredDocument } from "@cromdb/client";
 import { valueAt } from "@cromdb/vue/internal";
 import { FORM_KEY, useTexts, type Texts } from "./context.js";
+import { errorText } from "./errors.js";
 import { plainText } from "./format.js";
 import { checkPaged, groupDocuments, ListSlot, sortDocuments, useListState, useRowFocus, type ListGroup, type ListSlotContext, type ShownDocument, type SortBy } from "./list.js";
 import type { TextsProp } from "./texts.js";
@@ -207,7 +208,7 @@ defineExpose({ refresh, documents: computed(() => ordered.value.map((entry) => e
       <p v-if="state.firstLoad.value" class="crom-list__note" role="status">{{ list.texts("list.loading") }}</p>
       <div v-else-if="failed" class="crom-banner crom-banner--error" role="alert">
         <p class="crom-banner__title">{{ list.texts("list.failed") }}</p>
-        <p class="crom-banner__text">{{ found.error.value?.message }}</p>
+        <p class="crom-banner__text">{{ errorText(found.error.value, list.texts) }}</p>
         <div class="crom-banner__actions">
           <button type="button" class="crom-button crom-button--small" @click="refresh()">{{ list.texts("list.retry") }}</button>
         </div>

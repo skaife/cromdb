@@ -97,6 +97,8 @@ async function conflictFor(page: Page, db: string, id: string, bobId: string) {
   const state = {
     resolved: false,
     staleOnce: false,
+    /** What the document says the person may do; null: as the server says. */
+    access: null as Json | null,
     sent: [] as Json[],
     conflict: {
       primaryId: id,
@@ -111,7 +113,7 @@ async function conflictFor(page: Page, db: string, id: string, bobId: string) {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await route.fetch();
     const body = (await response.json()) as Json;
-    await route.fulfill({ response, json: { ...body, inConflict: !state.resolved } });
+    await route.fulfill({ response, json: { ...body, inConflict: !state.resolved, ...(state.access === null ? {} : { access: state.access }) } });
   });
   await page.route(`**${path}/conflict`, async (route) => {
     if (state.resolved) return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "This document isn't in conflict." } } });
@@ -225,7 +227,32 @@ test("the resolver from the form's banner, in a dialog: new content saved as the
   const again = await taskIn(phone.page, info);
   await conflictFor(phone.page, again.db, again.id, await personIdOn(phone.page));
   await phone.page.goto(`/resolve/${encodeURIComponent(again.db)}/${encodeURIComponent(again.id)}`);
-  await expect(phone.page.getByRole("button", { name: "Keep version 2" })).toBeVisible();
+  // One under the other, nothing to swipe: a list of versions, each a heading, its fields and its own Keep.
+  const stack = phone.page.getByRole("list", { name: "The versions, one under the other" });
+  await expect(stack.getByRole("listitem")).toHaveCount(2);
+  await expect(phone.page.getByRole("table")).toHaveCount(0);
+  const second = stack.getByRole("listitem").filter({ has: phone.page.getByRole("heading", { name: "Version 2" }) });
+  await expect(second.getByRole("definition").filter({ hasText: "Bob painted it." })).toBeVisible();
+  await expect(second.getByRole("term").filter({ hasText: /^\s*status\s*Differs/ })).toBeVisible();
+  await expect(second.getByRole("button", { name: "Keep version 2" })).toBeVisible();
   await checkScreen(phone.page, info, "phone-resolver", phone.problems);
   await phone.context.close();
+});
+
+test("the resolver for someone who may only read the task: the versions, and no way out", async ({ browser }, info) => {
+  const { context, page, problems } = await ada(browser);
+  const { db, id, path } = await taskIn(page, info);
+  const state = await conflictFor(page, db, id, await personIdOn(page));
+  state.access = { read: true, update: false, delete: false };
+  await page.goto(`${path}?resolver`);
+  const banner = page.getByRole("status").filter({ hasText: "This task is in conflict" });
+  await banner.getByRole("button", { name: "See the versions" }).click();
+  const dialog = page.getByRole("dialog", { name: "This task is in conflict" });
+  await expect(dialog.getByRole("heading", { name: "This task is in conflict" })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Resolve the conflict" })).toHaveCount(0);
+  await expect(dialog.getByRole("table", { name: "The versions, side by side" })).toBeVisible();
+  await expect(dialog.getByText("Only someone who may change this task can resolve it.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^Keep|Save new content|Delete the task/ })).toHaveCount(0);
+  await checkScreen(page, info, "resolver-read-only", problems);
+  await context.close();
 });

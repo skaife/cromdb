@@ -118,9 +118,11 @@ export type SaveAs = "save" | "new" | "newOnItsOwn";
 /**
  * How a save-on-change went: saved; stale, someone saved first and nothing
  * was merged (the document was loaded again); refused, the document has
- * unsaved changes or can't be changed now; failed, any other error.
+ * unsaved changes or can't be changed now; denied, the server refused it
+ * for access (403); unreachable, no answer came from the server; failed,
+ * any other error.
  */
-export type SaveChangeResult = "saved" | "stale" | "refused" | "failed";
+export type SaveChangeResult = "saved" | "stale" | "refused" | "denied" | "unreachable" | "failed";
 
 /** A question for CromConfirmDialog's ask(). */
 export interface ConfirmOptions {

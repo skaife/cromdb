@@ -531,7 +531,18 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
   function offer(given: StoredDocument<T>): void {
     if (given.id !== id) return;
     const current = document.value;
-    if (current !== null && current.version === given.version) return;
+    if (current !== null && current.version === given.version) {
+      // The version shown, as the caller has it now: whether it is in
+      // conflict, and what the person may do, can have changed meanwhile (a
+      // conflict arrived, or was resolved elsewhere; access changed). Taken
+      // as a check takes them; the draft and stale are not touched. A save
+      // on its way brings its own.
+      if (!saving.value) {
+        inConflict.value = given.inConflict;
+        access.value = given.access;
+      }
+      return;
+    }
     if (loaded && (current === null || saving.value || dirty.value || stale.value !== null || changedElsewhere.value === "gone")) return;
     // A load on its way would only bring the same: it is stopped.
     loads.stop();

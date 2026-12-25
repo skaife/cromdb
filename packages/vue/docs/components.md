@@ -299,7 +299,18 @@ page:
 It shows the versions side by side, field by field, with the fields that
 differ marked, and offers three ways out: keep one version, save new
 content (starting from a version you choose), or delete the document. Each
-asks first. Only the versions the person can read are listed.
+asks first. Only the versions the person can read are listed. On a narrow
+screen (under 30rem, a phone) the versions are shown one under the other,
+each with its fields and its own Keep button, so nothing scrolls sideways.
+
+Only what the person may do is offered. Keep is offered for a version
+whose writers include the person, since the server refuses a resolution
+that would leave the person unable to change the document, and new content
+starts from those versions. Delete is offered to a person who may delete
+the document. Someone who may not change it sees the versions, with a note
+that only someone who may change it can resolve it. For that person the
+resolver's title is the banner's ("This task is in conflict") in place of
+Resolve the conflict, and the form's banner says See the versions.
 
 ## Access
 
@@ -317,6 +328,13 @@ const shopping = computed(() => databases.value.find((database) => database.name
 const canCreate = computed(() => shopping.value?.access.create === true);
 const canWrite = computed(() => shopping.value?.access.write === true);
 ```
+
+A change the server refuses anyway, for access, is shown as "You may not
+change this task." (or delete), not in the server's words, which name IDs.
+When the server can't be reached, the components say "The server can't be
+reached. Check the connection and try again." Any other error is shown in
+the server's words. The composables' `error` still holds the error itself,
+with its `code` and `status`, for your own handling.
 
 Every write is still checked by the server when it happens.
 

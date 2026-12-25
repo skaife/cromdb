@@ -295,7 +295,7 @@ describe("CromForm: in conflict", () => {
     const dialog = find<HTMLDialogElement>(document.body, "dialog.crom-dialog--wide");
     expect(root.contains(dialog)).toBe(false);
     expect(dialog.open).toBe(true);
-    expect(dialog.getAttribute("aria-label")).toBe("Resolve the conflict");
+    expect(dialogName(dialog)).toBe("Resolve the conflict");
     button(dialog, "Keep version 2").click();
     await settle();
     button(find(dialog, "dialog"), "Keep version 2").click();
@@ -306,6 +306,25 @@ describe("CromForm: in conflict", () => {
     expect(dialog.open).toBe(false);
     expect(root.querySelector(".crom-banner")).toBeNull();
     expect(shownValue(root, "Title")).toBe("Paint the porch green");
+  });
+
+  it("offers to see the versions, not resolve them, to someone who may not change the task", async () => {
+    const server = conflicted();
+    const task = server.document("db1", "t1");
+    if (task !== undefined) task.access = { read: true, update: false, delete: false };
+    const { root } = await show(taskForm().render, { server });
+    expect(hasButton(banner(root), "Resolve the conflict")).toBe(false);
+    button(banner(root), "See the versions").click();
+    await settle();
+    const dialog = find<HTMLDialogElement>(document.body, "dialog.crom-dialog--wide");
+    expect(dialog.textContent).toContain("Only someone who may change this task can resolve it.");
+    // The title says what it is, not what to do, and the dialog's name follows it.
+    expect(find(dialog, ".crom-resolver__title").textContent).toBe("This task is in conflict");
+    expect(dialogName(dialog)).toBe("This task is in conflict");
+    expect(hasButton(dialog, "Keep version 1")).toBe(false);
+    unmountShown();
+    const linked = await show(taskForm({ conflictLink: (id: string) => `/conflicts/${id}` }).render, { server });
+    expect(find<HTMLAnchorElement>(banner(linked.root), "a").textContent).toBe("See the versions");
   });
 
   it("links to where it is resolved, by conflict-link or the conflict slot", async () => {
@@ -319,6 +338,13 @@ describe("CromForm: in conflict", () => {
     expect(find<HTMLAnchorElement>(banner(slotted.root), "a").getAttribute("href")).toBe("#/resolve/t1");
   });
 });
+
+/** A dialog's accessible name: the text of what aria-labelledby names, or its aria-label. */
+function dialogName(dialog: HTMLElement): string | null {
+  const id = dialog.getAttribute("aria-labelledby");
+  if (id === null) return dialog.getAttribute("aria-label");
+  return document.getElementById(id)?.textContent ?? null;
+}
 
 describe("CromForm: Delete", () => {
   it("is refused when someone saved meanwhile: says so, and shows the newer version", async () => {
@@ -341,12 +367,12 @@ describe("CromForm: Delete", () => {
 
   it("says why the server refused it", async () => {
     const { root, server } = await show(taskForm({ allowDelete: true }).render, { server: taskServer() });
-    server.interruptions.push({ status: 403, json: { error: { code: "ACCESS_DENIED", message: "You may not delete this document." } }, path: "/api/v0/databases/db1/documents/t1" });
+    server.interruptions.push({ status: 403, json: { error: { code: "ACCESS_DENIED", message: "Principal p-1 may not delete t1." } }, path: "/api/v0/databases/db1/documents/t1" });
     button(root, "Delete").click();
     await settle();
     button(find(root, "dialog"), "Delete").click();
     await settle();
-    expect(find(root, "[role=alert] .crom-banner__text").textContent).toBe("You may not delete this document.");
+    expect(find(root, "[role=alert] .crom-banner__text").textContent).toBe("You may not delete this task.");
   });
 });
 
