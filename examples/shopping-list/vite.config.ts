@@ -9,7 +9,7 @@
 //   test server's public URL set to the app's address.
 //
 // A built copy served on its own can name its server in config.json
-// instead (see src/config.ts).
+// instead (see src/config.ts), as the try setup in docker/try does.
 
 import vue from "@vitejs/plugin-vue";
 import { defineConfig, type ProxyOptions } from "vite";

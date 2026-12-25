@@ -30,12 +30,13 @@
       "webOrigins": [],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://localhost:18080/##http://127.0.0.1:18081/"
+        "post.logout.redirect.uris": "http://localhost:18080/##http://127.0.0.1:18081/##http://localhost:18080/auth/logged-out##http://127.0.0.1:18081/auth/logged-out"
       }
     }
   ],
   "users": [
     {
+      "id": "a11ce000-0000-4000-8000-000000000001",
       "username": "alice",
       "enabled": true,
       "email": "alice@example.com",
@@ -52,6 +53,7 @@
       ]
     },
     {
+      "id": "b0b00000-0000-4000-8000-000000000002",
       "username": "bob",
       "enabled": true,
       "email": "bob@example.com",
@@ -68,6 +70,7 @@
       ]
     },
     {
+      "id": "ca401000-0000-4000-8000-000000000003",
       "username": "carol",
       "enabled": true,
       "email": "carol@example.com",

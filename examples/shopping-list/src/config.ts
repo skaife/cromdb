@@ -4,7 +4,8 @@
 //   vite.config.ts).
 // - config.json beside the app (public/config.json, copied into the build):
 //   { "server": "http://localhost:18080" }. One build can then be served
-//   for different servers. The one in public names none.
+//   for different servers, as the try setup in docker/try does. The one in
+//   public names none.
 // - Neither: the page's own address, for an app served by the server or
 //   through a proxy to it.
 

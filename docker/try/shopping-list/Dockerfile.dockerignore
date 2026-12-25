@@ -1,0 +1,10 @@
+# The build copies only what it names; this keeps the rest of the
+# example's folder (node_modules, dist, test results) out of the context.
+*
+!package.json
+!package-lock.json
+!index.html
+!vite.config.ts
+!tsconfig.json
+!public
+!src

@@ -31,6 +31,11 @@ walks through it.
 
 ## Run it
 
+To see it without Node, on two servers with a login service, all on your
+own machine, use the
+[try setup](https://github.com/skaife/cromdb/blob/main/docker/try/README.md):
+Docker builds the app and serves it beside the servers.
+
 You need Node 24, and a CromDB Server with a database called "Shopping"
 (see the [Docker guide](https://github.com/skaife/cromdb/blob/main/docker/README.md)).
 Give the family access to it in the admin UI: readers, writers and
