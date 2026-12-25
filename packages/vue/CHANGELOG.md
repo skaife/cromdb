@@ -3,6 +3,58 @@
 `@cromdb/vue`, Vue 3 composables on `@cromdb/client`. While it is 0.x, a
 release may change the API; this file says what changed.
 
+## 0.2.0 (2026-12-24)
+
+Components, in `@cromdb/vue/components`, and some additions and fixes to
+the composables. The
+[components guide](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/components.md)
+covers them, with a family shopping list as the worked example.
+
+Needs Vue 3.5.2 or later (0.1.0 needed 3.5): the components' types use a
+type parameter that Vue 3.5.2 added. It installs `@cromdb/client` 0.1.0,
+as before.
+
+Components:
+
+- `CromForm`: a document in read and edit modes, with its buttons, and a
+  banner for each state an app meets: someone else saved first (with the
+  person's own value for each field, and Restore), the document deleted
+  elsewhere, the session ended, unsaved work restored, and a conflict,
+  which opens the resolver when the app gives no link of its own.
+- Fields: text, text area, number, date, time, datetime, checkbox,
+  select, radio group, combobox, checkbox group, multi-select, tags and
+  person. `CromField` draws one by its type's name; an app's own fields
+  use `useCromField` and `CromFieldShell`. Empty dates and times are
+  `null`.
+- `save-on-change`: in read mode, a field saved as soon as it is changed,
+  for a person who may change the document.
+- Values computed from other fields (`derive`), and defaults (`default`).
+- `CromFormGroup`: several documents edited together, saved one after
+  another (not as one).
+- `CromList` (every match or in pages, sorted and grouped, a document's
+  children too) and `CromTable` (pages, sorting, selection).
+- `CromConflictResolver`.
+- `CromCheckbox` and `CromCheckboxGroup` take `read-as="box"`: in read
+  mode, disabled checkboxes in place of the words.
+- `CromSessionBar`, `CromPersonName` and `CromConfirmDialog`.
+- Styles: `base.css` with the Clean, Compact and High contrast themes,
+  light and dark, and an optional `starter-page.css`.
+- Texts in English, which an app replaces or translates through
+  `createCromDB()`'s `texts`, `translate` and `locale`.
+
+Composables:
+
+- `useDocument()`: `saveChange(field, value, also?)` saves one field (and
+  the fields in `also` with it) at once; the `document` option starts from
+  a document the app already has, with no first request.
+- `useFind()`: the `all` option reads every match, as one page.
+- Fixed: a server render that showed a name the server couldn't look up
+  held the process for up to 60 seconds, and one that used
+  `useFind()`'s `refreshEvery` left a timer that never stopped. Timers
+  now start only in the browser.
+- Fixed: `discard()` on a document deleted elsewhere showed it as there
+  again. It stays gone now.
+
 ## 0.1.0
 
 The first version.

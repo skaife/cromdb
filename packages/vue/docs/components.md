@@ -7,9 +7,7 @@ They handle what every CromDB app meets: someone else saving first, a
 document deleted while it was open, a session that ends, unsaved work kept
 in the tab, and conflicts.
 
-> The components come with `@cromdb/vue` 0.2.0, which isn't published yet.
-> Until it is, build them from this repository (see
-> [the example app](#the-worked-example-a-family-shopping-list)).
+> The components come with `@cromdb/vue` 0.2.0 and later.
 
 The worked example is a family shopping list,
 [examples/shopping-list](https://github.com/skaife/cromdb/tree/main/examples/shopping-list),

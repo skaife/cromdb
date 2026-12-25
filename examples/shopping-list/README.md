@@ -7,9 +7,8 @@ made the way an app outside this repository is made, with its own
 [components guide](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/components.md)
 walks through it.
 
-> The components come with `@cromdb/vue` 0.2.0, which isn't published yet.
-> Until it is, the app runs on the packages built from this repository
-> (see below).
+> The components need `@cromdb/vue` 0.2.0 or later. The steps below run
+> the app on the packages built from this repository.
 
 ## What it does
 
@@ -56,8 +55,8 @@ Then open http://localhost:5173.
 
 `npm run use-packed` replaces `@cromdb/client` and `@cromdb/vue` from npm
 with tarballs packed from the repository's build, the files a release
-would publish. It changes neither `package.json` nor the lockfile. Once
-0.2.0 is published, `npm install @cromdb/vue@^0.2.0` does the same.
+would publish. It changes neither `package.json` nor the lockfile.
+Without it, the app gets the versions its lockfile names from npm.
 
 ## Check it
 
