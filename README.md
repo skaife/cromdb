@@ -39,7 +39,7 @@ Two npm packages are for web apps that use a CromDB Server from the person's bro
 - [`@cromdb/client`](https://github.com/skaife/cromdb/blob/main/packages/client/README.md): a typed client for the server's HTTP API, for any framework. `npm install @cromdb/client`
 - [`@cromdb/vue`](https://github.com/skaife/cromdb/blob/main/packages/vue/README.md): Vue 3 composables on the client, for the person signed in, lists of documents, editing with the case where someone else saved first, unsaved work kept in the tab, and conflicts. `npm install @cromdb/vue vue`
 
-An app on another address than the server needs Server 0.7.0 or later. Components and API tokens aren't there yet.
+An app on another address than the server needs Server 0.7.0 or later. Components (forms, fields, lists, tables and the conflict resolver) are coming in `@cromdb/vue` 0.2.0, with [a family shopping list](https://github.com/skaife/cromdb/tree/main/examples/shopping-list) as the worked example. API tokens aren't there yet.
 
 To start, [Your first app](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/first-app.md) goes from a running server to a small notes app in Vue, step by step.
 

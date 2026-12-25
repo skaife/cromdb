@@ -10,13 +10,21 @@
 > work, and resolving a document's conflict. They run on
 > [`@cromdb/client`](https://github.com/skaife/cromdb/blob/main/packages/client/README.md).
 >
-> Not yet: components; API tokens, so an app on another site can't sign
-> in; and server-side rendering (Nuxt).
+> Coming in @cromdb/vue 0.2.0, not yet published: components (forms,
+> fields, lists, tables, the conflict resolver, themes), described in
+> [the components guide](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/components.md).
+>
+> Not yet: API tokens, so an app on another site can't sign in; and
+> server-side rendering (Nuxt).
 >
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
 
 This README covers the composables. It leans on:
+
+- [The components](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/components.md):
+  forms, fields, lists and tables on the composables, coming in 0.2.0,
+  with a family shopping list as the worked example.
 
 - [Your first app](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/first-app.md):
   a notes app, step by step, from a running server.
@@ -91,6 +99,18 @@ const { documents } = useFind<Note>(notes);
 Until the list has loaded, and when no database has that name, `notes` is
 null and `useFind` asks for nothing. Two databases may have the same name,
 and a database can be renamed; its ID never changes.
+
+## Components
+
+`@cromdb/vue/components`, coming in 0.2.0, is a set of Vue components on
+these composables: `CromForm` with its fields and buttons, `CromList`,
+`CromTable`, `CromConflictResolver`, `CromSessionBar` and
+`CromPersonName`, styled by `base.css` and a theme. They need Vue 3.5.2 or
+later. [The components guide](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/components.md)
+covers them, from installing and importing to themes, translation and
+accessibility, with
+[a family shopping list](https://github.com/skaife/cromdb/tree/main/examples/shopping-list)
+as the worked example.
 
 ## useSession()
 
@@ -452,7 +472,7 @@ that isn't in conflict, `conflict` is null and `error` has code
 `node scripts/check-package.mjs` packs this package and `@cromdb/client`,
 installs them with Vue into a new project, and uses them there.
 
-The components (`@cromdb/vue/components`, still being built and not yet
+The components (`@cromdb/vue/components`, coming in 0.2.0 and not yet
 released) are `.vue` files in `src/components`. `npm run build` builds the
 composables with `tsc`, then the components with Vite
 (`vite.components.config.ts`), which keeps `@cromdb/vue` outside the
