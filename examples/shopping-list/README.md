@@ -1,0 +1,74 @@
+# Family Shopping
+
+An example app on [`@cromdb/vue`](https://github.com/skaife/cromdb/blob/main/packages/vue/README.md)'s
+components: shopping lists a family shares through a CromDB Server. It is
+made the way an app outside this repository is made, with its own
+`package.json`, `.vue` files, Vite and `vue-tsc`. The
+[components guide](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/components.md)
+walks through it.
+
+> The components come with `@cromdb/vue` 0.2.0, which isn't published yet.
+> Until it is, the app runs on the packages built from this repository
+> (see below).
+
+## What it does
+
+- One database, found by its name, "Shopping". Everyone with access to it
+  is the family and sees every list. Access is set on the server, for the
+  whole database, as for any database.
+- Each list is a document `{ name }`. Each item is a document that belongs
+  to its list: `{ item, note, done }`, the note `""` when there is none.
+- A list's items are grouped To get and In the cart, each by name. Ticking
+  an item saves at once and moves it to the cart. A tick that came too late
+  (someone changed the item first) isn't saved, and the item's row says so.
+- "Clear the cart" deletes every ticked item. One that someone un-ticked
+  meanwhile stays, and a note says how many stayed.
+- The list reads again every 30 seconds and when the tab comes back into
+  view, and the footer says who made the newest change.
+- A person with read-only access to the database sees every list and item,
+  with the ticks, and none of the controls that would change them: no "Add
+  an item", no "New list", no "Clear the cart", no Edit. An item's address
+  opened directly shows it read only.
+
+## Run it
+
+You need Node 24, and a CromDB Server with a database called "Shopping"
+(see the [Docker guide](https://github.com/skaife/cromdb/blob/main/docker/README.md)).
+Give the family access to it in the admin UI: readers, writers and
+creators for those who shop, readers only for those who should only look.
+The app runs on another address of the same site as the server, so a
+server admin lists its origin, `http://localhost:5173`, on the admin UI's
+Settings page under Apps on other addresses (see
+[Running an app on another address](https://github.com/skaife/cromdb/blob/main/packages/client/README.md#running-an-app-on-another-address)).
+
+From a clone of this repository, with the server on `http://localhost:8080`:
+
+```sh
+npm ci
+npm run build
+cd examples/shopping-list
+npm ci
+npm run use-packed
+VITE_CROMDB_SERVER=http://localhost:8080 npm run dev
+```
+
+Then open http://localhost:5173.
+
+`npm run use-packed` replaces `@cromdb/client` and `@cromdb/vue` from npm
+with tarballs packed from the repository's build, the files a release
+would publish. It changes neither `package.json` nor the lockfile. Once
+0.2.0 is published, `npm install @cromdb/vue@^0.2.0` does the same.
+
+## Check it
+
+```sh
+npm run typecheck
+npm run test:browser
+```
+
+The browser tests build the app and run it in Chromium and Firefox beside
+a CromDB Server of their own, the repository's development server, with
+its stand-in login service and three people: Ada and Bob, who may change
+the lists, and Ivy, who may only read them. Install the browsers first
+with `npx playwright install chromium firefox`. Set `CROMDB_SCREENS` to a
+folder to keep screenshots of each screen.

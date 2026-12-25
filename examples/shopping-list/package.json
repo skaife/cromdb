@@ -1,0 +1,31 @@
+{
+  "name": "family-shopping",
+  "private": true,
+  "type": "module",
+  "description": "A family shopping list on @cromdb/vue's components: an example app.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc -p tsconfig.json && vite build",
+    "typecheck": "vue-tsc -p tsconfig.json && vue-tsc -p tsconfig.e2e.json",
+    "preview": "vite preview",
+    "use-packed": "node scripts/use-packed.mjs",
+    "test:browser": "vite build && playwright test"
+  },
+  "dependencies": {
+    "@cromdb/client": "^0.1.0",
+    "@cromdb/vue": "^0.1.0",
+    "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
+    "@playwright/test": "1.64.1",
+    "@types/node": "^26.6.3",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.8",
+    "vue-tsc": "^3.4.4"
+  },
+  "overrides": {
+    "playwright-core": "1.64.1"
+  }
+}

@@ -1,0 +1,232 @@
+/* The app's own page: the lists beside the chosen list on a wide screen, a
+   select above it on a phone. Colors and sizes come from the theme. */
+
+.shopping-page {
+  max-inline-size: 60rem;
+}
+
+.shopping-note {
+  color: var(--crom-color-text-muted);
+}
+
+.shopping-back {
+  margin: 0;
+}
+
+.shopping-layout {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: var(--crom-space-5);
+  align-items: start;
+}
+
+/* The picker: a column of links; the select is for phones. */
+.shopping-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-3);
+}
+
+.shopping-picker__select {
+  display: none;
+}
+
+.shopping-picker__lists {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shopping-picker__link {
+  display: flex;
+  flex-direction: column;
+  padding-block: var(--crom-space-2);
+  padding-inline: var(--crom-space-3);
+  border-radius: var(--crom-radius);
+  color: var(--crom-color-text);
+  text-decoration: none;
+}
+
+.shopping-picker__link:hover {
+  background: var(--crom-color-hover);
+  color: var(--crom-color-text);
+}
+
+.shopping-picker__link[aria-current="page"] {
+  background: var(--crom-color-surface);
+  box-shadow: inset 3px 0 0 var(--crom-color-accent);
+}
+
+.shopping-picker__name {
+  font-weight: 600;
+}
+
+.shopping-picker__count {
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-text-muted);
+}
+
+.shopping-button-link {
+  align-self: flex-start;
+  text-decoration: none;
+}
+
+.shopping-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-4);
+  min-inline-size: 0;
+}
+
+.shopping-list__name {
+  margin: 0;
+}
+
+/* "Add an item": the field and its button in one line. */
+.shopping-add .crom-form {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.shopping-add__row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--crom-space-3);
+}
+
+.shopping-add__row > .crom-field {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.shopping-cleared {
+  margin: 0;
+  padding: var(--crom-space-3);
+  border: 1px solid var(--crom-color-info-border);
+  border-radius: var(--crom-radius);
+  background: var(--crom-color-info-bg);
+  color: var(--crom-color-info-text);
+}
+
+.shopping-group-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--crom-space-3);
+}
+
+.shopping-group-header .crom-list__group-title {
+  margin: 0;
+}
+
+/* A row: the checkbox and the item, the note under it, Edit at the end. */
+.shopping-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--crom-space-3);
+}
+
+.shopping-item__form {
+  grid-column: 1;
+}
+
+.shopping-item__form.crom-form {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.shopping-item__edit {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  padding: var(--crom-space-2);
+}
+
+/* In the cart: crossed out. */
+.shopping-item--done .crom-field__label,
+.shopping-item--done .crom-field__hint {
+  text-decoration: line-through;
+  color: var(--crom-color-text-muted);
+}
+
+.shopping-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--crom-space-3);
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-text-muted);
+}
+
+.shopping-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-2);
+}
+
+.shopping-empty--list {
+  padding: var(--crom-space-5);
+  border: 1px dashed var(--crom-color-border);
+  border-radius: var(--crom-radius-large);
+  text-align: center;
+}
+
+.shopping-empty--list p {
+  margin: 0;
+}
+
+.shopping-empty__title {
+  font-weight: 600;
+}
+
+.shopping-item-page,
+.shopping-new-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crom-space-4);
+  max-inline-size: 36rem;
+}
+
+@media (max-width: 640px) {
+  .shopping-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shopping-picker {
+    flex-direction: row;
+    align-items: flex-end;
+  }
+
+  .shopping-picker__select {
+    display: flex;
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .shopping-picker__lists {
+    display: none;
+  }
+
+  .shopping-picker__new {
+    align-self: auto;
+  }
+}
+
+/* The item's note (the checkbox's hint) and a refused tick's note line up
+   with the item, not the box. */
+.shopping-item .crom-field--checkbox > .crom-field__hint,
+.shopping-item .crom-field--checkbox > .crom-field__note {
+  grid-column: 2;
+}
+
+/* A list with no items says so once, with no empty groups under it. */
+.crom-list:has(.shopping-empty--list) .crom-list__groups {
+  display: none;
+}

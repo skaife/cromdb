@@ -193,6 +193,9 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            examples/shopping-list/package-lock.json
       - run: npm ci
       - run: npm run build
       # The browsers are cached by Playwright's version: on a hit only the
@@ -214,6 +217,15 @@ jobs:
       - run: npm run test:browser -w @cromdb/vue
         env:
           CROMDB_SCREENS: ${{ github.workspace }}/vue-screens
+      # The example app, as an outside developer builds it: its own lockfile,
+      # with @cromdb/client and @cromdb/vue then replaced by this commit's
+      # packed tarballs.
+      - run: npm ci --prefix examples/shopping-list
+      - run: npm run use-packed --prefix examples/shopping-list
+      - run: npm run typecheck --prefix examples/shopping-list
+      - run: npm run test:browser --prefix examples/shopping-list
+        env:
+          CROMDB_SCREENS: ${{ github.workspace }}/vue-screens/shopping-list
       - uses: actions/upload-artifact@v5
         if: always()
         with:
@@ -221,6 +233,7 @@ jobs:
           path: |
             vue-screens
             packages/vue/test-results
+            examples/shopping-list/test-results
           if-no-files-found: ignore
 
   # The server's login scenarios and attack cases against real Keycloak, two
