@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@cromdb/client": "^0.1.0",
-    "@cromdb/vue": "^0.2.0",
+    "@cromdb/vue": "^0.2.1",
     "vue": "^3.5.47"
   },
   "devDependencies": {
