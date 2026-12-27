@@ -439,6 +439,71 @@ describe("CromList: all, sorted and grouped", () => {
     expect(rowTexts(root)).toContain("Butter");
   });
 
+  it("says once, by the footer, that it couldn't check for changes, keeps the rows, and stops when a check works", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-27T14:30:00") });
+    const server = shoppingServer();
+    const { root } = await show(() => h(CromList, { db: "db1", mode: "all", title: "/text", refreshEvery: 30 }), { server });
+    const rows = root.querySelectorAll(".crom-list__row").length;
+    expect(rows).toBeGreaterThan(0);
+    const status = find(root, ".crom-list__footer [role=status]");
+    const said: string[] = [];
+    const watcher = new MutationObserver(() => said.push(status.textContent ?? ""));
+    watcher.observe(status, { childList: true, characterData: true, subtree: true });
+    expect(find(root, ".crom-list__footer").textContent).toMatch(/^Updated 2:30\sPM/);
+
+    server.down = true;
+    for (let checks = 0; checks < 4; checks++) await vi.advanceTimersByTimeAsync(30_000);
+    await settle();
+    expect(find(root, ".crom-list__footer").textContent).toMatch(/^Couldn't check for changes\. Last checked at 2:30\sPM\./);
+    expect(root.querySelectorAll(".crom-list__row")).toHaveLength(rows);
+    expect(root.querySelector("[role=alert]")).toBeNull();
+    // Four checks failed; it was said once.
+    expect(said).toHaveLength(1);
+
+    server.down = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await settle();
+    expect(status.textContent).toBe("");
+    expect(find(root, ".crom-list__footer").textContent).toMatch(/^Updated 2:3[23]\sPM/);
+    watcher.disconnect();
+  });
+
+  it("gives an app's own footer the words for a check that failed", async () => {
+    const server = shoppingServer();
+    const list = ref<{ refresh: () => Promise<void> } | null>(null);
+    const { root } = await show(() => h(CromList, { ref: list, db: "db1", mode: "all" }, { footer: ({ checkFailed }: { checkFailed: string | null }) => h("p", { class: "mine", role: "status" }, checkFailed ?? "ok") }), { server });
+    expect(find(root, ".mine").textContent).toBe("ok");
+    server.down = true;
+    await list.value?.refresh();
+    await settle();
+    expect(find(root, ".mine").textContent).toContain("Couldn't check for changes.");
+  });
+
+  it("asks who made a conflict's other version once, also when the row moves to another group", async () => {
+    const server = shoppingServer();
+    server.people.set("bob", "Bob Baker");
+    server.conflicts.set("i0", { version: "c1", versionIds: ["i0", "i0-other"], versions: { "i0-other": { updatedBy: "bob" } } });
+    const { root } = await show(shoppingList(), { server });
+    const asked = () => server.to("/api/v0/databases/db1/documents/i0/conflict").length;
+    const text = () => find(root, ".crom-banner__text").textContent;
+    expect(text()).toBe("Bob Baker changed this item on another server at the same time.");
+    expect(asked()).toBe(1);
+    const refresh = async () => {
+      button(find(root, ".crom-list__footer"), "Refresh").click();
+      await settle();
+    };
+    await refresh();
+    expect(asked()).toBe(1);
+    // Ticked: a new version, in another group. Asked once more, not twice.
+    control<HTMLInputElement>(root, "Milk").click();
+    await settle();
+    await refresh();
+    expect(text()).toBe("Bob Baker changed this item on another server at the same time.");
+    expect(asked()).toBe(2);
+    // The others' conflicts are none: nothing asked for them.
+    expect(server.requests.filter((request) => request.path.endsWith("/conflict"))).toHaveLength(2);
+  });
+
   it("takes a footer slot with refreshedAt and refresh, and reads on focus or every n seconds when asked", async () => {
     vi.useFakeTimers();
     const server = shoppingServer();

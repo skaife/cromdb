@@ -176,7 +176,26 @@ describe("CromTable", () => {
     gate.access = { read: true, update: true, delete: true };
     await refresh();
     expect(control<HTMLInputElement>(root, "Done: Fix the gate").disabled).toBe(false);
-    expect(server.requests.filter((request) => request.method === "GET" && request.path.includes("/documents/"))).toHaveLength(0);
+    // The only read: the conflict's versions, once, for who made them.
+    expect(server.requests.filter((request) => request.method === "GET" && request.path.includes("/documents/")).map((request) => request.path)).toEqual(["/api/v0/databases/db1/documents/t2/conflict"]);
+  });
+
+  it("says quietly, under the rows, when a refresh fails, and stops when one works", async () => {
+    const server = tasksServer();
+    const table = ref<{ refresh: () => Promise<void> } | null>(null);
+    const { root } = await show(() => h(CromTable, { ref: table, db: "db1", columns: COLUMNS, label: "Tasks" }), { server });
+    const line = find(root, ".crom-table__check-failed");
+    expect(line.getAttribute("role")).toBe("status");
+    expect(line.textContent).toBe("");
+    server.down = true;
+    await table.value?.refresh();
+    await settle();
+    expect(line.textContent).toMatch(/^Couldn't check for changes\. Last checked at \d{1,2}:\d{2}\s[AP]M\.$/);
+    expect(root.querySelectorAll("tbody tr")).toHaveLength(4);
+    server.down = false;
+    await table.value?.refresh();
+    await settle();
+    expect(line.textContent).toBe("");
   });
 
   it("says when there is nothing, across every column", async () => {

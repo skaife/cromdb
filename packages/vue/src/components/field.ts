@@ -2,9 +2,10 @@
 // The built-in fields use it, and so can an app's own field, with
 // CromFieldShell for the label and the rest around its control.
 
-import { computed, onScopeDispose, ref, shallowRef, toValue, useId, type ComputedRef, type MaybeRefOrGetter, type Ref, type WritableComputedRef } from "vue";
+import { computed, getCurrentInstance, onScopeDispose, ref, shallowRef, toValue, useId, type ComputedRef, type MaybeRefOrGetter, type Ref, type WritableComputedRef } from "vue";
 import { usePersonName, type FieldChange } from "@cromdb/vue";
 import { sameValue, valueAt } from "@cromdb/vue/internal";
+import { startDescription } from "./described.js";
 import { useForm, type FieldNote, type FormMode, type Texts } from "./context.js";
 
 /** A choice in a select: a string, or a value with the text shown for it. */
@@ -183,7 +184,7 @@ export function useCromField<T = unknown>(options: CromFieldOptions): CromFieldS
     else if (result === "failed") say(form.texts("field.changeFailed"));
   }
 
-  return {
+  const state: CromFieldState<T> = {
     name,
     value: computed({
       get: () => (sending.value !== null ? sending.value.value : valueAt(form.content.value, name)) as T | undefined,
@@ -209,4 +210,7 @@ export function useCromField<T = unknown>(options: CromFieldOptions): CromFieldS
     texts: form.texts,
     locale: form.locale,
   };
+  const instance = getCurrentInstance();
+  if (form.addField !== undefined && instance !== null) onScopeDispose(form.addField(startDescription(state, name, instance)));
+  return state;
 }

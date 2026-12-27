@@ -367,7 +367,7 @@ describe("CromForm: in conflict", () => {
     expect(shown.classList.contains("crom-banner--conflict")).toBe(true);
     expect(shown.getAttribute("role")).toBe("status");
     expect(find(shown, ".crom-banner__title").textContent).toBe("This task is in conflict");
-    expect(find(shown, ".crom-banner__text").textContent).toBe("Different versions of it were saved on different servers at the same time.");
+    expect(find(shown, ".crom-banner__text").textContent).toBe("You also changed this task on another server at the same time. That version isn't the one shown here.");
     expect(shown.querySelector("a")).toBeNull();
     const open = button(shown, "Resolve the conflict");
     expect(open.getAttribute("aria-haspopup")).toBe("dialog");
@@ -414,10 +414,88 @@ describe("CromForm: in conflict", () => {
     const link = find<HTMLAnchorElement>(banner(linked.root), "a");
     expect(link.textContent).toBe("Resolve the conflict");
     expect(link.getAttribute("href")).toBe("/conflicts/t1");
-    expect(find(banner(linked.root), ".crom-banner__text").textContent).toBe("Different versions of it were saved on different servers at the same time.");
+    expect(find(banner(linked.root), ".crom-banner__text").textContent).toBe("You also changed this task on another server at the same time. That version isn't the one shown here.");
 
     const slotted = await show(taskForm({}, { conflict: ({ id }: { id: string }) => h("a", { href: `#/resolve/${id}` }, "Choose a version") }).render, { server: conflicted() });
     expect(find<HTMLAnchorElement>(banner(slotted.root), "a").getAttribute("href")).toBe("#/resolve/t1");
+  });
+});
+
+describe("CromForm: who made the versions of a conflict that aren't shown", () => {
+  const GENERAL = "Different versions of it were saved on different servers at the same time.";
+  type Others = Record<string, { updatedBy: string; deleted?: boolean }>;
+
+  /** What the banner says to me (who made none, or some) when these are the versions besides the one shown. */
+  async function said(others: Others, me = "alice", people: Record<string, string | null> = { bob: "Bob Baker", carol: "Carol Chen" }) {
+    const server = taskServer();
+    server.person = { personId: me, displayName: me };
+    server.people = new Map(Object.entries({ alice: "Alice", ...people }));
+    server.conflicts.set("t1", { version: "c1", versionIds: ["t1", ...Object.keys(others)], versions: others });
+    const { root } = await show(taskForm().render, { server });
+    const text = find(banner(root), ".crom-banner__text").textContent;
+    unmountShown();
+    return text;
+  }
+
+  it("is right for each person: the one whose version is shown, the one whose isn't, and someone else", async () => {
+    const bobs = { x: { updatedBy: "bob" } };
+    expect(await said(bobs, "alice")).toBe("Bob Baker changed this task on another server at the same time.");
+    expect(await said(bobs, "carol")).toBe("Bob Baker changed this task on another server at the same time.");
+    expect(await said(bobs, "bob")).toBe("You also changed this task on another server at the same time. That version isn't the one shown here.");
+  });
+
+  it("says a deletion as one, and someone with no known name as someone else", async () => {
+    expect(await said({ x: { updatedBy: "bob", deleted: true } })).toBe("Bob Baker deleted this task on another server at the same time.");
+    expect(await said({ x: { updatedBy: "alice", deleted: true } })).toBe("You deleted this task on another server at the same time.");
+    expect(await said({ x: { updatedBy: "zoe" } })).toBe("Someone else changed this task on another server at the same time.");
+    expect(await said({ x: { updatedBy: "zoe", deleted: true } })).toBe("Someone else deleted this task on another server at the same time.");
+    expect(await said({ x: { updatedBy: "bob" } }, "alice", { bob: null })).toBe("Someone else changed this task on another server at the same time.");
+  });
+
+  it("names several people, or counts the versions when one has no name or one is a deletion", async () => {
+    expect(await said({ x: { updatedBy: "bob" }, y: { updatedBy: "carol" } })).toBe("Bob Baker and Carol Chen changed this task on other servers at the same time.");
+    expect(await said({ x: { updatedBy: "bob" }, y: { updatedBy: "alice" } })).toBe("You and Bob Baker also changed this task on other servers at the same time.");
+    expect(await said({ x: { updatedBy: "bob" }, y: { updatedBy: "bob" } })).toBe("Bob Baker changed this task on another server at the same time.");
+    expect(await said({ x: { updatedBy: "bob" }, y: { updatedBy: "zoe" } })).toBe("2 other versions of this task were saved on other servers at the same time.");
+    expect(await said({ x: { updatedBy: "bob" }, y: { updatedBy: "carol", deleted: true } })).toBe("2 other versions of this task were saved on other servers at the same time.");
+  });
+
+  it("hints at nothing when the person can read no other version, and keeps the general text when they can't be read", async () => {
+    expect(await said({})).toBe(GENERAL);
+    const server = taskServer();
+    server.conflicts.set("t1", { version: "c1", versionIds: ["t1", "x"], versions: { x: { updatedBy: "bob" } } });
+    server.interruptions.push({ status: 500, json: { error: { code: "INTERNAL", message: "no" } }, path: "/api/v0/databases/db1/documents/t1/conflict" });
+    const { root } = await show(taskForm().render, { server });
+    expect(find(banner(root), ".crom-banner__text").textContent).toBe(GENERAL);
+  });
+
+  it("keeps the general text until the names are here, and asks nothing for a task that isn't in conflict", async () => {
+    const server = taskServer();
+    const { root } = await show(taskForm().render, { server });
+    const asked = () => server.to("/api/v0/databases/db1/documents/t1/conflict").length;
+    expect(root.querySelector(".crom-banner")).toBeNull();
+    expect(asked()).toBe(0);
+    unmountShown();
+
+    server.conflicts.set("t1", { version: "c1", versionIds: ["t1", "x"], versions: { x: { updatedBy: "bob" } } });
+    const shown = await show(taskForm().render, { server });
+    expect(find(banner(shown.root), ".crom-banner__text").textContent).toBe("Bob Baker changed this task on another server at the same time.");
+    expect(asked()).toBe(1);
+    unmountShown();
+
+    // The cards' answer waits: no "Someone else" meanwhile.
+    let go = () => {};
+    const slow = taskServer();
+    slow.conflicts.set("t1", { version: "c1", versionIds: ["t1", "x"], versions: { x: { updatedBy: "carol" } } });
+    slow.people.set("carol", "Carol Chen");
+    const real = slow.fetch;
+    const held = new Promise<void>((resolve) => (go = resolve));
+    const holding = Object.assign(Object.create(slow) as FakeServer, { fetch: async (input: RequestInfo | URL, init?: RequestInit) => (String(input).includes("carol") ? held.then(() => real(input, init)) : real(input, init)) });
+    const waiting = await show(taskForm().render, { server: holding });
+    expect(find(banner(waiting.root), ".crom-banner__text").textContent).toBe(GENERAL);
+    go();
+    await settle();
+    expect(find(banner(waiting.root), ".crom-banner__text").textContent).toBe("Carol Chen changed this task on another server at the same time.");
   });
 });
 

@@ -9,6 +9,7 @@
 
 import { computed, nextTick, ref, useTemplateRef } from "vue";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps } from "./field.js";
 import { formatList, plainText } from "./format.js";
 import { chosenList } from "./lists.js";
@@ -22,6 +23,7 @@ const props = defineProps<
 >();
 
 const field = useCromField<unknown>(fieldOptions(props, "CromTagInput"));
+describeField(field, { edits: (value) => Array.isArray(value) && value.every((tag) => typeof tag === "string") && new Set(value).size === value.length });
 const tags = computed(() => chosenList(field.value.value).map(plainText));
 const format = (value: unknown) => formatList(chosenList(value).map(plainText), field.locale);
 const text = ref("");

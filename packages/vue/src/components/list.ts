@@ -8,7 +8,8 @@ import { computed, defineComponent, inject, onBeforeUpdate, onUpdated, provide, 
 import type { FindFilter, StoredDocument } from "@cromdb/client";
 import { useFind, type FoundDocuments } from "@cromdb/vue";
 import { valueAt } from "@cromdb/vue/internal";
-import type { FieldNote, FormMode } from "./context.js";
+import type { FieldNote, FormMode, Texts } from "./context.js";
+import type { KeptOthers } from "./others.js";
 
 type Content = Record<string, unknown>;
 type Doc = StoredDocument<Content>;
@@ -152,6 +153,8 @@ export interface ListSlotContext {
    * moves to another group: who made them, how many, and in which version.
    */
   alreadyMade?: Ref<KeptAlreadyMade | null>;
+  /** Who made the other versions of a row's document in conflict, kept the same way, so a row that moves doesn't ask again. */
+  otherVersions?: Ref<KeptOthers | null>;
   /** A row's form says whether it has unsaved work: such a row is never dropped by a refresh. Returns what stops it. */
   holdsWork?(hasWork: () => boolean): () => void;
 }
@@ -189,6 +192,8 @@ export interface ListOptions {
   readonly limit: number | undefined;
   readonly refreshOnFocus: boolean;
   readonly refreshEvery: number | undefined;
+  readonly texts: Texts;
+  readonly locale: string;
 }
 
 /** A document the list shows, and whether it is kept only because its form has unsaved work. */
@@ -204,6 +209,14 @@ export interface ListState {
   readonly shown: ComputedRef<readonly ShownDocument[]>;
   /** When the list was last read; null before. */
   readonly refreshedAt: Ref<Date | null>;
+  /**
+   * The last read failed while rows are shown: "Couldn't check for
+   * changes.", with when one last worked; null when it worked. The same
+   * words until a read works, so a live region says them once.
+   */
+  readonly checkFailed: ComputedRef<string | null>;
+  /** When the list was last read, in the locale's way; "" before. */
+  readonly refreshedTime: ComputedRef<string>;
   /** The first read is under way. */
   readonly firstLoad: ComputedRef<boolean>;
   /** The context for a row. */
@@ -246,6 +259,9 @@ export function useListState(options: ListOptions): ListState {
     refreshedAt.value = new Date();
     loadedOnce.value = true;
   });
+
+  const timeFormat = new Intl.DateTimeFormat(options.locale, { timeStyle: "short" });
+  const refreshedTime = computed(() => (refreshedAt.value === null ? "" : timeFormat.format(refreshedAt.value)));
 
   const hasWork = (id: string) => [...(workers.get(id) ?? [])].some((tell) => tell());
 
@@ -293,6 +309,7 @@ export function useListState(options: ListOptions): ListState {
       document,
       ...extra,
       alreadyMade: shallowRef<KeptAlreadyMade | null>(null),
+      otherVersions: shallowRef<KeptOthers | null>(null),
       saved,
       deleted,
       seen(other) {
@@ -321,6 +338,11 @@ export function useListState(options: ListOptions): ListState {
     found,
     shown,
     refreshedAt,
+    refreshedTime,
+    checkFailed: computed(() => {
+      if (found.error.value === null || shown.value.length === 0) return null;
+      return refreshedAt.value === null ? options.texts("list.checkFailed.never") : options.texts("list.checkFailed", { when: refreshedTime.value });
+    }),
     firstLoad: computed(() => !loadedOnce.value && found.loading.value),
     rowContext,
     saved,

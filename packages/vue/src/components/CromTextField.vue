@@ -3,6 +3,7 @@
 
 import { computed } from "vue";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps } from "./field.js";
 import { plainText } from "./format.js";
 
@@ -12,6 +13,8 @@ const props = defineProps<FieldProps & {
 }>();
 
 const field = useCromField<unknown>(fieldOptions(props, "CromTextField"));
+// A text box is one line: it would drop a line break.
+describeField(field, { edits: (value) => typeof value === "string" && !/[\r\n]/.test(value) });
 const text = computed({
   get: () => plainText(field.value.value),
   set: (value: string) => {

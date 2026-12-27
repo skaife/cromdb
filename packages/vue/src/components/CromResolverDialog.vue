@@ -6,12 +6,22 @@
 // conflict was resolved. The dialog goes in the page's body: inside the
 // form, Enter in the resolver's fields would submit the form.
 
-import { computed, nextTick, ref, useTemplateRef } from "vue";
+import { computed, nextTick, provide, ref, useTemplateRef } from "vue";
 import CromConflictResolver from "./CromConflictResolver.vue";
 import { useTexts } from "./context.js";
+import { RESOLVER_FIELDS_KEY, type DescribedField } from "./described.js";
 import type { TextsProp } from "./texts.js";
 
-const props = defineProps<{ texts?: TextsProp }>();
+const props = defineProps<{
+  /** The form's fields, for the resolver's labels and controls. */
+  fields: readonly DescribedField[];
+  texts?: TextsProp;
+}>();
+const slots = defineSlots<{
+  /** Fields for the resolver, in place of the form's. */
+  fields?(): unknown;
+}>();
+provide(RESOLVER_FIELDS_KEY, () => props.fields);
 const { texts } = useTexts(() => props.texts);
 const title = computed(() => texts("resolver.title"));
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
@@ -63,7 +73,9 @@ defineExpose({ open });
   <Teleport to="body">
   <dialog ref="dialog" class="crom-dialog crom-dialog--wide" :aria-labelledby="labelledBy ?? undefined" :aria-label="labelledBy === null ? title : undefined" @close="close()">
     <template v-if="shown !== null">
-      <CromConflictResolver :db="shown.db" :id="shown.id" :thing="shown.thing" :texts="props.texts" @resolved="resolved" />
+      <CromConflictResolver :db="shown.db" :id="shown.id" :thing="shown.thing" :texts="props.texts" @resolved="resolved">
+        <template v-if="slots.fields !== undefined" #default><slot name="fields" /></template>
+      </CromConflictResolver>
       <div class="crom-dialog__actions">
         <button type="button" class="crom-button" @click="close()">{{ texts("form.conflict.close") }}</button>
       </div>

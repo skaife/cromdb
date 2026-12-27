@@ -2,10 +2,16 @@
 // A document in conflict, on useConflict: its versions side by side, field
 // by field, with the fields that differ marked, and three ways to resolve
 // it: keep one version, save new content (starting from a chosen version,
-// each field edited as text, a date or JSON), or delete the document. Each
+// each field edited with the form's own control, or as text, a date or
+// JSON), or delete the document. Each
 // choice asks first. Each sends the conflict's version: if the conflict
 // changed meanwhile, it is read again and shown as it is now, with a note,
 // and new content being edited stays.
+//
+// The form's fields give the rows their labels and values, and new content
+// its controls: opened from a form, that form's; or the fields in the
+// default slot, written as in a form (and drawn there only to be asked).
+// Fields of the document that none of them is for come after, by name.
 //
 // Only the versions the person can read are listed; the server says
 // nothing of the others.
@@ -23,15 +29,17 @@
 // Keep: an ordered list of versions, each a heading and a description list,
 // in place of the table (never both, so a screen reader meets one).
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowReactive, shallowRef, useId, useTemplateRef, watch } from "vue";
 import type { ConflictVersion, DocumentAccess } from "@cromdb/client";
 import { useConflict, useCromDBClient, useSession } from "@cromdb/vue";
+import { copyValue, putValue, sameValue, usePeopleNames, valueAt } from "@cromdb/vue/internal";
 import CromConfirmDialog from "./CromConfirmDialog.vue";
 import CromPersonName from "./CromPersonName.vue";
-import { useTexts, type Texts } from "./context.js";
+import { FORM_GROUP_KEY, FORM_KEY, useTexts, type Texts } from "./context.js";
+import { bareContext, FieldCollector, FieldControl, hasControl, RESOLVER_FIELDS_KEY, useFieldRegistry, type DescribedField } from "./described.js";
 import { errorText } from "./errors.js";
 import { formatMoment } from "./format.js";
-import { conflictRows, editorContent, editorRows, listAdmits, orderVersions, sameNames, type EditorRow } from "./resolver.js";
+import { conflictRows, editorContent, editorItems, listAdmits, orderVersions, sameNames, type EditorItem } from "./resolver.js";
 import type { TextsProp } from "./texts.js";
 
 type Content = Record<string, unknown>;
@@ -56,6 +64,17 @@ const props = withDefaults(
 const emit = defineEmits<{
   /** The conflict is resolved: by keeping a version, with new content, or by deleting the document. */
   resolved: [how: "kept" | "new" | "deleted"];
+}>();
+
+const slots = defineSlots<{
+  /**
+   * The document's fields, written as in a form (CromTextField,
+   * CromCheckbox, your own), for the rows' labels and values and the
+   * controls new content is edited with. Default: the fields of the form
+   * the resolver was opened from; on a page of its own, none, and fields go
+   * by their names.
+   */
+  default?(): unknown;
 }>();
 
 const own = useTexts(() => props.texts);
@@ -117,7 +136,35 @@ onMounted(() => {
 onBeforeUnmount(() => watcher?.disconnect());
 
 const versions = computed<Version[]>(() => orderVersions(conflict.conflict.value?.versions ?? []));
-const rows = computed(() => conflictRows(versions.value));
+
+// The fields: those in the slot, else the form's.
+const formFields = inject(RESOLVER_FIELDS_KEY, () => []);
+const given = useFieldRegistry();
+const collecting = bareContext(resolver.texts, locale, { addField: given.add });
+const fields = computed<readonly DescribedField[]>(() => (slots.default !== undefined ? given.fields.value : formFields()));
+const labelOf = (field: DescribedField): string | null => {
+  const label = field.said.label?.() ?? field.instance.props["label"];
+  return typeof label === "string" && label !== "" ? label : null;
+};
+const people = usePeopleNames(() =>
+  fields.value.flatMap((field) => versions.value.flatMap((version) => (version.deleted ? [] : (field.said.people?.(valueAt(version.document.content, field.name)) ?? [])).map((person) => person.id))),
+);
+/** A value as the field shows it: people by their names now, as CromPersonField does. */
+function written(field: DescribedField, value: unknown): string | null {
+  const { said } = field;
+  if (said.people !== undefined) return said.people(value)?.map((person) => people.name(person.id) ?? (person.name || resolver.texts("person.unknown"))).join(", ") ?? null;
+  return said.format?.(value) ?? null;
+}
+const rows = computed(() =>
+  conflictRows(
+    versions.value,
+    fields.value.flatMap((field) => {
+      const label = labelOf(field);
+      return label === null ? [] : [{ pointer: field.name, label, format: (value: unknown) => written(field, value) }];
+    }),
+    resolver.texts("field.empty"),
+  ),
+);
 const kept = computed(() => versions.value.filter((version) => !version.deleted));
 /** The versions new content can start from: readers and writers come from it. */
 const startable = computed(() => kept.value.filter((version) => keepable(version)));
@@ -145,16 +192,63 @@ const anyDeleted = computed(() => versions.value.some((version) => version.delet
 
 const versionName = (index: number, version: Version) => (version.isPrimary ? resolver.texts("resolver.versionShown", { n: String(index + 1) }) : resolver.texts("resolver.version", { n: String(index + 1) }));
 
-/** New content being edited: the version it started from, and its fields. */
-const editing = ref<{ from: string; rows: EditorRow[] } | null>(null);
+/** New content being edited: the version it started from, the content the form's fields change, and what is shown to edit it. */
+const editing = shallowRef<{ readonly from: string; readonly draft: Content; readonly fields: readonly DescribedField[]; readonly items: readonly EditorItem[] } | null>(null);
+/** Counts the starts, so each draws its controls afresh. */
+const started = ref(0);
 const problems = ref<ReadonlyMap<string, "badJson" | "badDate">>(new Map());
 
 function startFrom(versionId: string): void {
   const version = startable.value.find((candidate) => candidate.document.id === versionId);
   if (version === undefined) return;
-  editing.value = { from: versionId, rows: editorRows(version.document.content) };
+  const { content } = version.document;
+  const now = fields.value;
+  const items = editorItems(
+    content,
+    now.map((field) => ({
+      pointer: field.name,
+      label: labelOf(field),
+      edits: (value) => hasControl(field, now) && (value === undefined || value === null || field.said.edits?.(value) !== false),
+    })),
+  );
+  editing.value = { from: versionId, draft: reactive(copyValue(content)), fields: now, items: items.map((item) => ("row" in item ? { row: reactive(item.row) } : item)) };
+  started.value++;
   problems.value = new Map();
 }
+
+// Stored derived values (a field's derive), as in a form: written when what they are made from changes, and before saving.
+const derived = shallowReactive(new Map<string, (content: Content) => unknown>());
+function applyDerived(draft: Content): void {
+  for (const [field, derive] of derived) {
+    const value = derive(draft);
+    if (!sameValue(value, valueAt(draft, field))) putValue(draft, field, copyValue(value));
+  }
+}
+watch(
+  () => {
+    const draft = editing.value?.draft;
+    return draft === undefined ? null : { draft, values: [...derived].map(([field, derive]) => [field, derive(draft)]) };
+  },
+  (now, before) => {
+    // Not on starting, nor as the fields come: only when the person changes something.
+    if (now !== null && before != null && now.draft === before.draft && now.values.length === before.values.length && !sameValue(now.values, before.values)) applyDerived(now.draft);
+  },
+);
+const editor = bareContext(resolver.texts, locale, {
+  mode: computed(() => "edit" as const),
+  content: computed(() => editing.value?.draft ?? null),
+  set(field, value) {
+    if (editing.value !== null) putValue(editing.value.draft, field, value);
+  },
+  addDerived(field, derive) {
+    derived.set(field, derive);
+    return () => {
+      if (derived.get(field) === derive) derived.delete(field);
+    };
+  },
+});
+provide(FORM_KEY, editor);
+provide(FORM_GROUP_KEY, { document: () => editor });
 
 async function openEditor(): Promise<void> {
   const first = startable.value[0];
@@ -194,7 +288,8 @@ async function keep(index: number, version: Version): Promise<void> {
 async function saveNew(): Promise<void> {
   const current = editing.value;
   if (current === null) return;
-  const built = editorContent(current.rows);
+  applyDerived(current.draft);
+  const built = editorContent(current.draft, current.items.flatMap((item) => ("row" in item ? [item.row] : [])));
   if (!built.ok) {
     problems.value = built.problems;
     return;
@@ -226,8 +321,8 @@ async function remove(): Promise<void> {
 const fieldId = (index: number) => `${ids}-field-${index}`;
 const cardHeading = computed(() => `h${Math.min(props.headingLevel + 1, 6)}`);
 const stackLabel = computed(() => resolver.texts("resolver.versionsStacked"));
-const problemText = (field: string) => {
-  const problem = problems.value.get(field);
+const problemText = (pointer: string) => {
+  const problem = problems.value.get(pointer);
   return problem === undefined ? null : problem === "badJson" ? resolver.texts("resolver.editor.badJson") : resolver.texts("resolver.editor.badDate");
 };
 
@@ -298,9 +393,9 @@ defineExpose({ refresh: conflict.refresh });
                 <dd>{{ version.deleted ? resolver.texts("resolver.deletedYes") : resolver.texts("resolver.deletedNo") }}</dd>
               </div>
               <template v-if="!version.deleted">
-                <div v-for="row in rows" :key="row.field" :class="['crom-resolver__item', { 'crom-resolver__item--differs': row.differs }]">
+                <div v-for="row in rows" :key="row.pointer" :class="['crom-resolver__item', { 'crom-resolver__item--differs': row.differs }]">
                   <dt>
-                    <span class="crom-resolver__field">{{ row.field }}</span>
+                    <span :class="row.labelled ? 'crom-resolver__label' : 'crom-resolver__field'">{{ row.field }}</span>
                     <span v-if="row.differs" class="crom-resolver__differs">{{ resolver.texts("resolver.differs") }}</span>
                   </dt>
                   <dd :class="{ 'crom-resolver__value--muted': row.cells[index]?.kind !== 'value', 'crom-resolver__value--json': row.cells[index]?.json }">
@@ -374,9 +469,9 @@ defineExpose({ refresh: conflict.refresh });
                   {{ version.deleted ? resolver.texts("resolver.deletedYes") : resolver.texts("resolver.deletedNo") }}
                 </td>
               </tr>
-              <tr v-for="row in rows" :key="row.field" :class="['crom-resolver__row', { 'crom-resolver__row--differs': row.differs }]">
+              <tr v-for="row in rows" :key="row.pointer" :class="['crom-resolver__row', { 'crom-resolver__row--differs': row.differs }]">
                 <th scope="row">
-                  <span class="crom-resolver__field">{{ row.field }}</span>
+                  <span :class="row.labelled ? 'crom-resolver__label' : 'crom-resolver__field'">{{ row.field }}</span>
                   <span v-if="row.differs" class="crom-resolver__differs">{{ resolver.texts("resolver.differs") }}</span>
                 </th>
                 <td v-for="(cell, index) in row.cells" :key="index" :class="{ 'crom-resolver__value--muted': cell.kind !== 'value', 'crom-resolver__value--json': cell.json }">
@@ -422,36 +517,39 @@ defineExpose({ refresh: conflict.refresh });
             </select>
             <p class="crom-field__hint">{{ resolver.texts("resolver.editor.access") }}</p>
           </div>
-          <div v-for="(row, index) in editing.rows" :key="row.field" class="crom-field">
-            <label class="crom-field__label" :for="fieldId(index)">
-              <span class="crom-resolver__field">{{ row.field }}</span>
-            </label>
-            <textarea
-              v-if="row.multiline"
-              :id="fieldId(index)"
-              v-model="row.text"
-              :class="['crom-field__control', { 'crom-resolver__value--json': row.kind === 'json' }]"
-              rows="3"
-              spellcheck="false"
-              :aria-invalid="problemText(row.field) !== null"
-              :aria-describedby="`${fieldId(index)}-hint`"
-            />
-            <input
-              v-else
-              :id="fieldId(index)"
-              v-model="row.text"
-              class="crom-field__control"
-              type="text"
-              :spellcheck="row.kind === 'text'"
-              :aria-invalid="problemText(row.field) !== null"
-              :aria-describedby="`${fieldId(index)}-hint`"
-            />
-            <p :id="`${fieldId(index)}-hint`" :class="problemText(row.field) === null ? 'crom-field__hint' : 'crom-field__note'">
-              <template v-if="problemText(row.field) !== null">{{ problemText(row.field) }}</template>
-              <template v-else-if="row.kind === 'json'">{{ resolver.texts("resolver.editor.json") }}</template>
-              <template v-else-if="row.kind === 'date'">{{ resolver.texts("resolver.editor.date") }}</template>
-            </p>
-          </div>
+          <template v-for="(item, index) in editing.items" :key="`${started}-${index}`">
+            <FieldControl v-if="'field' in item" :field="editing.fields[item.field] as DescribedField" />
+            <div v-else class="crom-field">
+              <label class="crom-field__label" :for="fieldId(index)">
+                <span :class="item.row.labelled ? 'crom-resolver__label' : 'crom-resolver__field'">{{ item.row.field }}</span>
+              </label>
+              <textarea
+                v-if="item.row.multiline"
+                :id="fieldId(index)"
+                v-model="item.row.text"
+                :class="['crom-field__control', { 'crom-resolver__value--json': item.row.kind === 'json' }]"
+                rows="3"
+                spellcheck="false"
+                :aria-invalid="problemText(item.row.pointer) !== null"
+                :aria-describedby="`${fieldId(index)}-hint`"
+              />
+              <input
+                v-else
+                :id="fieldId(index)"
+                v-model="item.row.text"
+                class="crom-field__control"
+                type="text"
+                :spellcheck="item.row.kind === 'text'"
+                :aria-invalid="problemText(item.row.pointer) !== null"
+                :aria-describedby="`${fieldId(index)}-hint`"
+              />
+              <p :id="`${fieldId(index)}-hint`" :class="problemText(item.row.pointer) === null ? 'crom-field__hint' : 'crom-field__note'">
+                <template v-if="problemText(item.row.pointer) !== null">{{ problemText(item.row.pointer) }}</template>
+                <template v-else-if="item.row.kind === 'json'">{{ resolver.texts("resolver.editor.json") }}</template>
+                <template v-else-if="item.row.kind === 'date'">{{ resolver.texts("resolver.editor.date") }}</template>
+              </p>
+            </div>
+          </template>
           <p v-if="problems.size > 0" class="crom-field__note" role="alert">{{ resolver.texts("resolver.editor.fix", { count: problems.size }) }}</p>
           <div class="crom-resolver__actions">
             <button type="button" class="crom-button crom-button--primary" :disabled="busy" @click="saveNew()">{{ resolver.texts("resolver.editor.save") }}</button>
@@ -461,5 +559,6 @@ defineExpose({ refresh: conflict.refresh });
       </template>
     </template>
     <CromConfirmDialog ref="dialog" :texts="props.texts" />
+    <FieldCollector v-if="slots.default !== undefined" :context="collecting"><slot /></FieldCollector>
   </section>
 </template>

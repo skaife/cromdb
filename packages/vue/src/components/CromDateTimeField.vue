@@ -5,6 +5,7 @@
 
 import { computed } from "vue";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps } from "./field.js";
 import { formatDateTime, localDateTime, momentOf, zoneName } from "./format.js";
 
@@ -16,6 +17,7 @@ const props = defineProps<
 >();
 
 const field = useCromField<unknown>(fieldOptions(props, "CromDateTimeField"));
+describeField(field, { edits: (value) => value instanceof Date && !Number.isNaN(value.getTime()) });
 const local = computed({
   get: () => {
     const value = field.value.value;

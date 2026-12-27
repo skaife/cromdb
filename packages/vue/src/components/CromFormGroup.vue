@@ -65,6 +65,8 @@ const slots = defineSlots<{
   banner?(props: { doc: string; state: BannerState | null; title: string; text: string; message: string | null; actions: BannerActions }): unknown;
   /** In a document's "in conflict" banner: a link to where the conflict is resolved. */
   conflict?(props: { doc: string; id: string }): unknown;
+  /** The fields the conflict resolver shows and edits a document with, in place of the group's own for it. */
+  "resolver-fields"?(props: { doc: string }): unknown;
   /** Replaces the action bar. */
   actions?(props: { mode: FormMode; dirty: boolean; saving: boolean; edit: () => void; save: () => Promise<boolean>; cancel: () => Promise<boolean> }): unknown;
 }>();
@@ -77,6 +79,8 @@ const dialog = useTemplateRef<InstanceType<typeof CromConfirmDialog>>("dialog");
 const resolverDialog = useTemplateRef<InstanceType<typeof CromResolverDialog>>("resolverDialog");
 /** The resolver's dialog is made the first time it is needed (a list's rows would each have one). */
 const resolverWanted = ref(false);
+/** The document the resolver is open for. */
+const resolverDoc = ref(first);
 const { texts: groupTexts } = useTexts(() => props.texts);
 const allNew = names.every((name) => props.documents[name]?.[1] === null);
 const chosenMode = ref<FormMode>(props.mode ?? (allNew ? "edit" : "read"));
@@ -193,6 +197,7 @@ async function resolveConflict(name: string, doc: FormDocument): Promise<void> {
   const id = doc.banner.currentId.value;
   const db = props.documents[name]?.[0];
   if (id === null || db === undefined) return;
+  resolverDoc.value = name;
   resolverWanted.value = true;
   await nextTick();
   if (resolverDialog.value !== null && (await resolverDialog.value.open(db, id, props.things[name] ?? props.thing))) await doc.reload();
@@ -232,6 +237,8 @@ defineExpose({ edit, save, cancel, mode, dirty, saving });
       <CromActionBar v-if="actionBar && ready" />
     </slot>
     <CromConfirmDialog ref="dialog" :texts="props.texts" />
-    <CromResolverDialog v-if="resolverWanted" ref="resolverDialog" :texts="props.texts" />
+    <CromResolverDialog v-if="resolverWanted" ref="resolverDialog" :fields="docs[resolverDoc]?.fields.value ?? []" :texts="props.texts">
+      <template v-if="slots['resolver-fields'] !== undefined" #fields><slot name="resolver-fields" :doc="resolverDoc" /></template>
+    </CromResolverDialog>
   </form>
 </template>

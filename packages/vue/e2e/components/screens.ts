@@ -108,3 +108,66 @@ export async function personIdOn(page: Page): Promise<string> {
 }
 
 export const field = (page: Page, label: string) => page.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd[1]");
+
+type Json = Record<string, unknown>;
+
+/**
+ * A replication conflict needs two servers; here the browser is told of one.
+ * Tells page the task id is in conflict: the document says inConflict, and
+ * the conflict has two versions (Ada's, shown now, and Bob's), until it is
+ * resolved. bobs: more that Bob's version changes. staleOnce: the next
+ * resolve answers 412, and a third version arrives first. The bodies sent are kept in sent.
+ */
+export async function conflictFor(page: Page, db: string, id: string, bobId: string, bobs: Json = {}) {
+  const path = `/api/v0/databases/${db}/documents/${id}`;
+  const real = (await api<Json>(page, "GET", path)).body;
+  const content = real["content"] as Json;
+  const version = (versionId: string, more: Json, by: string, at: string) => ({
+    document: { ...real, id: versionId, content: { ...content, ...more }, updatedBy: by, updatedAt: at },
+    isPrimary: versionId === id,
+    authorized: true,
+    deleted: false,
+  });
+  const state = {
+    resolved: false,
+    staleOnce: false,
+    /** What the document says the person may do; null: as the server says. */
+    access: null as Json | null,
+    sent: [] as Json[],
+    conflict: {
+      primaryId: id,
+      version: "c1",
+      versions: [
+        version(id, { notes: "Buy paint for the porch. Check the color card in the garage first." }, String(real["updatedBy"]), "2026-12-20T09:00:00.000Z"),
+        version(`${id}-bob`, { status: "Done", notes: "Bob painted it.", ...bobs }, bobId, "2026-12-20T09:05:00.000Z"),
+      ],
+    },
+  };
+  await page.route(`**${path}`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as Json;
+    await route.fulfill({ response, json: { ...body, inConflict: !state.resolved, ...(state.access === null ? {} : { access: state.access }) } });
+  });
+  await page.route(`**${path}/conflict`, async (route) => {
+    if (state.resolved) return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "This document isn't in conflict." } } });
+    await route.fulfill({ status: 200, json: state.conflict, headers: { etag: `"${state.conflict.version}"` } });
+  });
+  await page.route(`**${path}/conflict/resolve`, async (route) => {
+    const body = route.request().postDataJSON() as Json;
+    if (state.staleOnce) {
+      state.staleOnce = false;
+      state.conflict = {
+        ...state.conflict,
+        version: "c2",
+        versions: [...state.conflict.versions, version(`${id}-third`, { status: "Open", notes: "A third version, from another server." }, bobId, "2026-12-20T09:07:00.000Z")],
+      };
+      return route.fulfill({ status: 412, json: { error: { code: "STALE_VERSION", message: "The conflict changed." } } });
+    }
+    expect(route.request().headers()["if-match"]).toBe(`"${state.conflict.version}"`);
+    state.sent.push(body);
+    state.resolved = true;
+    await route.fulfill({ status: 200, json: { editedThroughConflict: false } });
+  });
+  return state;
+}

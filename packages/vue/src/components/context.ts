@@ -6,6 +6,7 @@ import { computed, inject, toValue, type ComputedRef, type InjectionKey, type Ma
 import type { DocumentAccess, StoredDocument } from "@cromdb/client";
 import type { CromTextParams, FieldChange } from "@cromdb/vue";
 import { useCromDBContext } from "@cromdb/vue/internal";
+import type { DescribedField } from "./described.js";
 import { ENGLISH, formatText, type TextKey, type TextsProp } from "./texts.js";
 
 /** Gives a built-in text by key, filled in. */
@@ -79,6 +80,8 @@ export interface FormContext {
   addDerived(field: string, derive: (content: Record<string, unknown>) => unknown): () => void;
   /** A field's value for a new document that has none (default). */
   addDefault(field: string, value: unknown): void;
+  /** A field tells the form what it is, for the conflict resolver. Returns what removes it. */
+  addField?(field: DescribedField): () => void;
   /** Asks before unsaved changes are thrown away; true when the person says so, or there are none. */
   confirmDiscard(): Promise<boolean>;
   /** The form is inside another (a list's row in a form): it is drawn as a group, not a form element, and Save is a plain button. */

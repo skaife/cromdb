@@ -9,6 +9,7 @@
 // own field is useCromField plus this.
 
 import { computed } from "vue";
+import { describeField } from "./described.js";
 import type { CromFieldState } from "./field.js";
 import { isEmpty, plainText } from "./format.js";
 
@@ -35,6 +36,7 @@ defineSlots<{
 
 const field = computed(() => props.field);
 const write = (value: unknown) => (props.format ?? plainText)(value);
+describeField(props.field, { label: () => props.label, format: write });
 const classes = computed(() => [
   "crom-field",
   `crom-field--${field.value.mode.value}`,

@@ -9,6 +9,7 @@
 import { computed, ref } from "vue";
 import { sameValue } from "@cromdb/vue/internal";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps, type SelectOption } from "./field.js";
 import { formatList, plainText } from "./format.js";
 import { scrollToOption } from "./listbox.js";
@@ -21,6 +22,7 @@ const props = defineProps<
 >();
 
 const field = useCromField<unknown>(fieldOptions(props, "CromMultiSelect"));
+describeField(field, { edits: Array.isArray });
 const items = computed(() => props.options.map((option) => (typeof option === "string" ? { value: option, label: option } : option)));
 const labelOf = (value: unknown) => items.value.find((item) => sameValue(item.value, value))?.label ?? plainText(value);
 const chosen = computed(() => chosenList(field.value.value));

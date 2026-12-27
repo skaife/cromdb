@@ -28,6 +28,13 @@ export function formatDate(value: unknown, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(time);
 }
 
+/** A date as CromDateField stores it, of a day there is. */
+export function isDate(value: unknown): boolean {
+  if (typeof value !== "string" || !DATE.test(value)) return false;
+  const time = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(time.getTime()) && time.toISOString().startsWith(value);
+}
+
 /** A moment (an ISO 8601 string or a Date) in the locale's way, in the viewer's time zone. */
 export function formatMoment(value: string | Date, locale: string): string {
   const time = typeof value === "string" ? new Date(value) : value;
@@ -66,6 +73,12 @@ export function formatTime(value: unknown, locale: string): string {
   const time = Date.UTC(2000, 0, 1, Number(parts[1]), Number(parts[2]), Number(parts[3] ?? 0));
   if (Number.isNaN(time)) return value;
   return new Intl.DateTimeFormat(locale, { timeStyle: parts[3] === undefined ? "short" : "medium", timeZone: "UTC" }).format(time);
+}
+
+/** A time as CromTimeField stores it, of a day's 24 hours. */
+export function isTime(value: unknown): boolean {
+  const parts = typeof value === "string" ? TIME.exec(value) : null;
+  return parts !== null && Number(parts[1]) < 24 && Number(parts[2]) < 60 && Number(parts[3] ?? 0) < 60;
 }
 
 /** A datetime (a Date) in the locale's way, in timeZone (default: the viewer's), naming the zone when one is given. Anything else as text. */

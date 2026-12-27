@@ -9,9 +9,11 @@ import type { DocumentAccess, StoredDocument } from "@cromdb/client";
 import { useDocument, useNewDocument, usePersonName, useSession, type EditedDocument, type FieldChange, type Stale } from "@cromdb/vue";
 import { addComputedFields, addDefaultValue, copyValue, putValue, sameValue, valueAt } from "@cromdb/vue/internal";
 import { useTexts, type BannerActions, type BannerState, type ConfirmOptions, type FormContext, type FormMode, type SaveAs, type SaveChangeResult, type Texts } from "./context.js";
+import { useFieldRegistry, type DescribedField } from "./described.js";
 import { errorText, unreachable } from "./errors.js";
 import { formatMoment } from "./format.js";
 import type { KeptAlreadyMade } from "./list.js";
+import { useOtherVersions, type KeptOthers } from "./others.js";
 import type { TextsProp } from "./texts.js";
 
 type Content = Record<string, unknown>;
@@ -54,6 +56,8 @@ export interface FormDocumentOptions {
   readonly controls: () => { save(): Promise<boolean>; cancel(): Promise<boolean> };
   /** Where the "already made" banner is kept, when the form's list keeps it (a row, drawn again when it moves to another group). */
   readonly alreadyMade?: Ref<KeptAlreadyMade | null> | undefined;
+  /** Where who made the other versions of a document in conflict is kept, the same way. */
+  readonly otherVersions?: Ref<KeptOthers | null> | undefined;
 }
 
 /**
@@ -84,6 +88,8 @@ export interface FormDocument {
   /** What the fields and buttons inside use. */
   readonly context: FormContext;
   readonly banner: BannerView;
+  /** The form's fields for this document, as they describe themselves, for the conflict resolver. */
+  readonly fields: ComputedRef<readonly DescribedField[]>;
   /** The document as last loaded or saved (or just made). */
   readonly shownDocument: ComputedRef<StoredDocument<Content> | null>;
   readonly mode: ComputedRef<FormMode>;
@@ -297,6 +303,14 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
   const theirs = usePersonName(() => existing.stale.value?.theirs?.updatedBy);
   /** Whoever already made the person's changes. */
   const madeBy = usePersonName(() => alreadyMade.value?.by);
+  /** Who made the versions of a conflict that aren't shown. */
+  const conflictText = useOtherVersions({
+    db: options.db,
+    document: () => (isNew.value || !existing.inConflict.value ? null : shownDocument.value),
+    texts,
+    locale: own.locale,
+    kept: options.otherVersions,
+  });
   const hasConflictLink = computed(() => options.hasConflictSlot() || options.conflictLink() !== undefined);
 
   const bannerTitle = computed(() => {
@@ -367,7 +381,7 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
       case "restored":
         return texts("form.restored.text");
       case "conflict":
-        return texts("form.conflict.text");
+        return conflictText.value ?? texts("form.conflict.text");
       default:
         return "";
     }
@@ -563,7 +577,9 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
     resolveConflict: () => undefined,
   };
 
+  const registry = useFieldRegistry();
   const context: FormContext = {
+    addField: registry.add,
     mode,
     isNew,
     content,
@@ -602,6 +618,7 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
 
   return {
     context,
+    fields: registry.fields,
     banner: {
       state: bannerState,
       title: bannerTitle,

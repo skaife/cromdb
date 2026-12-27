@@ -9,7 +9,7 @@
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { addressBook, api, unique } from "../helpers.ts";
-import { ada, checkScreen, personAt, personIdOn, refusalsExpected, taskIn } from "./screens.ts";
+import { ada, checkScreen, conflictFor, personAt, PORCH, personIdOn, refusalsExpected, taskIn } from "./screens.ts";
 
 /** Presses Tab (or Shift+Tab) until target has the focus. */
 async function tabTo(page: Page, target: Locator, back = false): Promise<void> {
@@ -75,68 +75,6 @@ test("the table: sorted and rows selected by the keyboard alone", async ({ brows
   await checkScreen(phone.page, info, "phone-table", phone.problems);
   await phone.context.close();
 });
-
-type Json = Record<string, unknown>;
-
-/**
- * Tells page the task id is in conflict: the document says inConflict, and
- * the conflict has two versions (Ada's, shown now, and Bob's), until it is
- * resolved. resolve: what the next resolve answers (412 makes a third
- * version arrive first). The bodies sent are kept in sent.
- */
-async function conflictFor(page: Page, db: string, id: string, bobId: string) {
-  const path = `/api/v0/databases/${db}/documents/${id}`;
-  const real = (await api<Json>(page, "GET", path)).body;
-  const content = real["content"] as Json;
-  const version = (versionId: string, more: Json, by: string, at: string) => ({
-    document: { ...real, id: versionId, content: { ...content, ...more }, updatedBy: by, updatedAt: at },
-    isPrimary: versionId === id,
-    authorized: true,
-    deleted: false,
-  });
-  const state = {
-    resolved: false,
-    staleOnce: false,
-    /** What the document says the person may do; null: as the server says. */
-    access: null as Json | null,
-    sent: [] as Json[],
-    conflict: {
-      primaryId: id,
-      version: "c1",
-      versions: [
-        version(id, { notes: "Buy paint for the porch. Check the color card in the garage first." }, String(real["updatedBy"]), "2026-12-20T09:00:00.000Z"),
-        version(`${id}-bob`, { status: "Done", notes: "Bob painted it." }, bobId, "2026-12-20T09:05:00.000Z"),
-      ],
-    },
-  };
-  await page.route(`**${path}`, async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
-    const body = (await response.json()) as Json;
-    await route.fulfill({ response, json: { ...body, inConflict: !state.resolved, ...(state.access === null ? {} : { access: state.access }) } });
-  });
-  await page.route(`**${path}/conflict`, async (route) => {
-    if (state.resolved) return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "This document isn't in conflict." } } });
-    await route.fulfill({ status: 200, json: state.conflict, headers: { etag: `"${state.conflict.version}"` } });
-  });
-  await page.route(`**${path}/conflict/resolve`, async (route) => {
-    const body = route.request().postDataJSON() as Json;
-    if (state.staleOnce) {
-      state.staleOnce = false;
-      state.conflict = {
-        ...state.conflict,
-        version: "c2",
-        versions: [...state.conflict.versions, version(`${id}-third`, { status: "Open", notes: "A third version, from another server." }, bobId, "2026-12-20T09:07:00.000Z")],
-      };
-      return route.fulfill({ status: 412, json: { error: { code: "STALE_VERSION", message: "The conflict changed." } } });
-    }
-    expect(route.request().headers()["if-match"]).toBe(`"${state.conflict.version}"`);
-    state.sent.push(body);
-    state.resolved = true;
-    await route.fulfill({ status: 200, json: { editedThroughConflict: false } });
-  });
-  return state;
-}
 
 test("the resolver: a version kept by the keyboard alone, after the conflict changed meanwhile", async ({ browser }, info) => {
   const bob = await personAt(browser, "bob", "/");
@@ -208,11 +146,11 @@ test("the resolver from the form's banner, in a dialog: new content saved as the
   await dialog.getByRole("button", { name: "Save new content" }).click();
   await expect(dialog.getByRole("heading", { name: "New content" })).toBeFocused();
   await dialog.getByLabel("Start from").selectOption({ label: "Version 2" });
-  await expect(dialog.getByLabel("notes", { exact: true })).toHaveValue("Bob painted it.");
-  await dialog.getByLabel("notes", { exact: true }).fill("Bob painted it. Ada touched up the trim.");
+  await expect(dialog.getByLabel("Notes", { exact: true })).toHaveValue("Bob painted it.");
+  await dialog.getByLabel("Notes", { exact: true }).fill("Bob painted it. Ada touched up the trim.");
   await checkScreen(page, info, "resolver-dialog", problems);
   // Enter in a field saves nothing: the dialog is outside the form.
-  await dialog.getByLabel("title", { exact: true }).press("Enter");
+  await dialog.getByLabel("Title", { exact: true }).press("Enter");
   await dialog.getByRole("button", { name: "Save as the resolution" }).click();
   await page.getByRole("dialog", { name: "Save this as the task?" }).getByRole("button", { name: "Save" }).click();
   await expect(dialog.getByText("The conflict is resolved.")).toBeVisible();
@@ -255,4 +193,74 @@ test("the resolver for someone who may only read the task: the versions, and no 
   await expect(dialog.getByRole("button", { name: /^Keep|Save new content|Delete the task/ })).toHaveCount(0);
   await checkScreen(page, info, "resolver-read-only", problems);
   await context.close();
+});
+
+for (const theme of ["clean", "compact", "high-contrast"] as const) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`the resolver from a form in the ${theme} theme, ${colorScheme}: the form's labels and values, and new content edited with its fields`, async ({ browser }, info) => {
+      const { context, page, problems } = await ada(browser, { colorScheme });
+      const { db, id, path } = await taskIn(page, info);
+      const me = await personIdOn(page);
+      const state = await conflictFor(page, db, id, me, { due: "2027-01-05", done: true, assignee: { id: me, name: "Ada" }, room: { floor: 2 } });
+      await page.goto(`${path}?resolver&quick&theme=${theme}`);
+      await page.getByRole("button", { name: "Resolve the conflict" }).click();
+      const dialog = page.getByRole("dialog", { name: "Resolve the conflict" });
+      const row = (name: string) => dialog.getByRole("row", { name: new RegExp(`^${name}`) }).getByRole("cell");
+      await expect(row("Due")).toHaveText(["Dec 30, 2026", "Jan 5, 2027"]);
+      await expect(row("Done")).toHaveText(["Not set", "Yes"]);
+      await expect(row("Assignee")).toHaveText(["Not set", "Ada Admin"]);
+      // What the form has no field for comes last, by name.
+      await expect(row("room")).toHaveText(["(no field)", '{"floor":2}']);
+      await expect(dialog.getByRole("rowheader").last()).toContainText("room");
+      await dialog.getByRole("button", { name: "Save new content" }).click();
+      await dialog.getByLabel("Start from").selectOption({ label: "Version 2" });
+      await expect(dialog.getByRole("checkbox", { name: "Done" })).toBeChecked();
+      await dialog.getByRole("checkbox", { name: "Done" }).uncheck();
+      await dialog.getByLabel("Due", { exact: true }).fill("2027-01-06");
+      await checkScreen(page, info, `10-resolver-fields-${theme}-${colorScheme}`, problems);
+      await dialog.getByRole("button", { name: "Save as the resolution" }).click();
+      await page.getByRole("dialog", { name: "Save this as the task?" }).getByRole("button", { name: "Save" }).click();
+      await expect(dialog.getByText("The conflict is resolved.")).toBeVisible();
+      expect(state.sent[0]).toMatchObject({ content: { title: "Paint the porch", due: "2027-01-06", done: false, status: "Done", assignee: { id: me, name: "Ada" }, room: { floor: 2 } } });
+      await context.close();
+    });
+  }
+}
+
+test("the resolver from a form at phone width, by the keyboard alone, and right to left", async ({ browser }, info) => {
+  const phone = await ada(browser, { viewport: { width: 390, height: 844 } });
+  const { db, id, path } = await taskIn(phone.page, info);
+  const state = await conflictFor(phone.page, db, id, await personIdOn(phone.page), { done: true });
+  await phone.page.goto(`${path}?resolver&quick`);
+  await phone.page.getByRole("button", { name: "Resolve the conflict" }).click();
+  const dialog = phone.page.getByRole("dialog", { name: "Resolve the conflict" });
+  const second = dialog.getByRole("listitem").filter({ has: phone.page.getByRole("heading", { name: "Version 2" }) });
+  await expect(second.getByRole("term").filter({ hasText: /^\s*Done\s*Differs/ })).toBeVisible();
+  // The focus is on Close, the last control: the only one while the versions load.
+  await tabTo(phone.page, dialog.getByRole("button", { name: "Save new content" }), true);
+  await phone.page.keyboard.press("Enter");
+  await expect(dialog.getByRole("heading", { name: "New content" })).toBeFocused();
+  await tabTo(phone.page, dialog.getByRole("checkbox", { name: "Done" }));
+  await phone.page.keyboard.press("Space");
+  await expect(dialog.getByRole("checkbox", { name: "Done" })).toBeChecked();
+  await checkScreen(phone.page, info, "10-phone-resolver-fields", phone.problems);
+  await tabTo(phone.page, dialog.getByRole("button", { name: "Save as the resolution" }));
+  await phone.page.keyboard.press("Enter");
+  await expect(phone.page.getByRole("dialog", { name: "Save this as the task?" }).getByRole("button", { name: "Save" })).toBeFocused();
+  await phone.page.keyboard.press("Enter");
+  await expect(dialog.getByText("The conflict is resolved.")).toBeVisible();
+  // Tabbing through the other fields changed nothing in them.
+  const { progress, ...content } = (state.sent[0] as { content: Record<string, unknown> }).content;
+  expect(content).toEqual({ ...PORCH, notes: "Buy paint for the porch. Check the color card in the garage first.", done: true });
+  expect(progress).toBe(0.5);
+  await phone.context.close();
+
+  const rtl = await ada(browser);
+  const again = await taskIn(rtl.page, info);
+  await conflictFor(rtl.page, again.db, again.id, await personIdOn(rtl.page), { done: true });
+  await rtl.page.goto(`${again.path}?resolver&quick&rtl`);
+  await rtl.page.getByRole("button", { name: "Resolve the conflict" }).click();
+  await rtl.page.getByRole("dialog").getByRole("button", { name: "Save new content" }).click();
+  await checkScreen(rtl.page, info, "10-rtl-resolver-fields", rtl.problems);
+  await rtl.context.close();
 });

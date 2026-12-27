@@ -8,6 +8,7 @@
 import { computed } from "vue";
 import { sameValue } from "@cromdb/vue/internal";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps, type SelectOption } from "./field.js";
 import { formatList, plainText } from "./format.js";
 import { chosenList, inOptionsOrder } from "./lists.js";
@@ -31,6 +32,8 @@ const chosen = computed(() => chosenList(field.value.value));
 /** The options, then values they don't hold. */
 const shownItems = computed(() => [...items.value, ...chosen.value.filter((value) => !items.value.some((item) => sameValue(item.value, value))).map((value) => ({ value, label: plainText(value) }))]);
 const format = (value: unknown) => formatList(chosenList(value).map(labelOf), field.locale);
+// Read as boxes it is drawn without CromFieldShell, which says the label and the format.
+describeField(field, { label: () => props.label, format, edits: Array.isArray });
 const box = computed(() => field.mode.value === "read" && props.readAs === "box");
 const isChosen = (value: unknown) => chosen.value.some((candidate) => sameValue(candidate, value));
 const idOf = (index: number) => (index === 0 ? field.id : `${field.id}-${index}`);

@@ -104,6 +104,11 @@ const slots = defineSlots<{
   banner?(props: { state: BannerState | null; title: string; text: string; message: string | null; actions: BannerActions }): unknown;
   /** In the "in conflict" banner: a link to where the conflict is resolved (a RouterLink, say). */
   conflict?(props: { id: string }): unknown;
+  /**
+   * The fields the conflict resolver shows and edits with, in place of the
+   * form's own: for a small form (a list's row) whose document has more.
+   */
+  "resolver-fields"?(): unknown;
   /** Replaces the action bar. */
   actions?(props: { mode: FormMode; dirty: boolean; saving: boolean; edit: () => void; save: () => Promise<boolean>; cancel: () => Promise<boolean>; remove: () => Promise<boolean> }): unknown;
   /** Replaces the line under the fields in read mode: who made and who last saved the document. */
@@ -168,6 +173,7 @@ const doc = useFormDocument({
   },
   controls: () => ({ save, cancel }),
   alreadyMade: inRow ? listSlot?.alreadyMade : undefined,
+  otherVersions: inRow ? listSlot?.otherVersions : undefined,
 });
 const { mode, content, shownDocument, dirty, saving } = doc;
 if (inRow && listSlot?.holdsWork !== undefined) onScopeDispose(listSlot.holdsWork(() => doc.unsavedWork.value));
@@ -313,6 +319,8 @@ defineExpose({
       <CromActionBar v-if="actionBar && content !== null" />
     </slot>
     <CromConfirmDialog ref="dialog" :texts="props.texts" />
-    <CromResolverDialog v-if="resolverWanted" ref="resolverDialog" :texts="props.texts" />
+    <CromResolverDialog v-if="resolverWanted" ref="resolverDialog" :fields="doc.fields.value" :texts="props.texts">
+      <template v-if="slots['resolver-fields'] !== undefined" #fields><slot name="resolver-fields" /></template>
+    </CromResolverDialog>
   </component>
 </template>

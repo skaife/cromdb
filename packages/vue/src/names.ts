@@ -31,6 +31,8 @@ export interface PersonName {
 interface Entry {
   readonly name: Ref<string | null>;
   readonly known: Ref<boolean>;
+  /** The first call for it ended: until then unknown means not asked yet. */
+  readonly answered: Ref<boolean>;
   /** How many usePersonName show it now. */
   users: number;
   /** Calls made for it. */
@@ -79,6 +81,7 @@ export function nameBook(context: CromDBContext): NameBook {
       for (const id of ids) {
         const entry = entries.get(id);
         if (entry === undefined) continue;
+        entry.answered.value = true;
         if (names?.has(id) === true) {
           entry.name.value = names.get(id) ?? null;
           entry.known.value = true;
@@ -105,7 +108,7 @@ export function nameBook(context: CromDBContext): NameBook {
         if (NOT_PEOPLE.has(id)) return;
         let entry = entries.get(id);
         if (entry === undefined) {
-          entry = { name: ref(null), known: ref(false), users: 0, asked: 0, due: false, timer: undefined };
+          entry = { name: ref(null), known: ref(false), answered: ref(false), users: 0, asked: 0, due: false, timer: undefined };
           entries.set(id, entry);
           ask(id);
         } else if (entry.due) {
@@ -139,5 +142,34 @@ export function usePersonName(personId: MaybeRefOrGetter<string | null | undefin
     name: computed(() => book.entries.get(id.value)?.name.value ?? null),
     known: computed(() => book.entries.get(id.value)?.known.value ?? false),
     isYou: computed(() => id.value !== "" && session.person.value?.personId === id.value),
+  };
+}
+
+/** Several people's names at once. */
+export interface PeopleNames {
+  /** A person's display name; null while unknown, or when they have none yet. */
+  name(id: string): string | null;
+  /** The server has been asked about everyone here: a name still missing isn't known. */
+  readonly answered: ComputedRef<boolean>;
+}
+
+/** The names of the people with these IDs, as usePersonName gives one. Internal: for the components. */
+export function usePeopleNames(personIds: () => readonly string[]): PeopleNames {
+  const book = nameBook(useCromDBContext());
+  const ids = computed(() => [...new Set(personIds())].filter((id) => !NOT_PEOPLE.has(id)).sort());
+  watch(
+    () => ids.value.join("\n"),
+    (_now, _before, onCleanup) => {
+      const used = ids.value;
+      for (const id of used) book.use(id);
+      onCleanup(() => {
+        for (const id of used) book.release(id);
+      });
+    },
+    { immediate: true },
+  );
+  return {
+    name: (id) => book.entries.get(id)?.name.value ?? null,
+    answered: computed(() => ids.value.every((id) => book.entries.get(id)?.answered.value === true)),
   };
 }

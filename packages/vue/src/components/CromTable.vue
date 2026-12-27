@@ -9,7 +9,8 @@
 // Like CromList, it reads again only when asked (refresh), unless
 // refresh-on-focus or refresh-every is set, and a CromForm in a cell for
 // the row's document gets it with no GET; what it saves, deletes or loads
-// again shows in the table at once, sorted.
+// again shows in the table at once, sorted. When a refresh fails the rows
+// stay, and a line under the table says so until one works.
 
 import { computed, ref, toRaw, useId, useTemplateRef, watch } from "vue";
 import type { FindFilter, StoredDocument } from "@cromdb/client";
@@ -75,8 +76,10 @@ const state = useListState({
   limit: props.limit,
   refreshOnFocus: props.refreshOnFocus,
   refreshEvery: props.refreshEvery,
+  texts: table.texts,
+  locale: own.locale,
 });
-const { found } = state;
+const { found, checkFailed } = state;
 useRowFocus(useTemplateRef<HTMLElement>("root"));
 
 /** Each row's context, made once per document: a CromForm in a cell gets the row's document and tells the table what it saved or loaded. */
@@ -242,6 +245,7 @@ defineExpose({ refresh, selected: found.selected, documents: rows, loading: foun
         <span class="crom-list__page" aria-live="polite">{{ table.texts("list.page", { page: found.page.value }) }}</span>
         <button type="button" class="crom-button crom-button--small" :disabled="!found.hasNext.value || found.loading.value" @click="found.next()">{{ table.texts("list.next") }}</button>
       </nav>
+      <p class="crom-table__check-failed" role="status">{{ checkFailed }}</p>
     </template>
   </div>
 </template>

@@ -101,7 +101,10 @@ this change", nothing was written, and the form shows their version), the
 document
 deleted while you were editing (your version is kept, with Save as a new
 one), a session that ended (your work is kept in the tab while you sign in
-again), unsaved changes restored after a reload, and a conflict. The
+again), unsaved changes restored after a reload, and a conflict. From
+0.3.0, a conflict's banner says who made the version that isn't shown:
+"Bob Baker changed this task on another server at the same time." (see
+[The conflict resolver](#the-conflict-resolver)). The
 `banner` slot replaces it. While a form is open it checks for changes made
 elsewhere every 60 seconds and when the tab comes back into view
 (`check-every`, `check-on-focus`).
@@ -264,7 +267,11 @@ again (a refused change, someone saving first) shows in the list at once,
 grouped and sorted, and a row that moves keeps the keyboard focus. A list
 reads again only when asked (its footer's Refresh), unless
 `refresh-on-focus` or `refresh-every` is set. A refresh never drops a row
-whose form has unsaved work. The `add` slot holds a form for a new
+whose form has unsaved work. From 0.3.0, when a refresh fails the rows stay
+and the footer says "Couldn't check for changes.", with when it last
+worked, until one works; a table says it in a line under its rows. A
+`footer` slot of your own gets the words as `checkFailed` (null when the
+last one worked): put them in an element with `role="status"`. The `add` slot holds a form for a new
 document; with `children`, inside a `CromForm`, the list shows the
 documents that belong to the form's document.
 
@@ -320,6 +327,73 @@ the document. Someone who may not change it sees the versions, with a note
 that only someone who may change it can resolve it. For that person the
 resolver's title is the banner's ("This task is in conflict") in place of
 Resolve the conflict, and the form's banner says See the versions.
+
+### Who made the other version
+
+From 0.3.0, the form's banner names whoever made the version that isn't on
+screen, so it is right for everyone: Alice, whose version is shown, reads
+"Bob Baker changed this task on another server at the same time.", and Bob
+reads "You also changed this task on another server at the same time. That
+version isn't the one shown here." A version that deletes the document is
+said as a deletion, and a person whose name isn't known is "Someone else".
+With several people, it names them all, or says how many other versions
+there are when one has no known name or deleted the document. A version
+the person can't read is never hinted at. The names take one request for
+each version of a document in conflict, and none for any other document;
+until they are there the banner says that different versions were saved on
+different servers.
+
+### The form's labels and fields
+
+From 0.3.0, the resolver opened from a form shows the form's labels, and
+values as the form's fields show them: Yes or No, an option's label, a
+date as people read it, a person's name. Save new content edits with the
+same fields. Two things stay as stored, in the resolver's own words and
+editor (text, an ISO date, or JSON):
+
+- What the form has no field for. It comes after the form's fields, by
+  name, so nothing that differs is left out.
+- A value the form's field can't hold (text in a number field, say), or
+  that it would show the same as another version's different value (2.4
+  and 2.3 with no decimals). Opening the editor and saving changes nothing
+  you didn't change.
+
+A small form, such as a list's row with one checkbox, can give the
+resolver more fields than it shows, in its `resolver-fields` slot. They
+take the place of the form's own there:
+
+```vue
+<CromForm :db="db" :id="document.id" thing="item" :action-bar="false" :meta="false">
+  <CromCheckbox name="/done" :label="item" save-on-change />
+  <template #resolver-fields>
+    <CromTextField name="/item" label="Item" />
+    <CromTextField name="/note" label="Note" />
+    <CromCheckbox name="/done" label="In the cart" />
+  </template>
+</CromForm>
+```
+
+On a page of its own, `CromConflictResolver` takes the same fields in its
+default slot. Without them, fields go by their names.
+
+```vue
+<CromConflictResolver :db="db" :id="id" thing="task" @resolved="done">
+  <CromTextField name="/title" label="Title" />
+  <CromDateField name="/due" label="Due" />
+</CromConflictResolver>
+```
+
+A field made by `CromField` works like the field it makes. A field of your
+own works when it is one component with one `useCromField` and
+`CromFieldShell` around its control: the shell's `label` and `format` give
+the label and the text, and the component is the control (its `read` slot
+isn't used). It gets whatever value is stored, as in the form. Without
+`CromFieldShell`, a `label` prop is still used, and the value is shown and
+edited as stored. A component with several fields in it gives their labels
+and texts, and they are edited as stored.
+
+Readers and writers of new content come from the version you start from; a
+form's `access` rule isn't applied.
 
 ## Access
 

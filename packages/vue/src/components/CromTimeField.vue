@@ -5,8 +5,9 @@
 
 import { computed } from "vue";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps } from "./field.js";
-import { formatTime } from "./format.js";
+import { formatTime, isTime } from "./format.js";
 
 const props = defineProps<
   FieldProps & {
@@ -18,6 +19,7 @@ const props = defineProps<
 >();
 
 const field = useCromField<unknown>(fieldOptions(props, "CromTimeField"));
+describeField(field, { edits: isTime });
 const time = computed({
   get: () => (typeof field.value.value === "string" ? field.value.value : ""),
   set: (value: string) => {

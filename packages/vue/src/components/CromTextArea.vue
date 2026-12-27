@@ -3,6 +3,7 @@
 
 import { computed } from "vue";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps } from "./field.js";
 import { plainText } from "./format.js";
 
@@ -18,6 +19,7 @@ const props = withDefaults(
 );
 
 const field = useCromField<unknown>(fieldOptions(props, "CromTextArea"));
+describeField(field, { edits: (value) => typeof value === "string" && !value.includes("\r") });
 const text = computed({
   get: () => plainText(field.value.value),
   set: (value: string) => {

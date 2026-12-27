@@ -162,3 +162,29 @@ test("the shopping list at phone width, and right to left", async ({ browser }, 
   await checkScreen(rtl.page, info, "rtl-list", rtl.problems);
   await rtl.context.close();
 });
+
+for (const theme of ["clean", "compact", "high-contrast"] as const) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`a check for changes that fails, in the ${theme} theme, ${colorScheme}: said by the footer, the rows stay, until one works`, async ({ browser }, info) => {
+      const { context, page, problems } = await ada(browser, { colorScheme });
+      const db = await addressBook(page, unique(info, `Shopping ${Date.now()}`));
+      await make(page, db, ITEMS);
+      await page.goto(`/shop/${encodeURIComponent(db)}?theme=${theme}`);
+      await expect(page.getByRole("heading", { name: "To get (4)" })).toBeVisible();
+      await page.route("**/find", (route) => route.abort());
+      const footer = page.locator(".crom-list__footer");
+      await footer.getByRole("button", { name: "Refresh" }).click();
+      await expect(footer.getByRole("status")).toHaveText(/^Couldn't check for changes\. Last checked at \d{1,2}:\d{2}\s[AP]M\.$/, { timeout: 45_000 });
+      await expect(footer).not.toContainText("Updated");
+      await expect(page.getByRole("heading", { name: "To get (4)" })).toBeVisible();
+      // The browser's own log of the request that failed.
+      problems.splice(0, problems.length, ...problems.filter((problem) => !/Failed to load resource|Cross-Origin|NetworkError/.test(problem)));
+      await checkScreen(page, info, `10-check-failed-${theme}-${colorScheme}`, problems);
+      await page.unroute("**/find");
+      await footer.getByRole("button", { name: "Refresh" }).click();
+      await expect(footer.getByRole("status")).toHaveText("");
+      await expect(footer).toContainText("Updated");
+      await context.close();
+    });
+  }
+}

@@ -6,6 +6,7 @@
 // and grouped (group-by, with groups for their order and headings, each
 // with its count: "To get (5)"). It reads again only when asked (refresh,
 // the footer's Refresh), unless refresh-on-focus or refresh-every is set.
+// When that fails the rows stay, and the footer says so until it works.
 //
 // A CromForm in a row for the row's document shows the document the list
 // has (no GET) with no checks of its own; what it saves or deletes, and
@@ -95,8 +96,12 @@ defineSlots<{
   empty?(): unknown;
   /** After the rows: a CromForm for a new document, say. parentId: a children list's parent. */
   add?(props: { parentId: string | null }): unknown;
-  /** Replaces the footer: when the list was read last, and refresh. */
-  footer?(props: { refreshedAt: Date | null; refresh: () => Promise<void> }): unknown;
+  /**
+   * Replaces the footer: when the list was read last, and refresh.
+   * checkFailed: the words for a refresh that failed while the rows stay
+   * (put them in an element with role="status"); null when it worked.
+   */
+  footer?(props: { refreshedAt: Date | null; checkFailed: string | null; refresh: () => Promise<void> }): unknown;
 }>();
 
 checkPaged("CromList", props.mode, props.sortBy, props.groupBy);
@@ -118,8 +123,10 @@ const state = useListState({
   limit: props.limit,
   refreshOnFocus: props.refreshOnFocus,
   refreshEvery: props.refreshEvery,
+  texts: list.texts,
+  locale: own.locale,
 });
-const { found, shown, refreshedAt } = state;
+const { found, shown, refreshedAt, refreshedTime, checkFailed } = state;
 useRowFocus(useTemplateRef<HTMLElement>("root"));
 const refresh = () => found.refresh();
 
@@ -195,7 +202,6 @@ const rowTitle = (document: Doc) => {
   return text === "" ? document.id : text;
 };
 const groupId = (index: number) => `${ids}-group-${index}`;
-const timeFormat = new Intl.DateTimeFormat(own.locale, { timeStyle: "short" });
 const failed = computed(() => found.error.value !== null && shown.value.length === 0);
 const pagesLabel = computed(() => list.texts("list.pages"));
 
@@ -261,9 +267,12 @@ defineExpose({ refresh, documents: computed(() => ordered.value.map((entry) => e
         <slot name="add" :parent-id="parentId" />
       </ListSlot>
     </div>
-    <slot name="footer" :refreshed-at="refreshedAt" :refresh="refresh">
+    <slot name="footer" :refreshed-at="refreshedAt" :check-failed="checkFailed" :refresh="refresh">
       <div v-if="!needsParentSave && refreshedAt !== null" class="crom-list__footer">
-        <span class="crom-list__refreshed">{{ list.texts("list.refreshed", { when: timeFormat.format(refreshedAt) }) }}</span>
+        <span class="crom-list__refreshed">
+          <template v-if="checkFailed === null">{{ list.texts("list.refreshed", { when: refreshedTime }) }}</template>
+          <span class="crom-list__check-failed" role="status">{{ checkFailed }}</span>
+        </span>
         <button type="button" class="crom-button crom-button--small" :disabled="found.loading.value" @click="refresh()">{{ list.texts("list.refresh") }}</button>
       </div>
     </slot>

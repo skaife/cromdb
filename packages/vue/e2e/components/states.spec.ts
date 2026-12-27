@@ -7,7 +7,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { api } from "../helpers.ts";
-import { ada, checkScreen, field, personAt, PORCH, refusalsExpected, taskIn, type Task } from "./screens.ts";
+import { ada, checkScreen, conflictFor, field, personAt, personIdOn, PORCH, refusalsExpected, taskIn, type Task } from "./screens.ts";
 
 const MY_NOTES = "Buy paint for the porch. Check the color card in the garage first. Get two cans.";
 
@@ -260,22 +260,25 @@ test("save-on-change: saved at once; refused after Bob saved first, with the cur
   await adaPage.context.close();
 });
 
-test("in conflict: the banner links to where it is resolved", async ({ browser }, info) => {
+test("in conflict: the banner names who made the version that isn't shown, right for each of the two, and links to where it is resolved", async ({ browser }, info) => {
   const { context, page, problems } = await ada(browser);
-  const { id, path } = await taskIn(page, info);
-  // A replication conflict needs two servers; here the browser is told the task has one.
-  await page.route(`**/api/v0/databases/*/documents/${id}`, async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
-    const body = (await response.json()) as Record<string, unknown>;
-    await route.fulfill({ response, json: { ...body, inConflict: true } });
-  });
+  const { db, id, path } = await taskIn(page, info);
+  const bob = await personAt(browser, "bob", "/");
+  const bobId = await personIdOn(bob.page);
+  await conflictFor(page, db, id, bobId);
+  await conflictFor(bob.page, db, id, bobId);
   await page.goto(path);
   const shown = page.getByRole("status").filter({ hasText: "This task is in conflict" });
-  await expect(shown).toHaveText(/Different versions of it were saved on different servers at the same time\./);
+  await expect(shown).toHaveText(/Bob Baker changed this task on another server at the same time\./);
   await expect(shown.getByRole("link", { name: "Resolve the conflict" })).toHaveAttribute("href", `/conflicts/${id}`);
   await checkScreen(page, info, "conflict", problems);
   await context.close();
+
+  // Ada's version is the one shown: for Bob, the sentence is about their own.
+  await bob.page.goto(path);
+  await expect(bob.page.getByRole("status").filter({ hasText: "This task is in conflict" })).toHaveText(/You also changed this task on another server at the same time\. That version isn't the one shown here\./);
+  await checkScreen(bob.page, info, "10-conflict-you", bob.problems);
+  await bob.context.close();
 });
 
 test("dark: someone saved first, and gone", async ({ browser }, info) => {

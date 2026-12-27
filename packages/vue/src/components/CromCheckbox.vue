@@ -7,6 +7,7 @@
 import { computed } from "vue";
 import { sameValue } from "@cromdb/vue/internal";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps } from "./field.js";
 import { plainText } from "./format.js";
 
@@ -39,6 +40,8 @@ const format = (value: unknown) => {
   if (sameValue(value, props.falseValue)) return field.texts("field.no");
   return plainText(value);
 };
+// Read as a box it is drawn without CromFieldShell, which says the label and the format.
+describeField(field, { label: () => props.label, format, edits: (value) => sameValue(value, props.trueValue) || sameValue(value, props.falseValue) });
 const changed = (event: Event) => {
   field.value.value = (event.target as HTMLInputElement).checked ? props.trueValue : props.falseValue;
 };

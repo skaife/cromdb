@@ -11,6 +11,7 @@ import { computed, watch } from "vue";
 import { useSession } from "@cromdb/vue";
 import CromFieldShell from "./CromFieldShell.vue";
 import CromPersonName from "./CromPersonName.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps, type PersonOption } from "./field.js";
 import { useCombobox, type ListItem } from "./listbox.js";
 
@@ -25,6 +26,16 @@ const props = defineProps<
 
 const field = useCromField<unknown>(fieldOptions(props, "CromPersonField"));
 const session = useSession();
+
+/** The people a value names; null when there is anything in it this field wouldn't show, or wouldn't give back. */
+const peopleIn = (value: unknown): PersonOption[] | null => {
+  const list: unknown[] | null = props.multiple !== true ? [value] : Array.isArray(value) ? value : null;
+  if (list === null) return null;
+  const people = list.map(asPerson).filter((person) => person !== null);
+  return people.length === list.length && list.every((person) => Object.keys(person as object).every((key) => key === "id" || key === "name")) ? people : null;
+};
+// A person stored with no name has an empty text box, and leaving that means no one.
+describeField(field, { people: peopleIn, edits: (value) => peopleIn(value)?.every((person) => nameOf(person).trim() !== "") === true });
 
 /** A stored person, if value is one. */
 const asPerson = (value: unknown): PersonOption | null => {

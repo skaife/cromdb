@@ -6,6 +6,7 @@
 
 import { computed, ref, watch } from "vue";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps } from "./field.js";
 import { formatNumber, numberOptions } from "./format.js";
 
@@ -26,6 +27,7 @@ const props = defineProps<
 >();
 
 const field = useCromField<unknown>(fieldOptions(props, "CromNumberField"));
+describeField(field, { edits: (value) => typeof value === "number" && Number.isFinite(value) });
 const style = computed(() => ({ decimals: props.decimals, percent: props.percent, currency: props.currency }));
 const format = (value: unknown) => formatNumber(value, field.locale, style.value);
 /** Shown percent is stored times 100. */

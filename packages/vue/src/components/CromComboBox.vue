@@ -7,6 +7,7 @@
 import { computed, watch } from "vue";
 import { sameValue } from "@cromdb/vue/internal";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps, type SelectOption } from "./field.js";
 import { plainText } from "./format.js";
 import { useCombobox, type ListItem } from "./listbox.js";
@@ -21,6 +22,7 @@ const props = defineProps<
 const field = useCromField<unknown>(fieldOptions(props, "CromComboBox"));
 const items = computed<ListItem[]>(() => props.options.map((option) => (typeof option === "string" ? { value: option, label: option } : option)));
 const labelOf = (value: unknown) => items.value.find((item) => sameValue(item.value, value))?.label ?? plainText(value);
+describeField(field, { edits: (value) => typeof value === "string" || items.value.some((item) => sameValue(item.value, value)) });
 /** The value for text typed: an option whose label it is, or the text itself; nothing is null. */
 const valueOf = (text: string): unknown => {
   if (text.trim() === "") return null;

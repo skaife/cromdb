@@ -5,8 +5,9 @@
 
 import { computed } from "vue";
 import CromFieldShell from "./CromFieldShell.vue";
+import { describeField } from "./described.js";
 import { fieldOptions, useCromField, type FieldProps } from "./field.js";
-import { formatDate } from "./format.js";
+import { formatDate, isDate } from "./format.js";
 
 const props = defineProps<FieldProps & {
   /** The first date offered, as "2026-01-01". */
@@ -16,6 +17,7 @@ const props = defineProps<FieldProps & {
 }>();
 
 const field = useCromField<unknown>(fieldOptions(props, "CromDateField"));
+describeField(field, { edits: isDate });
 const date = computed({
   get: () => (typeof field.value.value === "string" ? field.value.value : ""),
   set: (value: string) => {

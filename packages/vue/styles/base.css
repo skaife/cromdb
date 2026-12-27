@@ -745,6 +745,21 @@ textarea.crom-field__control {
   color: var(--crom-color-text-muted);
 }
 
+/* A refresh that failed: said quietly, by the footer. */
+.crom-list__check-failed,
+.crom-table__check-failed {
+  font-size: var(--crom-font-size-small);
+  color: var(--crom-color-text);
+}
+
+.crom-table__check-failed {
+  margin: 0;
+}
+
+.crom-table__check-failed:empty {
+  margin-block-start: calc(-1 * var(--crom-space-3));
+}
+
 .crom-list__add {
   min-inline-size: 0;
 }
@@ -944,6 +959,10 @@ textarea.crom-field__control {
   color: var(--crom-color-warning-text);
   border: 1px solid var(--crom-color-warning-border);
   border-radius: 999px;
+}
+
+.crom-resolver__label {
+  overflow-wrap: anywhere;
 }
 
 .crom-resolver__field {
