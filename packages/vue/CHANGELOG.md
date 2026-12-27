@@ -3,6 +3,65 @@
 `@cromdb/vue`, Vue 3 composables on `@cromdb/client`. While it is 0.x, a
 release may change the API; this file says what changed.
 
+## 0.3.0 (2026-12-27)
+
+Who made a change, and conflicts in the form's own words.
+
+- When a save is refused because someone saved first, and every field
+  the person changed already has their value in the version saved
+  meanwhile, nothing is written and nothing is asked: that version is
+  loaded, `save()` returns true, and `useDocument`'s new `alreadyMade`
+  holds it (`theirs`) and the person's changes. `saveChange()` does the
+  same for its field. Fields the app computes don't count. When only
+  some fields match, it is the "someone else saved first" state, with
+  `pending` holding the fields that differ.
+- `CromForm` and `CromFormGroup` then say "Ada Admin already made this
+  change" (or "Someone else", or "You ... in another tab or window";
+  "these changes" for more than one) in a status banner in the info
+  colors (`crom-banner--already-made`, banner state `alreadyMade`), go
+  on as after a save, and emit `saved` with that version. In a list's
+  row, the banner stays when the row moves to its group.
+- A field that saves on change says who already made the change in its
+  note, in the info colors (`crom-field__note--already-made`).
+  `useCromField`'s new `noteKind` tells its two kinds of note apart.
+- New texts: `form.alreadyMade.title`, `form.alreadyMade.someone.title`,
+  `form.alreadyMade.you.title`, `form.alreadyMade.text`,
+  `field.alreadyMade`, `field.alreadyMade.someone`,
+  `field.alreadyMade.you`.
+- A `derive` field is no longer written again when another version of
+  the document is loaded with the same inputs (someone saved first): its
+  stored value stays, and the draft isn't left with a change the person
+  didn't make.
+- A form's "in conflict" banner says who made the version that isn't on
+  screen: "Bob Baker changed this task on another server at the same
+  time.", "You also changed this task...", or that it was deleted there.
+  Several people are all named; when one has no known name, or deleted the
+  document, it says how many other versions there are. Versions the person
+  can't read are never hinted at. This takes one request for each version
+  of a document in conflict; until it is answered the banner has its text
+  from before.
+- The conflict resolver opened from a form shows the form's labels, and
+  values as the form's fields show them (Yes or No, an option's label, a
+  date as people read it, a person's name). Save new content edits with
+  the same fields: a checkbox for `done`, not JSON. Fields the form
+  doesn't have come after, by name, as before, and so does a value a field
+  can't hold or can't tell from another version's. New content keeps every
+  value that wasn't changed exactly as it was.
+- `CromForm` and `CromFormGroup` take fields for the resolver in a new
+  `resolver-fields` slot, in place of the form's own: for a small form,
+  such as a list's row. `CromConflictResolver` takes them in its default
+  slot.
+- `CromList` and `CromTable` say "Couldn't check for changes.", with when
+  it last worked, when a refresh fails while rows are shown: by the
+  list's footer, or under the table. The rows stay, and it goes away when a
+  refresh works. A list's `footer` slot gets the words as `checkFailed`.
+- New texts for these: `form.conflict.changed`,
+  `form.conflict.changed.someone`, `form.conflict.changed.you`,
+  `form.conflict.deleted`, `form.conflict.deleted.someone`,
+  `form.conflict.deleted.you`, `form.conflict.people`,
+  `form.conflict.people.you`, `form.conflict.versions`,
+  `list.checkFailed` and `list.checkFailed.never`.
+
 ## 0.2.1 (2026-12-25)
 
 Fixes to the components.

@@ -384,7 +384,7 @@ still to look at: what a router's leave guard needs.
 
 ### Someone else already made the change
 
-Coming in 0.3.0, not yet published. When the save is refused because
+From 0.3.0. When the save is refused because
 someone saved first, but every field the person changed already has their
 value in that version (two people ticked the same box), nothing is written
 and nothing is asked. Their version is loaded into the draft, `save()`
