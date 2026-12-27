@@ -14,6 +14,7 @@ export {
   type EditedDocument,
   type NewDocument,
   type NewDocumentOptions,
+  type AlreadyMade,
   type Stale,
 } from "./document.js";
 export type { Field, FieldChange, FieldOf, Presence, Snapshot } from "./fields.js";

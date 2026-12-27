@@ -82,6 +82,46 @@ test("someone saved first: Bob's version in the form, Ada's values to restore, b
   await adaPage.context.close();
 });
 
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`already made (${colorScheme}): Bob saved the same notes first; Ada's save writes nothing, and the banner says who`, async ({ browser }, info) => {
+    const adaPage = await ada(browser, { colorScheme });
+    const { db, id, path } = await taskIn(adaPage.page, info);
+    await editNotes(adaPage.page, path);
+
+    // Bob makes the same change, and another of his own, through the form in his own browser.
+    const bob = await personAt(browser, "bob", path, { colorScheme });
+    await bob.page.getByRole("button", { name: "Edit" }).click();
+    await bob.page.getByLabel("Due").fill("2027-01-05");
+    await bob.page.getByLabel("Notes").fill(MY_NOTES);
+    await bob.page.getByRole("button", { name: "Save" }).click();
+    await expect(bob.page.getByRole("button", { name: "Edit" })).toBeVisible();
+    const documentPath = `/api/v0/databases/${db}/documents/${id}`;
+    const bobs = await api<{ version: string }>(bob.page, "GET", documentPath);
+
+    const page = adaPage.page;
+    await page.getByRole("button", { name: "Save" }).click();
+    const shown = banner(page);
+    await expect(shown.getByRole("heading", { name: "Bob Baker already made this change" })).toBeFocused();
+    await expect(shown).toHaveAttribute("role", "status");
+    await expect(shown).toHaveClass(/crom-banner--already-made/);
+    await expect(shown).toHaveText(/Nothing needed saving\. The task is shown as it is now\./);
+    await expect(page.getByRole("button", { name: "Edit" })).toBeVisible();
+    await expect(field(page, "Notes")).toHaveText(MY_NOTES);
+    await expect(field(page, "Due")).toHaveText("Jan 5, 2027");
+    // Nothing was written: the version is Bob's.
+    const stored = await api<{ version: string }>(page, "GET", documentPath);
+    expect(stored.body.version).toBe(bobs.body.version);
+    refusalsExpected(adaPage.problems, 412);
+    await checkScreen(page, info, colorScheme === "light" ? "9-already-made" : "9-already-made-dark", adaPage.problems);
+
+    // Going back to editing ends it.
+    await page.getByRole("button", { name: "Edit" }).click();
+    await expect(banner(page)).toHaveCount(0);
+    await bob.context.close();
+    await adaPage.context.close();
+  });
+}
+
 test("gone: Bob deleted the task while Ada edited; her version is kept and saved as a new task", async ({ browser }, info) => {
   const adaPage = await ada(browser);
   const { path } = await taskIn(adaPage.page, info);

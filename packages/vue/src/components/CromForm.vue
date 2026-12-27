@@ -167,6 +167,7 @@ const doc = useFormDocument({
     emit("saved", document);
   },
   controls: () => ({ save, cancel }),
+  alreadyMade: inRow ? listSlot?.alreadyMade : undefined,
 });
 const { mode, content, shownDocument, dirty, saving } = doc;
 if (inRow && listSlot?.holdsWork !== undefined) onScopeDispose(listSlot.holdsWork(() => doc.unsavedWork.value));

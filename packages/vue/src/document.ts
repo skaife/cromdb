@@ -27,6 +27,13 @@
 // from the login page), the document gets its draft back and draftRestored
 // says so; if someone saved meanwhile, the "someone saved first" flow starts
 // at once. A save, discard() and logout remove it.
+//
+// A save refused because someone saved first, where every field the person
+// changed already holds their value in the version saved meanwhile (they
+// made the same change), writes nothing: that version is loaded, the save
+// counts as done (true), and alreadyMade says so. Fields the app computes
+// don't count as the person's changes. Without base (it couldn't be kept),
+// nothing is guessed: the "someone saved first" flow starts as usual.
 
 import { CromDBError, type DocumentAccess, type StoredDocument } from "@cromdb/client";
 import { computed, effectScope, ref, shallowRef, toValue, watch, type ComputedRef, type EffectScope, type MaybeRefOrGetter, type Ref } from "vue";
@@ -73,6 +80,17 @@ export interface DocumentOptions {
   readonly document?: MaybeRefOrGetter<StoredDocument<object> | null | undefined>;
 }
 
+/**
+ * A save found the person's changes already made: every field they changed
+ * holds the same value in the version saved meanwhile. Nothing was written.
+ */
+export interface AlreadyMade<T extends object> {
+  /** The version saved meanwhile, now the document and the draft; its updatedBy made the change. */
+  readonly theirs: StoredDocument<T>;
+  /** The fields the person changed, each the same in theirs. */
+  readonly changes: readonly FieldChange[];
+}
+
 /** The "someone else saved first" state. */
 export interface Stale<T extends object> {
   /** changed: someone saved a newer version. gone: it was deleted, or the person can no longer read it. */
@@ -113,13 +131,19 @@ export interface EditedDocument<T extends object> {
   readonly changedElsewhere: Readonly<Ref<false | "changed" | "gone">>;
   /** Someone else saved first, or the document went: see Stale. */
   readonly stale: Readonly<Ref<Stale<T> | null>>;
+  /**
+   * The last save (or saveChange) found the person's changes already made by
+   * whoever saved meanwhile: nothing was written, it returned true, and that
+   * version is loaded. null again at the next save, load, edit or dismiss().
+   */
+  readonly alreadyMade: Readonly<Ref<AlreadyMade<T> | null>>;
   /** Unsaved work: the draft has changes, or stale has changes still to look at. */
   readonly unsavedWork: ComputedRef<boolean>;
   /** The draft came back from the tab's storage ("Unsaved changes restored"). False again after a save or discard(). */
   readonly draftRestored: Readonly<Ref<boolean>>;
   /** Unsaved work is being kept in the tab's storage. False when there is none, it is turned off, or the draft is too big. */
   readonly draftKept: Readonly<Ref<boolean>>;
-  /** Saves the draft. True when saved. */
+  /** Saves the draft. True when saved, or when the person's changes were already made (see alreadyMade). */
   save(): Promise<boolean>;
   /** Puts the draft back to the document, and ends stale. A document that went stays gone (changedElsewhere). */
   discard(): void;
@@ -139,7 +163,7 @@ export interface EditedDocument<T extends object> {
    * draft stays.
    */
   saveAsNew(options?: { readonly parentId?: string | null }): Promise<StoredDocument<T> | null>;
-  /** Ends stale without changing the draft. */
+  /** Ends stale (and alreadyMade) without changing the draft. */
   dismiss(): void;
   /**
    * Saves one field at once, for a control that saves as soon as it is
@@ -147,7 +171,8 @@ export interface EditedDocument<T extends object> {
    * over its version. True when saved; the draft follows. Nothing is merged:
    * if someone saved meanwhile (412), the document is loaded again (the
    * draft too), error is STALE_VERSION, and it returns false, with no stale
-   * state. Refused (false, error unchanged) while the draft has changes,
+   * state; unless that version already has value for field, when it returns
+   * true and alreadyMade says so. Refused (false, error unchanged) while the draft has changes,
    * while someone else's save is being looked at, or while saving.
    * also: other fields that go with the change, by pointer, or readers and
    * writers (values computed from it, say), set in the same save.
@@ -169,6 +194,7 @@ interface DocumentState<T extends object> {
   readonly access: Ref<DocumentAccess | null>;
   readonly changedElsewhere: Ref<false | "changed" | "gone">;
   readonly stale: Ref<Stale<T> | null>;
+  readonly alreadyMade: Ref<AlreadyMade<T> | null>;
   readonly unsavedWork: ComputedRef<boolean>;
   readonly draftRestored: Ref<boolean>;
   readonly draftKept: Ref<boolean>;
@@ -194,6 +220,12 @@ function parentGoneError(parentId: string, cause: CromDBError): CromDBError {
   );
   error.cause = cause;
   return error;
+}
+
+/** The person's changes, when they changed something and every change is already the same in theirs; null otherwise. */
+function madeAlready(changes: readonly FieldChange[]): FieldChange[] | null {
+  const edited = changes.filter((change) => change.edited);
+  return edited.length > 0 && edited.every((change) => change.sameAsTheirs) ? edited : null;
 }
 
 const goneError = () => new CromDBError(404, "GONE", "The document was deleted, or you can no longer read it. Your version is still in the draft.");
@@ -241,6 +273,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
   const access = shallowRef<DocumentAccess | null>(null);
   const changedElsewhere = ref<false | "changed" | "gone">(false);
   const stale = shallowRef<Stale<T> | null>(null);
+  const alreadyMade = shallowRef<AlreadyMade<T> | null>(null);
   const merged = { computed: [...(options.computed ?? [])], noRestore: [...(options.noRestore ?? [])] };
   /** Fields the app marked as typed; markedAny once it has marked any. */
   const marked = new Set<string>();
@@ -271,8 +304,13 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
     return !sameValue(draft.value, current.content) || !sameValue([...readers.value].sort(), [...current.readers].sort()) || !sameValue([...writers.value].sort(), [...current.writers].sort());
   });
   const unsavedWork = computed(() => dirty.value || (stale.value?.pending.length ?? 0) > 0);
+  // The person changed something again: what was already made is old news.
+  watch(dirty, (now) => {
+    if (now) alreadyMade.value = null;
+  });
 
   function show(loaded: StoredDocument<T>): void {
+    alreadyMade.value = null;
     document.value = loaded;
     draft.value = copyValue(loaded.content);
     readers.value = [...loaded.readers];
@@ -306,6 +344,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
       if (thrown instanceof CromDBError && thrown.status === 404) {
         document.value = null;
         draft.value = null;
+        alreadyMade.value = null;
         loadDone();
       }
     } finally {
@@ -315,6 +354,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
 
   async function goneFlow(mine: Snapshot<T>, base: Snapshot<T> | null = document.value === null ? null : snapshotOf(document.value)): Promise<void> {
     stale.value = { reason: "gone", mine, base, theirs: null, changes: [], pending: [], canSaveAsNew: null };
+    alreadyMade.value = null;
     changedElsewhere.value = "gone";
     error.value = goneError();
     try {
@@ -325,12 +365,24 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
     }
   }
 
-  function changedFlow(mine: Snapshot<T>, theirs: StoredDocument<T>, base: Snapshot<T> | null = document.value === null ? null : snapshotOf(document.value)): void {
+  /**
+   * Someone saved first. On a save (saving), when every field the person
+   * changed is already the same in theirs, theirs is loaded and alreadyMade
+   * set instead of stale: true then.
+   */
+  function changedFlow(mine: Snapshot<T>, theirs: StoredDocument<T>, base: Snapshot<T> | null = document.value === null ? null : snapshotOf(document.value), saving = false): boolean {
     const changes = changesBetween(base, mine, snapshotOf(theirs), rules());
     restoredSince.clear();
     show(theirs);
-    stale.value = { reason: "changed", mine, base, theirs, changes, pending: pendingChanges(changes), canSaveAsNew: null };
     error.value = null;
+    const made = saving && base !== null ? madeAlready(changes) : null;
+    if (made !== null) {
+      stale.value = null;
+      alreadyMade.value = { theirs, changes: made };
+      return true;
+    }
+    stale.value = { reason: "changed", mine, base, theirs, changes, pending: pendingChanges(changes), canSaveAsNew: null };
+    return false;
   }
 
   async function save(): Promise<boolean> {
@@ -341,6 +393,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
       return false;
     }
     saving.value = true;
+    alreadyMade.value = null;
     const sent = draftSnapshot();
     try {
       const saved = await client.saveDocument<T>(db, id, current.version, { content: sent.content, readers: sent.readers, writers: sent.writers });
@@ -361,7 +414,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
         // Mine is the draft as it is now: clicking Save means the person finished with it.
         const mine = draftSnapshot();
         try {
-          changedFlow(mine, await client.getDocument<T>(db, id));
+          if (changedFlow(mine, await client.getDocument<T>(db, id), undefined, true)) return true;
         } catch (again) {
           if (again instanceof CromDBError && again.status === 404) await goneFlow(mine);
           else error.value = asError(again);
@@ -504,6 +557,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
       stale.value = null;
+      alreadyMade.value = null;
       restoredSince.clear();
       marked.clear();
       markedAny = false;
@@ -569,6 +623,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
     access,
     changedElsewhere,
     stale,
+    alreadyMade,
     unsavedWork,
     draftRestored,
     draftKept,
@@ -604,6 +659,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
           document.value = null;
           draft.value = null;
           stale.value = null;
+          alreadyMade.value = null;
           error.value = null;
           draftRestored.value = false;
           persist();
@@ -651,6 +707,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
       },
       dismiss() {
         stale.value = null;
+        alreadyMade.value = null;
         restoredSince.clear();
         if (changedElsewhere.value !== "gone") error.value = null;
       },
@@ -658,6 +715,7 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
         const current = document.value;
         if (current === null || saving.value || dirty.value || stale.value !== null) return false;
         saving.value = true;
+        alreadyMade.value = null;
         const next = { content: copyValue(current.content), readers: [...current.readers], writers: [...current.writers] };
         const changes: [string, unknown][] = [[field, value], ...Object.entries(also ?? {})];
         for (const [changed, changedValue] of changes) {
@@ -681,9 +739,26 @@ function makeState<T extends object>(context: CromDBContext, db: string, id: str
           if (thrown instanceof CromDBError && thrown.code === "STALE_VERSION") {
             const kept = error.value;
             await load();
+            const latest = document.value;
+            if (latest === null) {
+              changedElsewhere.value = "gone";
+              return false;
+            }
+            // Only the field counts as the person's change: what goes with it (also) is worked out by the app.
+            const changes = changesBetween(snapshotOf(current), next as Snapshot<T>, snapshotOf(latest), {
+              marked: new Set([field]),
+              markedAny: true,
+              restoredBefore: new Set(),
+              computed: [],
+              noRestore: merged.noRestore,
+            });
+            const made = madeAlready(changes);
+            if (made !== null) {
+              alreadyMade.value = { theirs: latest, changes: made };
+              return true;
+            }
             // The load clears error; the person still needs to know the change wasn't saved.
-            if (document.value !== null) error.value = kept;
-            else changedElsewhere.value = "gone";
+            error.value = kept;
           } else if (thrown instanceof CromDBError && thrown.status === 404) {
             changedElsewhere.value = "gone";
           }
@@ -797,6 +872,7 @@ export function useDocument<T extends object = Record<string, unknown>>(
     access: follow((state) => state.access, null),
     changedElsewhere: follow((state) => state.changedElsewhere, false),
     stale: follow((state) => state.stale, null),
+    alreadyMade: follow((state) => state.alreadyMade, null),
     unsavedWork: computed(() => current.value?.unsavedWork.value ?? false),
     draftRestored: follow((state) => state.draftRestored, false),
     draftKept: follow((state) => state.draftKept, false),

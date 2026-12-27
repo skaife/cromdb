@@ -89,11 +89,16 @@ mode: in read mode they show their values, in edit mode they are controls.
   `CromDiscardButton` and `CromDeleteButton` yourself, or use the
   `actions` slot.
 - Events: `saved` (with the document), `cancelled`, `deleted`,
-  `mode-changed`.
+  `mode-changed`. From 0.3.0, `saved` comes also when someone else had
+  already made the same changes, with their version: nothing needed
+  saving.
 
 The form's banner says what is going on: loading, a document that couldn't
 be opened or saved, someone else saving first (their version is in the
-form, each field you changed shows your value with Restore), the document
+form, each field you changed shows your value with Restore), someone else
+having already made the same changes (from 0.3.0: "Ada Admin already made
+this change", nothing was written, and the form shows their version), the
+document
 deleted while you were editing (your version is kept, with Save as a new
 one), a session that ended (your work is kept in the tab while you sign in
 again), unsaved changes restored after a reload, and a conflict. The
@@ -159,7 +164,8 @@ A field of your own is `useCromField` plus `CromFieldShell`.
 `useCromField` gives the field's value (the document's in read mode, the
 draft's in edit mode; setting it changes the draft), its mode, and the
 state the shell draws: Restore after someone else saved first, the note
-when a saved-on-change value was refused. `CromFieldShell` draws the label,
+when a saved-on-change value was refused, or (from 0.3.0) already made by
+someone else (`noteKind` says which). `CromFieldShell` draws the label,
 the read-mode value, the hint and those states around your control:
 
 ```vue
@@ -192,8 +198,10 @@ that field alone. The shopping list's checkboxes work this way:
 ```
 
 If someone else saved the document meanwhile, nothing is merged: the field
-shows the current value, and a note says the change wasn't saved. In edit
-mode the field is part of the draft, like any other.
+shows the current value, and a note says the change wasn't saved. From
+0.3.0, if they had made the same change (both ticked Milk), the note says
+who: "Ada Admin already made this change." Nothing is written, and in a
+list the row moves to its group. In edit mode the field is part of the draft, like any other.
 
 ## Computed values
 
@@ -231,7 +239,8 @@ one, and a field takes `doc` to say which it belongs to:
 Edit, Save and Cancel act on them all. Saving is not atomic: Save saves
 each changed document in turn, and one can be saved while the next isn't
 (someone else saved it first, or it was deleted). The `saved` event says
-how each went. What must change together belongs in one document.
+how each went; from 0.3.0, a document someone else had already made the
+same changes to counts as saved. What must change together belongs in one document.
 
 ## Lists and tables
 
@@ -402,10 +411,13 @@ phone widths, and used with the keyboard alone in the browser tests.
 
 - Each field's label is tied to its control; hints and notes are named by
   `aria-describedby`. Groups of controls are fieldsets.
-- When someone else saved first, or the document was deleted, the
-  banner's heading takes the focus, so the person is told at once.
-- Notes that come and go (a refused change, a list's loading) are live
-  regions.
+- When someone else saved first (or, from 0.3.0, had already made the
+  person's changes), or the document was deleted, the banner's heading
+  takes the focus, so the person is told at once.
+- Notes that come and go (a refused change, one already made, a list's
+  loading) are live regions. From 0.3.0, someone else having already made
+  a change is said as news (`role="status"`, the info colors), not as a
+  warning.
 - Dialogs are native modal `<dialog>` elements: the focus stays inside,
   and Esc answers no. A question that destroys something puts the focus on
   No.
@@ -456,14 +468,18 @@ it; a person with read-only access sees them all and changes nothing.
 - **Clear the cart:** deletes each ticked item with the version the list
   has. An item someone un-ticked meanwhile is refused and stays, and a note
   says how many stayed.
+- **The same tick twice** (once the example uses 0.3.0): when someone
+  else ticked an item first, a tick from an older page writes nothing; the
+  row moves to In the cart, and its note says "Ada Admin already made this
+  change."
 - **The footer:** who made the newest change, and that the list checks for
   changes every 30 seconds (`refresh-every="30"` and `refresh-on-focus`).
 - **Edit item:** a `CromForm` with `mode="edit"` and `allow-delete`, back to
   the list after Save, Cancel or Delete.
 
-Its browser tests have two people on one list (adding at the same time, a
-tick that came too late, the same item edited, clearing the cart while the
-other un-ticks an item), a third with read-only access, and the keyboard
-alone at phone width. See its
+Its browser tests have two people on one list (adding at the same time, the
+same tick twice, a tick that came too late, the same item edited, clearing
+the cart while the other un-ticks an item), a third with read-only access,
+and the keyboard alone at phone width. See its
 [README](https://github.com/skaife/cromdb/blob/main/examples/shopping-list/README.md)
 to run it.

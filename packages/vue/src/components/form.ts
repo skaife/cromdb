@@ -11,6 +11,7 @@ import { addComputedFields, addDefaultValue, copyValue, putValue, sameValue, val
 import { useTexts, type BannerActions, type BannerState, type ConfirmOptions, type FormContext, type FormMode, type SaveAs, type SaveChangeResult, type Texts } from "./context.js";
 import { errorText, unreachable } from "./errors.js";
 import { formatMoment } from "./format.js";
+import type { KeptAlreadyMade } from "./list.js";
 import type { TextsProp } from "./texts.js";
 
 type Content = Record<string, unknown>;
@@ -51,9 +52,15 @@ export interface FormDocumentOptions {
   readonly onChangeSaved: (document: StoredDocument) => void;
   /** The form's Save and Cancel (a group's act on all its documents), for the buttons, Enter and the banner. */
   readonly controls: () => { save(): Promise<boolean>; cancel(): Promise<boolean> };
+  /** Where the "already made" banner is kept, when the form's list keeps it (a row, drawn again when it moves to another group). */
+  readonly alreadyMade?: Ref<KeptAlreadyMade | null> | undefined;
 }
 
-/** How saving one document went: saved; false, someone saved first or it went (the form shows it); or the error. */
+/**
+ * How saving one document went: saved (also when someone else had already
+ * made the same changes, so nothing needed saving); false, someone saved
+ * first or it went (the form shows it); or the error.
+ */
 export type DocumentSaveResult = true | false | Error;
 
 /** What the banner shows, for CromFormBanner and the banner slot. */
@@ -206,7 +213,8 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
     },
     (now, before) => {
       // Not on going into edit mode: a document saved under older rules changes only when its inputs do, or when saved.
-      if (now !== null && before !== null && before !== undefined) applyDerived();
+      // Nor when another version is loaded with the same inputs (someone saved first): its stored values stay as they are.
+      if (now !== null && before !== null && before !== undefined && !sameValue(now, before)) applyDerived();
     },
   );
 
@@ -246,12 +254,34 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
     failedText.value = text;
   }
 
+  /**
+   * A save found the person's changes already made: who made them, how
+   * many, and the version they are in. Shown while that version is. (A
+   * save-on-change says it in the field's note instead.)
+   */
+  const madeKept = options.alreadyMade ?? shallowRef<KeptAlreadyMade | null>(null);
+  // The person goes back to editing, or changes something: it is old news.
+  watch(mode, (now, before) => {
+    if (now === "edit" && before === "read" && madeKept.value !== null) {
+      madeKept.value = null;
+      existing.dismiss();
+    }
+  });
+  watch(dirty, (now) => {
+    if (now) madeKept.value = null;
+  });
+  const alreadyMade = computed(() => {
+    const made = madeKept.value;
+    return made !== null && !isNew.value && shownDocument.value?.version === made.version ? made : null;
+  });
+
   const bannerState = computed<BannerState | null>(() => {
     if (session.sessionEnded.value) return "sessionEnded";
     if (failed.value !== null) return failed.value;
     if (gone.value || goneEmpty.value) return "gone";
     if (!isNew.value && shownDocument.value === null) return existing.error.value !== null ? "openFailed" : "loading";
     if (!isNew.value && existing.stale.value?.reason === "changed") return "stale";
+    if (alreadyMade.value !== null) return "alreadyMade";
     if (restored.value) return "restored";
     if (!isNew.value && existing.inConflict.value) return "conflict";
     return null;
@@ -265,6 +295,8 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
 
   /** Whoever saved the version now in the form, after someone else saved first. */
   const theirs = usePersonName(() => existing.stale.value?.theirs?.updatedBy);
+  /** Whoever already made the person's changes. */
+  const madeBy = usePersonName(() => alreadyMade.value?.by);
   const hasConflictLink = computed(() => options.hasConflictSlot() || options.conflictLink() !== undefined);
 
   const bannerTitle = computed(() => {
@@ -283,6 +315,12 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
         if (theirs.isYou.value) return texts("form.stale.you.title");
         const name = theirs.name.value;
         return name === null ? texts("form.stale.someone.title") : texts("form.stale.title", { name });
+      }
+      case "alreadyMade": {
+        const count = alreadyMade.value?.count ?? 1;
+        if (madeBy.isYou.value) return texts("form.alreadyMade.you.title", { count });
+        const name = madeBy.name.value;
+        return name === null ? texts("form.alreadyMade.someone.title", { count }) : texts("form.alreadyMade.title", { name, count });
       }
       case "restored":
         return texts("form.restored.title");
@@ -324,6 +362,8 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
         const name = theirs.name.value;
         return name === null ? texts("form.stale.someone.text") : texts("form.stale.text", { name });
       }
+      case "alreadyMade":
+        return texts("form.alreadyMade.text");
       case "restored":
         return texts("form.restored.text");
       case "conflict":
@@ -334,7 +374,9 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
   });
 
   /** Gone, and the session ended, are said at once (alert); the others politely (status). */
-  const bannerRole = computed(() => (bannerState.value === "stale" || bannerState.value === "restored" || bannerState.value === "conflict" ? "status" : "alert"));
+  const bannerRole = computed(() =>
+    bannerState.value === "stale" || bannerState.value === "alreadyMade" || bannerState.value === "restored" || bannerState.value === "conflict" ? "status" : "alert",
+  );
   const bannerClass = computed(() => {
     switch (bannerState.value) {
       case "sessionEnded":
@@ -343,6 +385,8 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
         return "crom-banner--gone";
       case "stale":
         return "crom-banner--stale";
+      case "alreadyMade":
+        return "crom-banner--already-made";
       case "restored":
         return "crom-banner--restored";
       case "conflict":
@@ -417,7 +461,10 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
       }
       return { result: true, document };
     }
+    madeKept.value = null;
     const saved = await existing.save();
+    const already = existing.alreadyMade.value;
+    if (saved && already !== null) madeKept.value = { by: already.theirs.updatedBy, count: already.changes.length, version: already.theirs.version };
     if (!saved) {
       // Someone else saving first, and the document going, are states of their own, not failures.
       if (existing.stale.value !== null) return { result: false, document: null };
@@ -481,7 +528,7 @@ export function useFormDocument(options: FormDocumentOptions): FormDocument {
     if (await existing.saveChange(field as `/${string}`, value, alsoChanged(field, value))) {
       const document = existing.document.value;
       if (document !== null) options.onChangeSaved(document);
-      return "saved";
+      return existing.alreadyMade.value !== null ? "alreadyMade" : "saved";
     }
     if (errorCode.value === "STALE_VERSION") return "stale";
     if (existing.unsavedWork.value) return "refused";

@@ -228,7 +228,10 @@ or types. `stale.pending` lists each field the person changed, with
 would.
 `dismiss()` closes the panel and keeps the form as it is. The
 [Vue README](https://github.com/skaife/cromdb/blob/main/packages/vue/README.md#someone-else-saved-first)
-has every field of a change.
+has every field of a change. Coming in 0.3.0: if every field the person
+changed already had their value in that version (both fixed the same
+typo), nothing is written and nothing is asked: `save()` returns true, the
+form shows that version, and `alreadyMade` says who made the change.
 
 ## 6. Run it
 

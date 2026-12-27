@@ -1,8 +1,8 @@
 // Lists in real browsers: the shopping list grouped To get and Got, each
 // row's Got checkbox saving as soon as it is ticked, with two people (a
-// tick that came too late shows in its row); a list a page at a time; a
-// task's items (a children list) and the message for a new task; the
-// shopping list at phone width and right to left. Each checked by axe.
+// tick someone else already made shows in its row); a list a page at a
+// time; a task's items (a children list) and the message for a new task;
+// the shopping list at phone width and right to left. Each checked by axe.
 
 import { expect, test, type Page } from "@playwright/test";
 import { addressBook, api, unique } from "../helpers.ts";
@@ -29,7 +29,7 @@ const ITEMS = [
 
 const group = (page: Page, heading: RegExp) => page.locator(".crom-list__group").filter({ has: page.getByRole("heading", { name: heading }) });
 
-test("the shopping list, grouped: a tick moves an item, and a tick that came too late says so in its row", async ({ browser }, info) => {
+test("the shopping list, grouped: a tick moves an item, and a tick someone else already made says so in its row", async ({ browser }, info) => {
   const adaPage = await ada(browser);
   const db = await addressBook(adaPage.page, unique(info, `Shopping ${Date.now()}`));
   await make(adaPage.page, db, ITEMS);
@@ -51,9 +51,10 @@ test("the shopping list, grouped: a tick moves an item, and a tick that came too
   await expect(group(page, /^Got/).getByRole("checkbox", { name: "Milk" })).toBeChecked();
   await expect(group(page, /^Got/).getByRole("checkbox", { name: "Milk" })).toBeFocused();
 
-  // Bob's list was read before: his tick of Milk is refused, and the row says
-  // so. The row loaded Ada's version, so Milk moves to Got for him at once,
-  // with the counts, and the note goes with it.
+  // Bob's list was read before: his tick of Milk is refused, but Ada already
+  // ticked it, so nothing needs saving and the row says who did. The row
+  // loaded Ada's version, so Milk moves to Got for him at once, with the
+  // counts, and the note goes with it.
   const bobMilk = bob.page.getByRole("checkbox", { name: "Milk" });
   await expect(bobMilk).not.toBeChecked();
   await bobMilk.focus();
@@ -64,10 +65,10 @@ test("the shopping list, grouped: a tick moves an item, and a tick that came too
   await expect(bobGotMilk).toBeChecked();
   await expect(bobGotMilk).toBeFocused();
   const row = group(bob.page, /^Got/).locator(".crom-list__row").filter({ has: bob.page.getByRole("checkbox", { name: "Milk" }) });
-  await expect(row.locator(".crom-field__note")).toHaveText("This changed while you were looking at it, so your change wasn't saved. Check it and change it again if you still want to.");
+  await expect(row.locator(".crom-field__note")).toHaveText("Ada Admin already made this change.");
   expect(await group(bob.page, /^To get/).locator(".crom-field__label").allTextContents()).toEqual(["Apples", "Coffee", "Eggs"]);
   refusalsExpected(bob.problems, 412);
-  await checkScreen(bob.page, info, "list-refused", bob.problems);
+  await checkScreen(bob.page, info, "list-already-made", bob.problems);
 
   // Bob reads the list again: nothing moves.
   await bob.page.getByRole("button", { name: "Refresh" }).click();

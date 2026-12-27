@@ -290,6 +290,27 @@ describe("CromFormGroup", () => {
     expect(puts(fake)).toHaveLength(3);
   });
 
+  it("counts a document someone already made the same change to as saved, with its own banner", async () => {
+    const fake = groupServer();
+    const saved = vi.fn();
+    const { root } = await show(group({ saved }), { server: fake });
+    await click(root, "Edit");
+    type(control(root, "Title"), "Paint the porch blue");
+    type(control<HTMLTextAreaElement>(root, "Notes"), "Buy three cans.");
+    const notes = fake.document("db1", "n1") as FakeDocument;
+    fake.saveDocument(notes, { text: "Buy three cans." });
+    notes.updatedBy = "bob";
+    await click(root, "Save");
+    expect(saved).toHaveBeenCalledWith({ task: true, notes: true });
+    expect(puts(fake)).toHaveLength(2);
+    expect(find(root, "form").classList.contains("crom-form--read")).toBe(true);
+    const banners = [...root.querySelectorAll(".crom-banner")];
+    expect(banners).toHaveLength(1);
+    expect(banners[0]?.classList.contains("crom-banner--already-made")).toBe(true);
+    expect(find(banners[0] as HTMLElement, ".crom-banner__title").textContent).toBe("Bob Baker already made this change");
+    expect(find(banners[0] as HTMLElement, ".crom-banner__text").textContent).toBe("Nothing needed saving. The note is shown as it is now.");
+  });
+
   it("asks once before Cancel throws away changes to any of them", async () => {
     const { root } = await show(group(), { server: groupServer() });
     await click(root, "Edit");

@@ -106,6 +106,88 @@ describe("CromForm: someone saved first", () => {
   });
 });
 
+describe("CromForm: someone already made the change", () => {
+  it("writes nothing, says who in a status banner that isn't a warning, and goes to read mode as after a save", async () => {
+    const { render, events } = taskForm({ mode: "edit" });
+    const { root, server } = await show(render, { server: taskServer() });
+    // Bob wrote the same notes, and changed the due date too.
+    await editAndSave(root, () => savedBy(server, "bob", { notes: "Get two cans.", due: "2027-01-05" }));
+    expect(puts(server)).toHaveLength(1);
+    expect(server.document("db1", "t1")?.version).toBe("v2");
+    const shown = banner(root);
+    expect(shown.classList.contains("crom-banner--already-made")).toBe(true);
+    expect(shown.classList.contains("crom-banner--stale")).toBe(false);
+    expect(shown.getAttribute("role")).toBe("status");
+    expect(find(shown, ".crom-banner__title").textContent).toBe("Bob Baker already made this change");
+    expect(find(shown, ".crom-banner__text").textContent).toBe("Nothing needed saving. The task is shown as it is now.");
+    expect(shown.querySelector("button")).toBeNull();
+    expect(document.activeElement).toBe(find(shown, ".crom-banner__title"));
+    expect(find(root, "form").classList.contains("crom-form--read")).toBe(true);
+    expect(shownValue(root, "Notes")).toBe("Get two cans.");
+    expect(events.saved).toHaveBeenCalledTimes(1);
+    expect(events.saved.mock.calls[0]?.[0]).toMatchObject({ version: "v2", content: { due: "2027-01-05" } });
+    expect(root.querySelector(".crom-field__mine")).toBeNull();
+
+    // Going back to editing ends it.
+    button(root, "Edit").click();
+    await settle();
+    expect(root.querySelector(".crom-banner")).toBeNull();
+  });
+
+  it("counts the changes, says someone else when the person isn't known, and another tab when it was the person", async () => {
+    const two = await show(taskForm({ mode: "edit" }).render, { server: taskServer() });
+    type(control(two.root, "Title"), "Paint the fence");
+    await editAndSave(two.root, () => savedBy(two.server, "carol", { title: "Paint the fence", notes: "Get two cans." }));
+    expect(find(banner(two.root), ".crom-banner__title").textContent).toBe("Someone else already made these changes");
+    two.unmount();
+    sessionStorage.clear();
+
+    const me = await show(taskForm({ mode: "edit" }).render, { server: taskServer() });
+    await editAndSave(me.root, () => savedBy(me.server, "alice", { notes: "Get two cans." }));
+    expect(find(banner(me.root), ".crom-banner__title").textContent).toBe("You already made this change in another tab or window");
+  });
+
+  it("with afterSave stay, stays in edit mode until the person types", async () => {
+    const { root, server } = await show(taskForm({ mode: "edit", afterSave: "stay" }).render, { server: taskServer() });
+    await editAndSave(root, () => savedBy(server, "bob", { notes: "Get two cans." }));
+    expect(find(root, "form").classList.contains("crom-form--edit")).toBe(true);
+    expect(find(banner(root), ".crom-banner__title").textContent).toBe("Bob Baker already made this change");
+    type(control(root, "Title"), "Paint the fence");
+    await settle();
+    expect(root.querySelector(".crom-banner")).toBeNull();
+  });
+
+  it("partly the same: someone saved first, asking only about the field that differs", async () => {
+    const { root, server } = await show(taskForm({ mode: "edit" }).render, { server: taskServer() });
+    type(control(root, "Title"), "Paint the fence");
+    await editAndSave(root, () => savedBy(server, "bob", { title: "Paint the fence", notes: "Bob's notes" }));
+    expect(banner(root).classList.contains("crom-banner--stale")).toBe(true);
+    expect(root.querySelector("[data-crom-field='/title'] .crom-field__mine")).toBeNull();
+    expect(find(root, "[data-crom-field='/notes'] .crom-field__mine").textContent).toContain("Your value: Get two cans.");
+  });
+
+  it("doesn't count what the access rule and derive work out", async () => {
+    const render = () =>
+      h(
+        CromForm,
+        { db: "db1", id: "t1", thing: "task", mode: "edit", checkEvery: false, access: () => ({ readers: ["alice", "bob"] }) },
+        {
+          default: () => [
+            h(CromTextArea, { name: "/notes", label: "Notes" }),
+            h(CromTextField, { name: "/summary", label: "Summary", derive: (content: Record<string, unknown>) => `${String(content["title"])}: ${String(content["notes"])}` }),
+          ],
+        },
+      );
+    const { root, server } = await show(render, { server: taskServer() });
+    await editAndSave(root, () => {
+      savedBy(server, "bob", { notes: "Get two cans.", summary: "something else" });
+      server.document("db1", "t1")!.readers = ["bob"];
+    });
+    expect(puts(server)).toHaveLength(1);
+    expect(find(banner(root), ".crom-banner__title").textContent).toBe("Bob Baker already made this change");
+  });
+});
+
 describe("CromForm: the document went", () => {
   it("keeps the person's version under a red banner, and saves it as a new task", async () => {
     const { render, events } = taskForm({ mode: "edit" });
@@ -434,6 +516,31 @@ describe("save-on-change", () => {
     await settle();
     expect(server.document("db1", "t1")?.content["status"]).toBe("Done");
     expect(find(root, "[data-crom-field='/status'] .crom-field__note").textContent).toBe("");
+  });
+
+  it("says who already made the change, as news rather than a warning, when they chose the same", async () => {
+    const { render, events } = quickForm();
+    const { root, server } = await show(render, { server: taskServer() });
+    savedBy(server, "bob", { status: "Done", title: "Paint the porch blue" });
+    type(control<HTMLSelectElement>(root, "Status"), "2");
+    await settle();
+    expect(puts(server)).toHaveLength(1);
+    expect(server.document("db1", "t1")?.version).toBe("v2");
+    expect(control<HTMLSelectElement>(root, "Status").selectedOptions[0]?.textContent).toBe("Done");
+    expect(shownValue(root, "Title")).toBe("Paint the porch blue");
+    const note = find(root, "[data-crom-field='/status'] .crom-field__note");
+    expect(note.getAttribute("role")).toBe("status");
+    expect(note.classList.contains("crom-field__note--already-made")).toBe(true);
+    expect(note.textContent).toBe("Bob Baker already made this change.");
+    expect(root.querySelector(".crom-banner")).toBeNull();
+    expect(events.saved).toHaveBeenCalledTimes(1);
+
+    // Changed again: saved, and the note goes.
+    type(control<HTMLSelectElement>(root, "Status"), "0");
+    await settle();
+    expect(server.document("db1", "t1")?.content["status"]).toBe("Open");
+    expect(note.textContent).toBe("");
+    expect(find(root, "[data-crom-field='/status'] .crom-field__note").classList.contains("crom-field__note--already-made")).toBe(false);
   });
 
   it("is refused while the document has unsaved changes (another form editing it)", async () => {

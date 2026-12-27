@@ -3,7 +3,8 @@
 // the value (a description list); in edit mode the label, the control (the
 // default slot), a hint, and after someone else saved first the person's
 // own value with Restore. A field that saves on change has its control in
-// read mode too, and a note when a change wasn't saved. A group of controls
+// read mode too, and a note when a change wasn't saved, or was already made
+// by someone else (said as news, not a warning). A group of controls
 // (radio buttons, checkboxes) is a fieldset, its label the legend. An app's
 // own field is useCromField plus this.
 
@@ -73,7 +74,12 @@ const mine = computed(() => {
     </label>
     <slot :describedby="describedby" :label-id="`${field.id}-label`" />
     <p v-if="hint !== undefined" :id="`${field.id}-hint`" class="crom-field__hint">{{ hint }}</p>
-    <p v-if="field.savesOnChange.value || field.note.value !== null" :id="`${field.id}-note`" class="crom-field__note" role="status"><template v-if="field.note.value !== null">{{ field.note.value }}</template></p>
+    <p
+      v-if="field.savesOnChange.value || field.note.value !== null"
+      :id="`${field.id}-note`"
+      :class="['crom-field__note', field.noteKind.value === 'alreadyMade' ? 'crom-field__note--already-made' : null]"
+      role="status"
+    ><template v-if="field.note.value !== null">{{ field.note.value }}</template></p>
     <div v-if="mine !== null" :id="`${field.id}-mine`" class="crom-field__mine">
       <span>{{ field.texts("field.yourValue", { value: mine }) }}</span>
       <button v-if="field.restorable.value" type="button" class="crom-button crom-button--small" @click="field.restore()">

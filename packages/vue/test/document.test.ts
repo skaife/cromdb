@@ -534,6 +534,131 @@ describe("useDocument: someone else saved first", () => {
   });
 });
 
+describe("useDocument: someone else already made the change", () => {
+  it("writes nothing when every field the person changed already has their value: theirs is loaded, save() is true", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.city = "Bergen";
+    await settle();
+    // Bob made the same change, and another of his own.
+    bobSaves(server, { city: "Bergen", zip: "5003", notes: "bob's" });
+    expect(await result.save()).toBe(true);
+    expect(puts(server)).toHaveLength(1);
+    expect(server.document("db1", "a1")?.version).toBe("v2");
+    expect(result.alreadyMade.value?.theirs.version).toBe("v2");
+    expect(result.alreadyMade.value?.changes.map((change) => [change.field, change.mine, change.sameAsTheirs])).toEqual([["/city", "Bergen", true]]);
+    expect(result.stale.value).toBeNull();
+    expect(result.document.value?.version).toBe("v2");
+    expect(result.draft.value).toEqual({ city: "Bergen", zip: "5003", notes: "bob's" });
+    expect(result.dirty.value).toBe(false);
+    expect(result.unsavedWork.value).toBe(false);
+    expect(result.error.value).toBeNull();
+    expect(result.changedElsewhere.value).toBe(false);
+  });
+
+  it("doesn't count fields the app computes: they may differ", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.city = "Bergen";
+    await settle();
+    bobSaves(server, { city: "Bergen", zip: "5004", notes: "first" });
+    expect(await result.save()).toBe(true);
+    expect(result.alreadyMade.value?.changes.map((change) => change.field)).toEqual(["/city"]);
+    expect(result.draft.value?.zip).toBe("5004");
+    expect(puts(server)).toHaveLength(1);
+  });
+
+  it("partly the same: the someone-saved-first flow, asking only about the fields that differ", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    result.draft.value!.city = "Bergen";
+    result.draft.value!.notes = "mine";
+    await settle();
+    bobSaves(server, { city: "Bergen", zip: "5003", notes: "bob's" });
+    expect(await result.save()).toBe(false);
+    expect(result.alreadyMade.value).toBeNull();
+    expect(result.stale.value?.reason).toBe("changed");
+    expect(result.stale.value?.pending.map((change) => change.field)).toEqual(["/notes"]);
+  });
+
+  it("counts readers and writers the person set", async () => {
+    const differs = mount(() => useDocument<Address>("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    differs.result.readers.value = ["alice"];
+    bobSaves(differs.server, { city: "Oslo", zip: "0150", notes: "first" }, { readers: ["bob"] });
+    expect(await differs.result.save()).toBe(false);
+    expect(differs.result.stale.value?.pending.map((change) => change.field)).toEqual(["readers"]);
+
+    const same = mount(() => useDocument<Address>("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    same.result.readers.value = ["alice"];
+    bobSaves(same.server, { city: "Oslo", zip: "0150", notes: "bob's" }, { readers: ["alice"] });
+    expect(await same.result.save()).toBe(true);
+    expect(same.result.alreadyMade.value?.changes.map((change) => change.field)).toEqual(["readers"]);
+    expect(same.result.readers.value).toEqual(["alice"]);
+  });
+
+  it("is a change the person removed, too", async () => {
+    const { result, server } = mount(() => useDocument<Address>("db1", "a1"), { server: serverWithAddress() });
+    await settle();
+    delete result.draft.value!.notes;
+    bobSaves(server, { city: "Bergen", zip: "5003" });
+    expect(await result.save()).toBe(true);
+    expect(result.alreadyMade.value?.changes.map((change) => [change.field, change.presence])).toEqual([["/notes", "baseOnly"]]);
+  });
+
+  it("ends when the person changes something again, saves again, or calls dismiss()", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    const madeAgain = async () => {
+      result.draft.value!.notes = "same";
+      await settle();
+      bobSaves(server, { ...server.document("db1", "a1")!.content, notes: "same" });
+      expect(await result.save()).toBe(true);
+      expect(result.alreadyMade.value).not.toBeNull();
+    };
+    await madeAgain();
+    result.draft.value!.city = "Bergen";
+    await settle();
+    expect(result.alreadyMade.value).toBeNull();
+    result.discard();
+    result.draft.value!.notes = "other";
+    await settle();
+    bobSaves(server, { ...server.document("db1", "a1")!.content, notes: "other" });
+    expect(await result.save()).toBe(true);
+    result.dismiss();
+    expect(result.alreadyMade.value).toBeNull();
+    result.draft.value!.notes = "third";
+    await settle();
+    bobSaves(server, { ...server.document("db1", "a1")!.content, notes: "third" });
+    expect(await result.save()).toBe(true);
+    expect(result.alreadyMade.value).not.toBeNull();
+    result.draft.value!.notes = "fourth";
+    await settle();
+    expect(await result.save()).toBe(true);
+    expect(result.alreadyMade.value).toBeNull();
+    expect(server.document("db1", "a1")?.content["notes"]).toBe("fourth");
+  });
+
+  it("saveChange: true with nothing written when the field already has the value, whatever goes with it", async () => {
+    const { result, server } = mount(() => addressForm(), { server: serverWithAddress() });
+    await settle();
+    bobSaves(server, { city: "Bergen", zip: "5003", notes: "ticked" });
+    expect(await result.saveChange("/notes", "ticked", { "/zip": "0151", writers: ["alice"] })).toBe(true);
+    expect(puts(server)).toHaveLength(1);
+    expect(server.document("db1", "a1")?.version).toBe("v2");
+    expect(result.alreadyMade.value?.theirs.version).toBe("v2");
+    expect(result.alreadyMade.value?.changes.map((change) => change.field)).toEqual(["/notes"]);
+    expect(result.draft.value).toEqual({ city: "Bergen", zip: "5003", notes: "ticked" });
+    expect(result.error.value).toBeNull();
+    expect(result.stale.value).toBeNull();
+    // The next change goes over the version it loaded.
+    expect(await result.saveChange("/notes", "unticked")).toBe(true);
+    expect(result.alreadyMade.value).toBeNull();
+    expect(server.document("db1", "a1")?.content["notes"]).toBe("unticked");
+  });
+});
+
 describe("useDocument: the document went", () => {
   it("keeps mine in the draft, refuses to save it under the old ID, and saves it as a new document", async () => {
     const { result, server } = mount(() => useDocument<Address>("db1", "a1"), { server: serverWithAddress() });

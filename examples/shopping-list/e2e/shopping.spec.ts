@@ -1,11 +1,12 @@
 // The family shopping list in real browsers: two people on one list (adding
-// at the same time, a tick that came too late, the same item edited,
-// clearing the cart while the other un-ticks an item); a third person who
-// may only read; the keyboard alone at phone width; an empty list and a new
-// one. Each screen checked by axe, in Chromium and Firefox.
+// at the same time, the same tick twice, a tick that came too late, the
+// same item edited, clearing the cart while the other un-ticks an item); a
+// third person who may only read; the keyboard alone at phone width; an
+// empty list and a new one. Each screen checked by axe, in Chromium and
+// Firefox.
 
 import { expect, test, type Page } from "@playwright/test";
-import { checkScreen, emptyShopping, group, itemsIn, makeList, personAt, PHONE, refusalsExpected } from "./helpers.ts";
+import { api, checkScreen, emptyShopping, group, itemsIn, makeList, personAt, PHONE, refusalsExpected } from "./helpers.ts";
 
 const WEEKLY = [
   { item: "Milk", note: "Semi-skimmed, 2 liters" },
@@ -67,7 +68,7 @@ test("two people adding at the same time: both items are kept", async ({ browser
   await checkScreen(bob.page, info, "phone-list", bob.problems);
 });
 
-test("a tick that came too late: refused, the item in the right group, and a note in its row", async ({ browser }, info) => {
+test("the same tick twice: nothing written, the item in the cart, and a note in its row saying who ticked it", async ({ browser }, info) => {
   const ada = await personAt(browser, "ada");
   const bob = await personAt(browser, "bob");
   const db = await emptyShopping(ada.page, bob.page);
@@ -79,16 +80,46 @@ test("a tick that came too late: refused, the item in the right group, and a not
   await ada.page.getByRole("checkbox", { name: "Milk" }).check();
   await expect(ada.page.getByRole("heading", { name: "In the cart (3)" })).toBeVisible();
   await expect(group(ada.page, /^In the cart/).getByRole("checkbox", { name: "Milk" })).toBeChecked();
+  const milkPath = `/api/v0/databases/${db}/documents/${weekly.items["Milk"]}`;
+  const adas = await api<{ version: string }>(ada.page, "GET", milkPath);
 
-  // Bob's list was read before Ada's tick: his tick is refused, he gets her
-  // version, and Milk is in the cart for him too, with the note.
+  // Bob's list was read before Ada's tick, and he ticks Milk too: nothing
+  // to save, Milk is in the cart for him too, and the note says Ada did it.
   await bob.page.getByRole("checkbox", { name: "Milk" }).check();
   await expect(bob.page.getByRole("heading", { name: "To get (3)" })).toBeVisible();
   await expect(bob.page.getByRole("heading", { name: "In the cart (3)" })).toBeVisible();
   const row = group(bob.page, /^In the cart/).locator(".crom-list__row").filter({ has: bob.page.getByRole("checkbox", { name: "Milk" }) });
-  await expect(row.locator(".crom-field__note")).toHaveText("This changed while you were looking at it, so your change wasn't saved. Check it and change it again if you still want to.");
-  await expect(row).toHaveClass(/crom-list__row/);
+  const note = row.locator(".crom-field__note");
+  await expect(note).toHaveText("Ada Admin already made this change.");
+  await expect(note).toHaveAttribute("role", "status");
+  await expect(note).toHaveClass(/crom-field__note--already-made/);
+  await expect(row.getByRole("checkbox", { name: "Milk" })).toBeChecked();
   await expect(row.locator(".shopping-item--done")).toBeVisible();
+  const stored = await api<{ version: string }>(bob.page, "GET", milkPath);
+  expect(stored.body.version).toBe(adas.body.version);
+  refusalsExpected(bob.problems, 412);
+  await checkScreen(bob.page, info, "two-people-same-tick", bob.problems);
+});
+
+test("a tick that came too late: refused, the item in its group, and a note in its row", async ({ browser }, info) => {
+  const ada = await personAt(browser, "ada");
+  const bob = await personAt(browser, "bob");
+  const db = await emptyShopping(ada.page, bob.page);
+  const weekly = await makeList(ada.page, db, "Weekly groceries", WEEKLY);
+  await bob.page.goto(`/lists/${weekly.id}`);
+  await expect(bob.page.getByRole("heading", { name: "To get (4)" })).toBeVisible();
+
+  // Ada changes Milk's note after Bob's list was read: his tick is refused,
+  // he gets her version, and Milk stays to get, with the note.
+  const milkPath = `/api/v0/databases/${db}/documents/${weekly.items["Milk"]}`;
+  const milk = await api<{ content: Record<string, unknown>; version: string }>(ada.page, "GET", milkPath);
+  expect((await api(ada.page, "PUT", milkPath, { content: { ...milk.body.content, note: "Oat milk" } }, milk.body.version)).status).toBe(200);
+  await bob.page.getByRole("checkbox", { name: "Milk" }).check();
+  const row = group(bob.page, /^To get/).locator(".crom-list__row").filter({ has: bob.page.getByRole("checkbox", { name: "Milk" }) });
+  await expect(row.locator(".crom-field__note")).toHaveText("This changed while you were looking at it, so your change wasn't saved. Check it and change it again if you still want to.");
+  await expect(row.getByRole("checkbox", { name: "Milk" })).not.toBeChecked();
+  await expect(row.locator(".crom-field__hint")).toHaveText("Oat milk");
+  await expect(bob.page.getByRole("heading", { name: "To get (4)" })).toBeVisible();
   refusalsExpected(bob.problems, 412);
   await checkScreen(bob.page, info, "two-people-stale-tick", bob.problems);
 });

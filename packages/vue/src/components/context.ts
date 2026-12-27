@@ -84,8 +84,11 @@ export interface FormContext {
   /** The form is inside another (a list's row in a form): it is drawn as a group, not a form element, and Save is a plain button. */
   readonly nested?: boolean;
   /** Where a field keeps its save-on-change note, when the form's list keeps it (a row, drawn again when it moves to another group). */
-  readonly fieldNote?: (field: string) => Ref<string | null>;
+  readonly fieldNote?: (field: string) => Ref<FieldNote | null>;
 }
+
+/** A save-on-change note: why a change wasn't saved, or who had already made it (a person ID). */
+export type FieldNote = { readonly text: string } | { readonly alreadyMadeBy: string };
 
 /** The documents of a CromFormGroup, by the names its fields give as doc. */
 export interface FormGroupContext {
@@ -94,7 +97,7 @@ export interface FormGroupContext {
 }
 
 /** What the banner shows. */
-export type BannerState = "loading" | "openFailed" | "saveFailed" | "deleteFailed" | "sessionEnded" | "gone" | "stale" | "restored" | "conflict";
+export type BannerState = "loading" | "openFailed" | "saveFailed" | "deleteFailed" | "sessionEnded" | "gone" | "stale" | "alreadyMade" | "restored" | "conflict";
 
 /** What a replaced banner can do, for its buttons. */
 export interface BannerActions {
@@ -116,13 +119,15 @@ export interface BannerActions {
 export type SaveAs = "save" | "new" | "newOnItsOwn";
 
 /**
- * How a save-on-change went: saved; stale, someone saved first and nothing
- * was merged (the document was loaded again); refused, the document has
+ * How a save-on-change went: saved; alreadyMade, someone saved first with
+ * the same value, so nothing needed saving (the document was loaded again);
+ * stale, someone saved first and nothing was merged (the document was
+ * loaded again); refused, the document has
  * unsaved changes or can't be changed now; denied, the server refused it
  * for access (403); unreachable, no answer came from the server; failed,
  * any other error.
  */
-export type SaveChangeResult = "saved" | "stale" | "refused" | "denied" | "unreachable" | "failed";
+export type SaveChangeResult = "saved" | "alreadyMade" | "stale" | "refused" | "denied" | "unreachable" | "failed";
 
 /** A question for CromConfirmDialog's ask(). */
 export interface ConfirmOptions {

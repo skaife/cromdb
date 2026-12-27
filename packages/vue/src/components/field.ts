@@ -3,9 +3,9 @@
 // CromFieldShell for the label and the rest around its control.
 
 import { computed, onScopeDispose, ref, shallowRef, toValue, useId, type ComputedRef, type MaybeRefOrGetter, type Ref, type WritableComputedRef } from "vue";
-import type { FieldChange } from "@cromdb/vue";
+import { usePersonName, type FieldChange } from "@cromdb/vue";
 import { sameValue, valueAt } from "@cromdb/vue/internal";
-import { useForm, type FormMode, type Texts } from "./context.js";
+import { useForm, type FieldNote, type FormMode, type Texts } from "./context.js";
 
 /** A choice in a select: a string, or a value with the text shown for it. */
 export type SelectOption = string | { readonly value: unknown; readonly label: string };
@@ -69,8 +69,9 @@ export interface CromFieldOptions {
    * In a form in read mode, the field is still a control, for a person who
    * may change the document, and saves as soon as it is changed, that field
    * alone. If someone saved meanwhile, nothing is merged: the field shows
-   * the current value and a note says the change wasn't saved. In edit mode
-   * it is part of the draft, like any field.
+   * the current value and a note says the change wasn't saved, or, when
+   * they had made the same change, who already made it. In edit mode it is
+   * part of the draft, like any field.
    */
   readonly saveOnChange?: MaybeRefOrGetter<boolean | undefined>;
   /**
@@ -106,8 +107,10 @@ export interface CromFieldState<T> {
   readonly savesOnChange: ComputedRef<boolean>;
   /** A change is being saved (save-on-change). */
   readonly saving: ComputedRef<boolean>;
-  /** Why the last change wasn't saved (save-on-change); null when it was, or before any. */
+  /** Why the last change wasn't saved, or who had already made it (save-on-change); null when it was saved, or before any. */
   readonly note: Readonly<Ref<string | null>>;
+  /** What the note is: notSaved (the change wasn't saved), or alreadyMade (someone had made the same change: nothing to do). */
+  readonly noteKind: ComputedRef<"notSaved" | "alreadyMade" | null>;
   /** An ID for the control, unique in the app: its label's for, and the base of other IDs. */
   readonly id: string;
   /** The form's texts. */
@@ -136,7 +139,23 @@ export function useCromField<T = unknown>(options: CromFieldOptions): CromFieldS
   /** A value changed while another was on its way: sent next. */
   let queued: { readonly value: unknown } | null = null;
   // In a list's row the list keeps it, so it stays when the row moves to another group.
-  const note = form.fieldNote?.(name) ?? ref<string | null>(null);
+  const kept = form.fieldNote?.(name) ?? ref<FieldNote | null>(null);
+  const madeBy = usePersonName(() => {
+    const now = kept.value;
+    return now !== null && "alreadyMadeBy" in now ? now.alreadyMadeBy : undefined;
+  });
+  const note = computed(() => {
+    const now = kept.value;
+    if (now === null) return null;
+    if ("text" in now) return now.text;
+    if (madeBy.isYou.value) return form.texts("field.alreadyMade.you");
+    const who = madeBy.name.value;
+    return who === null ? form.texts("field.alreadyMade.someone") : form.texts("field.alreadyMade", { name: who });
+  });
+  const noteKind = computed(() => (kept.value === null ? null : "text" in kept.value ? "notSaved" : "alreadyMade"));
+  const say = (text: string) => {
+    kept.value = { text };
+  };
 
   const busy = () => sending.value !== null;
 
@@ -146,7 +165,7 @@ export function useCromField<T = unknown>(options: CromFieldOptions): CromFieldS
       sending.value = { value };
       return;
     }
-    note.value = null;
+    kept.value = null;
     sending.value = { value };
     const result = await form.saveChange(name, value);
     const next = queued;
@@ -156,11 +175,12 @@ export function useCromField<T = unknown>(options: CromFieldOptions): CromFieldS
       await send(next.value);
       return;
     }
-    if (result === "stale") note.value = form.texts("field.changeNotSaved");
-    else if (result === "refused") note.value = form.texts("field.changeRefused");
-    else if (result === "denied") note.value = form.texts("error.notAllowed");
-    else if (result === "unreachable") note.value = form.texts("error.unreachable");
-    else if (result === "failed") note.value = form.texts("field.changeFailed");
+    if (result === "alreadyMade") kept.value = { alreadyMadeBy: form.document.value?.updatedBy ?? "" };
+    else if (result === "stale") say(form.texts("field.changeNotSaved"));
+    else if (result === "refused") say(form.texts("field.changeRefused"));
+    else if (result === "denied") say(form.texts("error.notAllowed"));
+    else if (result === "unreachable") say(form.texts("error.unreachable"));
+    else if (result === "failed") say(form.texts("field.changeFailed"));
   }
 
   return {
@@ -184,6 +204,7 @@ export function useCromField<T = unknown>(options: CromFieldOptions): CromFieldS
     savesOnChange,
     saving: computed(() => sending.value !== null),
     note,
+    noteKind,
     id,
     texts: form.texts,
     locale: form.locale,

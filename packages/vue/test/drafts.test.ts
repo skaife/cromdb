@@ -235,6 +235,17 @@ describe("drafts: restored after a refresh", () => {
     expect(result.unsavedWork.value).toBe(true);
   });
 
+  it("doesn't guess without base: a restored draft someone already matched starts no already-made state", async () => {
+    const server = serverWithAddress();
+    sessionStorage.setItem(keyFor("alice", "a1"), encodeDraft({ savedAt: "", baseVersion: "v1", base: null, parentId: null, draft: { content: { city: "Bergen", zip: "5003", notes: "first" }, readers: [], writers: [] }, marked: [], markedAny: false }));
+    bobSaves(server, { city: "Bergen", zip: "5003", notes: "first" });
+    const { result } = mount(() => useDocument<Address>("db1", "a1"), { server });
+    await settle();
+    expect(result.draftRestored.value).toBe(true);
+    expect(result.alreadyMade.value).toBeNull();
+    expect(result.stale.value).toMatchObject({ reason: "changed", base: null });
+  });
+
   it("brings the someone-saved-first state back as it was, restored fields included", async () => {
     const server = serverWithAddress();
     const form = () => useDocument<Address>("db1", "a1");

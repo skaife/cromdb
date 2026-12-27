@@ -372,6 +372,13 @@ textarea.crom-field__control {
   border-radius: var(--crom-radius);
 }
 
+/* Someone else already made the change: news, not a warning. */
+.crom-field__note--already-made:not(:empty) {
+  color: var(--crom-color-info-text);
+  background: var(--crom-color-info-bg);
+  border-color: var(--crom-color-info-border);
+}
+
 .crom-field__note:empty {
   display: none;
 }
@@ -532,7 +539,8 @@ textarea.crom-field__control {
 }
 
 .crom-banner--session,
-.crom-banner--restored {
+.crom-banner--restored,
+.crom-banner--already-made {
   color: var(--crom-color-info-text);
   background: var(--crom-color-info-bg);
   border-color: var(--crom-color-info-border);

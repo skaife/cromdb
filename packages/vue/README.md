@@ -382,6 +382,30 @@ A deleted document is never brought back under its old ID.
 `unsavedWork` is true while the draft has changes, or `stale` has changes
 still to look at: what a router's leave guard needs.
 
+### Someone else already made the change
+
+Coming in 0.3.0, not yet published. When the save is refused because
+someone saved first, but every field the person changed already has their
+value in that version (two people ticked the same box), nothing is written
+and nothing is asked. Their version is loaded into the draft, `save()`
+returns true, `stale` stays null, and `alreadyMade` holds:
+
+- `theirs`: the version now in the draft; its `updatedBy` made the change;
+- `changes`: the fields the person changed, each the same in theirs.
+
+Other fields theirs changed are simply there. When only some of the
+person's fields match, it is the "someone else saved first" state above,
+with `pending` holding only the fields that differ. `alreadyMade` is null
+again at the next save, load, edit or `dismiss()`. `saveChange()` does the
+same for its one field. A draft brought back from the tab whose `base`
+couldn't be kept is never taken as already made: there is nothing to tell
+the person's changes from theirs. As in `pending`, only fields the person
+changed themselves count (see `computed` and `markEdited` above).
+
+```html
+<p v-if="alreadyMade" role="status">Someone else already made this change.</p>
+```
+
 ### Changed elsewhere
 
 While a document is open, its version is checked every 60 seconds while

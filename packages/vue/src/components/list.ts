@@ -8,7 +8,7 @@ import { computed, defineComponent, inject, onBeforeUpdate, onUpdated, provide, 
 import type { FindFilter, StoredDocument } from "@cromdb/client";
 import { useFind, type FoundDocuments } from "@cromdb/vue";
 import { valueAt } from "@cromdb/vue/internal";
-import type { FormMode } from "./context.js";
+import type { FieldNote, FormMode } from "./context.js";
 
 type Content = Record<string, unknown>;
 type Doc = StoredDocument<Content>;
@@ -145,9 +145,22 @@ export interface ListSlotContext {
    * A field's note in the row (a refused save-on-change), kept by the list:
    * a row that moves to another group is drawn again, and its note stays.
    */
-  note?(field: string): Ref<string | null>;
+  note?(field: string): Ref<FieldNote | null>;
+  /**
+   * The row's form found the person's changes already made (a save that
+   * had nothing to save), kept by the list so its banner stays when the row
+   * moves to another group: who made them, how many, and in which version.
+   */
+  alreadyMade?: Ref<KeptAlreadyMade | null>;
   /** A row's form says whether it has unsaved work: such a row is never dropped by a refresh. Returns what stops it. */
   holdsWork?(hasWork: () => boolean): () => void;
+}
+
+/** What a row keeps of an "already made" save, for its form's banner. */
+export interface KeptAlreadyMade {
+  readonly by: string;
+  readonly count: number;
+  readonly version: string;
 }
 
 export const LIST_SLOT_KEY: InjectionKey<ListSlotContext | null> = Symbol("cromdb-list-slot");
@@ -275,10 +288,11 @@ export function useListState(options: ListOptions): ListState {
 
   function rowContext(id: string, extra: Pick<ListSlotContext, "mode"> = {}): ListSlotContext {
     const document = () => shown.value.find((entry) => entry.document.id === id)?.document ?? (lastSeen.get(id) as Doc);
-    const notes = new Map<string, Ref<string | null>>();
+    const notes = new Map<string, Ref<FieldNote | null>>();
     return {
       document,
       ...extra,
+      alreadyMade: shallowRef<KeptAlreadyMade | null>(null),
       saved,
       deleted,
       seen(other) {
@@ -286,7 +300,7 @@ export function useListState(options: ListOptions): ListState {
       },
       note(field) {
         let found = notes.get(field);
-        if (found === undefined) notes.set(field, (found = ref<string | null>(null)));
+        if (found === undefined) notes.set(field, (found = ref<FieldNote | null>(null)));
         return found;
       },
       holdsWork(tell) {

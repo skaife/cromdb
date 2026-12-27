@@ -14,11 +14,12 @@ defineSlots<{
 }>();
 
 const heading = useTemplateRef<HTMLElement>("heading");
-// Someone else saved first, or the document went: the person is told at once.
+// Someone else saved first (or had already made the person's changes), or
+// the document went: the person is told at once.
 watch(
   () => props.view.state.value,
   async (now, before) => {
-    if ((now === "stale" || now === "gone") && now !== before) {
+    if ((now === "stale" || now === "alreadyMade" || now === "gone") && now !== before) {
       await nextTick();
       heading.value?.focus();
     }

@@ -287,23 +287,70 @@ describe("CromList: all, sorted and grouped", () => {
     expect(server.document("db1", "i0")?.content["got"]).toBe(false);
   });
 
-  it("moves a refused tick's row to the group of the version it loaded, and the counts follow", async () => {
+  it("says who already ticked it when the person ticks an item someone else just ticked: the row moves, the note goes with it", async () => {
     const server = shoppingServer();
+    server.people.set("ada", "Ada Admin");
     const { root } = await show(shoppingList(), { server });
     const groups = () => [...root.querySelectorAll(".crom-list__group")];
-    expect(groups().map((group) => find(group, "h3").textContent)).toEqual(["To get (3)", "Got (1)"]);
-    // Ada ticked Milk first; Bob's tick comes too late.
     const milk = server.document("db1", "i0") as FakeDocument;
     server.saveDocument(milk, { ...milk.content, got: true });
+    milk.updatedBy = "ada";
     control(root, "Milk").click();
     await settle();
+    expect(server.document("db1", "i0")?.version).toBe("v2");
     expect(groups().map((group) => find(group, "h3").textContent)).toEqual(["To get (2)", "Got (2)"]);
-    const got = groups()[1] as Element;
-    const row = control(got, "Milk").closest(".crom-list__row") as HTMLElement;
+    const row = control(groups()[1] as Element, "Milk").closest(".crom-list__row") as HTMLElement;
     expect(control<HTMLInputElement>(row, "Milk").checked).toBe(true);
-    expect(find(row, ".crom-field__note").textContent).toBe("This changed while you were looking at it, so your change wasn't saved. Check it and change it again if you still want to.");
-    // Nothing read for it: the row's version is the list's.
+    const note = find(row, ".crom-field__note");
+    expect(note.textContent).toBe("Ada Admin already made this change.");
+    expect(note.classList.contains("crom-field__note--already-made")).toBe(true);
+    expect(note.getAttribute("role")).toBe("status");
     expect(finds(server)).toHaveLength(1);
+  });
+
+  it("keeps a row form's already-made banner when the row moves to its group", async () => {
+    const server = shoppingServer();
+    server.people.set("ada", "Ada Admin");
+    const list = () =>
+      h(
+        CromList,
+        {
+          db: "db1",
+          filter: { where: { kind: "item" } },
+          mode: "all",
+          sortBy: "/text",
+          groupBy: (document: Doc) => (document.content["got"] === true ? "got" : "get"),
+          groups: [
+            { key: "get", label: "To get" },
+            { key: "got", label: "Got" },
+          ],
+          thing: "item",
+        },
+        {
+          row: ({ document }: { document: Doc }) =>
+            h(CromForm, { db: "db1", id: document.id, thing: "item", meta: false }, { default: () => [h(CromCheckbox, { name: "/got", label: String(document.content["text"]) })] }),
+        },
+      );
+    const { root } = await show(list, { server });
+    const groups = () => [...root.querySelectorAll(".crom-list__group")];
+    const milkRow = () => find(root, "[data-document-id='i0']");
+    button(milkRow(), "Edit").click();
+    await settle();
+    find<HTMLInputElement>(milkRow(), "input[type=checkbox]").click();
+    await settle();
+    const milk = server.document("db1", "i0") as FakeDocument;
+    server.saveDocument(milk, { ...milk.content, got: true });
+    milk.updatedBy = "ada";
+    button(milkRow(), "Save").click();
+    await settle();
+    expect(groups().map((group) => find(group, "h3").textContent)).toEqual(["To get (2)", "Got (2)"]);
+    const moved = milkRow();
+    expect(groups()[1]?.contains(moved)).toBe(true);
+    expect(find(moved, ".crom-banner__title").textContent).toBe("Ada Admin already made this change");
+    expect(find(moved, ".crom-banner").getAttribute("role")).toBe("status");
+    button(moved, "Edit").click();
+    await settle();
+    expect(milkRow().querySelector(".crom-banner")).toBeNull();
   });
 
   it("keeps the focus on a ticked item as it moves to the other group, and on a refused one", async () => {
@@ -317,7 +364,7 @@ describe("CromList: all, sorted and grouped", () => {
     const movedEggs = control<HTMLInputElement>(groups()[1] as Element, "Eggs");
     expect(movedEggs.checked).toBe(true);
     expect(document.activeElement).toBe(movedEggs);
-    // Someone else ticked Milk first: the refused tick moves it too, focus and all.
+    // Someone else ticked Milk first: the tick already made moves it too, focus and all.
     const milk = server.document("db1", "i0") as FakeDocument;
     server.saveDocument(milk, { ...milk.content, got: true });
     control<HTMLInputElement>(root, "Milk").focus();
