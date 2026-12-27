@@ -7,7 +7,7 @@
     "start": "node scripts/start.ts",
     "reset": "node scripts/reset.ts",
     "build:web": "vite build web",
-    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p web/tsconfig.json",
     "test": "node --test test/*.test.ts",
     "test:browser": "vite build web && node --test test/browser/*.test.ts",
     "record": "vite build web && node scripts/record.ts"

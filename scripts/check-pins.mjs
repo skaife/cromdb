@@ -10,6 +10,11 @@
 // against the new engine. Every workspace package but the published ones (the
 // engine, the client and the Vue composables) must be private, and the
 // published ones must not be.
+//
+// It also checks that every script runs TypeScript 7 by its path
+// (node ../../node_modules/typescript/bin/tsc), never as "tsc": @cromdb/vue
+// has TypeScript 6 too, for vue-tsc, both packages come with a "tsc" command,
+// and npm links whichever it likes. The two write different source maps.
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -61,8 +66,22 @@ for (const workspace of workspaces) {
   }
 }
 
+// TypeScript: the one the scripts name is there, once, and is version 7.
+for (const dir of [...workspaces.map((workspace) => workspace.dir), "demo", "compat"]) {
+  const { scripts = {} } = readJson(join(root, dir, "package.json"));
+  for (const [name, script] of Object.entries(scripts)) {
+    if (/(^|[\s;&|])tsc(\s|$)/.test(script)) problems.push(`${dir}'s script "${name}" runs "tsc", whichever npm linked; name it by its path, node_modules/typescript/bin/tsc`);
+  }
+}
+const typescript = join(root, "node_modules", "typescript", "package.json");
+const compiler = existsSync(typescript) ? readJson(typescript).version : null;
+if (compiler === null || !compiler.startsWith("7.")) problems.push(`node_modules/typescript is ${compiler ?? "not installed"}; the builds need TypeScript 7`);
+for (const { dir } of workspaces) {
+  if (existsSync(join(root, dir, "node_modules", "typescript"))) problems.push(`${dir} has a TypeScript of its own in node_modules, which its scripts don't use`);
+}
+
 if (problems.length > 0) {
   console.error(`Workspace pins are wrong:\n  ${problems.join("\n  ")}`);
   process.exit(1);
 }
-console.log(`Workspace pins are exact and resolve to the workspaces (${workspaces.map((w) => `${w.name} ${w.version}`).join(", ")}).`);
+console.log(`Workspace pins are exact and resolve to the workspaces (${workspaces.map((w) => `${w.name} ${w.version}`).join(", ")}). TypeScript is ${compiler}.`);

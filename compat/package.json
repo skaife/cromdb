@@ -5,7 +5,7 @@
   "description": "Checks CromDB against earlier releases installed from npm.",
   "scripts": {
     "fixture": "node scripts/make-fixture.ts",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {

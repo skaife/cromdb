@@ -48,8 +48,8 @@
     "node": ">=24.13.1"
   },
   "scripts": {
-    "build": "tsc && vite build -c vite.components.config.ts && node scripts/components-types.mjs",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json && node scripts/vue-tsc.mjs -p tsconfig.components-test.json",
+    "build": "node ../../node_modules/typescript/bin/tsc && vite build -c vite.components.config.ts && node scripts/components-types.mjs",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit && node ../../node_modules/typescript/bin/tsc -p tsconfig.test.json && node scripts/vue-tsc.mjs -p tsconfig.components-test.json",
     "test": "vitest run",
     "prepublishOnly": "npm run typecheck && npm test && npm run build",
     "test:browser": "vite build -c e2e/vite.config.ts && vite build -c e2e/first-app/vite.config.ts && vite build -c e2e/components/vite.config.ts && playwright test && playwright test -c playwright.origins.config.ts && playwright test -c playwright.first-app.config.ts && playwright test -c playwright.components.config.ts"

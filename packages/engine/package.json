@@ -25,8 +25,8 @@
     "node": ">=24.13.1"
   },
   "scripts": {
-    "build": "tsc",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "build": "node ../../node_modules/typescript/bin/tsc",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit && node ../../node_modules/typescript/bin/tsc -p tsconfig.test.json",
     "test": "vitest run --dir test",
     "test:watch": "vitest --dir test",
     "prepublishOnly": "npm run typecheck && npm test && npm run build",
