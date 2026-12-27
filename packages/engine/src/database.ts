@@ -1,6 +1,7 @@
 import { effectiveAdmins, grantFor, isLockedOut, type AccessLists, type Grant } from "./access.js";
 import { EVERYONE, SYSTEM, validatePrincipalName, validateReplicaName } from "./acl.js";
 import { Acl, type AclHost, type AclWrite } from "./acl-document.js";
+import { canonicalize } from "./canonical.js";
 import { arrange, conflictRowId, latestCount, writerClock, writerKeyIndex } from "./conflict.js";
 import { Conflict, type ConflictHost, type ConflictRow, type Resolution } from "./conflict-object.js";
 import { DEFAULT_POLICY, compareRank, isKnownPolicy, policyNamed, type ConflictPolicy } from "./conflict-policy.js";
@@ -98,6 +99,10 @@ const STALE_KEY = "stale";
 const BACKUP_KEY = "backup";
 const REWOUND_KEY = "rewound";
 const RETIRED_KEY = "retired";
+// Set once this replica has added a change entry for the settings row on
+// opening (0.9.0), so settings that replicas of an earlier engine left
+// different with equal clocks travel again and settle. See resendSettings.
+const SETTINGS_RESENT_KEY = "settingsResent";
 
 // A page of find reads at most this many candidates per document asked for,
 // so a filter that matches little can't make one page read everything.
@@ -340,6 +345,15 @@ function readBlocks(adapter: StorageAdapter): Blocks {
   const rewound = readLocalJson<NonNullable<Blocks["rewound"]>>(adapter, REWOUND_KEY, "rewound state");
   const retired = readLocalJson<NonNullable<Blocks["retired"]>>(adapter, RETIRED_KEY, "retired state");
   return { ...(backup === undefined ? {} : { backup }), ...(rewound === undefined ? {} : { rewound }), ...(retired === undefined ? {} : { retired }) };
+}
+
+/** Whether two rows are the same, whatever their key order. Rows the canonical form can't write count as the same, so nothing is written for them. */
+function sameRow(a: DocumentEnvelope, b: DocumentEnvelope): boolean {
+  try {
+    return canonicalize(a) === canonicalize(b);
+  } catch {
+    return true;
+  }
 }
 
 function isBlocked(blocks: Blocks): boolean {
@@ -673,6 +687,27 @@ function adoptBackup(adapter: StorageAdapter, state: OpenedState, acl: AclDocCon
 }
 
 /**
+ * Once per replica, in a database at level 4 or higher: a new change entry
+ * for the settings row as it is, so it is sent again. Engines before 0.9.0
+ * kept a settings row whose clock equalled one already stored, even when the
+ * two rows differed, so replicas could hold different settings for good;
+ * this engine merges such rows (see Database.#applySystemDocument), and the
+ * entry lets them meet. In the opening transaction, with the mark that it
+ * was done, so it happens once even if opening is interrupted or repeated.
+ * Not on a stale replica: it does this when it opens after it isn't stale.
+ */
+function resendSettings(adapter: StorageAdapter, state: OpenedState): void {
+  if (state.level < PURGE_LEVEL || adapter.getLocal(SETTINGS_RESENT_KEY) === "1" || readStale(adapter) !== undefined) {
+    return;
+  }
+  const settings = adapter.getDocument(settingsDocId(state.databaseId));
+  if (settings !== undefined) {
+    adapter.appendChange(replicatedChange(settings));
+  }
+  adapter.setLocal(SETTINGS_RESENT_KEY, "1");
+}
+
+/**
  * In a database at level 2 or higher, records in this replica's own
  * registration the highest level its engine supports, if the registration
  * doesn't already say so: on the first open of a new replica, and after an
@@ -839,6 +874,7 @@ export class Database {
         if (opened.level >= 2) {
           recordMaxLevel(adapter, opened, now().toISOString());
         }
+        resendSettings(adapter, opened);
         noteLog(adapter, opened.level, now());
       }
       return opened;
@@ -2073,8 +2109,10 @@ export class Database {
   /**
    * Saves the database's settings. Admin only, level 4 and above
    * (NOT_SUPPORTED below). TypeError for purgeAfterDays outside 1 to 3650.
-   * The settings replicate; if two admins save them on two replicas before
-   * those sync, the larger purgeAfterDays wins on every replica. Each
+   * The settings replicate. If two admins save them on two replicas before
+   * those sync, every replica ends with the larger purgeAfterDays, even when
+   * one admin had lowered a value the other's save still has. Saving the
+   * settings again, on any replica, sets the value on all of them. Each
    * replica uses the new value from its next purge after the change reaches
    * it. Raising it never brings back what was purged.
    */
@@ -2701,15 +2739,41 @@ export class Database {
   /**
    * System documents have one version. At level 4 and above, concurrent
    * versions of the settings and of a registration merge (see purge.ts);
-   * for any other system document they are not supported yet.
+   * for any other system document they are not supported yet. So does a
+   * version of either whose clock equals the stored one's but whose row
+   * differs: engines before 0.9.0 kept the stored row, which left replicas
+   * different for good when they had merged the same versions in different
+   * orders. The merged row is stored only if it differs; if only the
+   * sender's differs, this row gets a new change entry so it goes back. So
+   * rows travel until every replica holds the same row, and then stop.
    */
   #applySystemDocument(incoming: DocumentEnvelope, stored: DocumentEnvelope | undefined, what: string): boolean {
     this.#checkRewind(what, incoming, stored === undefined ? [] : [stored]);
     let version = incoming;
     if (stored !== undefined) {
       const order = compare(incoming.vectorClock, stored.vectorClock);
-      if (order === "equal" || order === "before") {
+      if (order === "before") {
         return false;
+      }
+      if (order === "equal") {
+        const content = this.#mergeRule(incoming);
+        if (content === undefined || !isAuthorizedVersion(incoming, this.#rules)) {
+          return false;
+        }
+        // The same result whichever row is stored: when the merge's stamps
+        // tie and the rows still differ, the canonical form decides.
+        const one = mergeSystemVersions(stored, incoming, content);
+        const other = mergeSystemVersions(incoming, stored, content);
+        version = sameRow(one, other) || canonicalize(one) > canonicalize(other) ? one : other;
+        if (sameRow(version, stored)) {
+          // The sender's row lacks something this one has. A new entry for
+          // this row sends it back, as the sender may have passed this
+          // row's last entry while it was on an engine that skipped it.
+          if (!sameRow(incoming, stored)) {
+            this.#adapter.appendChange(replicatedChange(stored));
+          }
+          return false;
+        }
       }
       if (order === "concurrent") {
         const content = this.#mergeRule(incoming);
