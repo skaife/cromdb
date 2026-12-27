@@ -542,12 +542,16 @@ it; a person with read-only access sees them all and changes nothing.
 - **Clear the cart:** deletes each ticked item with the version the list
   has. An item someone un-ticked meanwhile is refused and stays, and a note
   says how many stayed.
-- **The same tick twice** (once the example uses 0.3.0): when someone
+- **The same tick twice:** when someone
   else ticked an item first, a tick from an older page writes nothing; the
   row moves to In the cart, and its note says "Ada Admin already made this
   change."
 - **The footer:** who made the newest change, and that the list checks for
-  changes every 30 seconds (`refresh-every="30"` and `refresh-on-focus`).
+  changes every 30 seconds (`refresh-every="30"` and `refresh-on-focus`),
+  or, when a check failed, that it couldn't (`checkFailed`).
+- **A conflict:** the same item changed on two servers says so in its row.
+  A row's form has only the checkbox, so `resolver-fields` gives the
+  resolver Item, Note and In the cart.
 - **Edit item:** a `CromForm` with `mode="edit"` and `allow-delete`, back to
   the list after Save, Cancel or Delete.
 

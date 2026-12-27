@@ -7,7 +7,7 @@ made the way an app outside this repository is made, with its own
 [components guide](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/components.md)
 walks through it.
 
-> The components need `@cromdb/vue` 0.2.0 or later. The steps below run
+> The components need `@cromdb/vue` 0.3.0 or later. The steps below run
 > the app on the packages built from this repository.
 
 ## What it does
@@ -20,10 +20,15 @@ walks through it.
 - A list's items are grouped To get and In the cart, each by name. Ticking
   an item saves at once and moves it to the cart. A tick that came too late
   (someone changed the item first) isn't saved, and the item's row says so.
+  When someone else had already ticked it, nothing needs saving: the item
+  moves to the cart, and its row says who ticked it.
 - "Clear the cart" deletes every ticked item. One that someone un-ticked
   meanwhile stays, and a note says how many stayed.
 - The list reads again every 30 seconds and when the tab comes back into
-  view, and the footer says who made the newest change.
+  view, and the footer says who made the newest change, or that the last
+  check failed.
+- An item changed on two servers at once says so in its row, with who made
+  the other change, and opens the two versions to choose from.
 - A person with read-only access to the database sees every list and item,
   with the ticks, and none of the controls that would change them: no "Add
   an item", no "New list", no "Clear the cart", no Edit. An item's address

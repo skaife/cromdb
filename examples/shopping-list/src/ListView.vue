@@ -4,12 +4,14 @@
 // someone who may only read the list it is a box that can't be changed.
 // "Clear the cart" deletes every ticked item, each with the version the
 // list has: one that someone changed meanwhile (un-ticked, say) is
-// refused, stays, and the note says how many stayed. The footer says who changed the list last.
+// refused, stays, and the note says how many stayed. The footer says who changed
+// the list last, and when a check for changes failed.
 import { computed, ref, useTemplateRef, watch } from "vue";
 import { CromDBError, type StoredDocument } from "@cromdb/client";
 import { useCromDBClient } from "@cromdb/vue";
 import { CromCheckbox, CromConfirmDialog, CromForm, CromList, CromPersonName, CromSaveButton, CromTextField } from "@cromdb/vue/components";
 import AppLink from "./AppLink.vue";
+import ItemFields from "./ItemFields.vue";
 import { itemPath } from "./router";
 import { items, type Item } from "./shopping";
 
@@ -133,6 +135,7 @@ const refreshed = () => list.value?.refresh();
         <div :class="['shopping-item', { 'shopping-item--done': document.content['done'] === true }]">
           <CromForm :db="db" :id="document.id" thing="item" :action-bar="false" :meta="false" class="shopping-item__form">
             <CromCheckbox name="/done" :label="text(document, 'item')" :hint="text(document, 'note') || undefined" read-as="box" save-on-change />
+            <template #resolver-fields><ItemFields /></template>
           </CromForm>
           <AppLink v-if="canWrite" :to="itemPath(document.id)" class="shopping-item__edit" :aria-label="`Edit ${text(document, 'item')}`">Edit</AppLink>
         </div>
@@ -144,11 +147,11 @@ const refreshed = () => list.value?.refresh();
           <p v-else>When someone adds an item, it shows here.</p>
         </div>
       </template>
-      <template #footer="{ refresh }">
+      <template #footer="{ checkFailed, refresh }">
         <div class="crom-list__footer shopping-footer">
           <span class="shopping-footer__text"
-            ><template v-if="newest !== null"><CromPersonName :id="newest.by" /> {{ newest.added ? "added" : "changed" }} {{ newest.item }} · </template>Checks for changes every 30
-            seconds</span
+            ><template v-if="newest !== null"><CromPersonName :id="newest.by" /> {{ newest.added ? "added" : "changed" }} {{ newest.item }} · </template
+            ><template v-if="checkFailed === null">Checks for changes every 30 seconds</template><span role="status">{{ checkFailed }}</span></span
           >
           <button type="button" class="crom-button crom-button--small" @click="refresh()">Refresh</button>
         </div>

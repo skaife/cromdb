@@ -7,6 +7,7 @@ import { computed } from "vue";
 import { useDocument } from "@cromdb/vue";
 import { CromForm, CromTextField } from "@cromdb/vue/components";
 import AppLink from "./AppLink.vue";
+import ItemFields from "./ItemFields.vue";
 import { go, listPath } from "./router";
 import type { Item } from "./shopping";
 
@@ -34,6 +35,7 @@ const goBack = () => go(back.value);
     >
       <CromTextField name="/item" label="Item" />
       <CromTextField name="/note" label="Note" hint="Which kind, how many, where to find it." />
+      <template #resolver-fields><ItemFields /></template>
     </CromForm>
   </div>
 </template>

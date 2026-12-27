@@ -1,12 +1,13 @@
 // The family shopping list in real browsers: two people on one list (adding
 // at the same time, the same tick twice, a tick that came too late, the
-// same item edited, clearing the cart while the other un-ticks an item); a
+// same item edited, clearing the cart while the other un-ticks an item); an
+// item in conflict; a check for changes that fails; a
 // third person who may only read; the keyboard alone at phone width; an
 // empty list and a new one. Each screen checked by axe, in Chromium and
 // Firefox.
 
 import { expect, test, type Page } from "@playwright/test";
-import { api, checkScreen, emptyShopping, group, itemsIn, makeList, personAt, PHONE, refusalsExpected } from "./helpers.ts";
+import { api, checkScreen, emptyShopping, group, itemsIn, makeList, personAt, personIdOn, PHONE, refusalsExpected } from "./helpers.ts";
 
 const WEEKLY = [
   { item: "Milk", note: "Semi-skimmed, 2 liters" },
@@ -317,3 +318,81 @@ test("an empty list, and a new one made by the keyboard", async ({ browser }, in
   await expect(page.getByRole("heading", { name: "No lists yet" })).toBeVisible();
   await expect(page.getByRole("link", { name: "New list" })).toBeVisible();
 });
+
+test("a check for changes that fails: said in the footer, the items stay, until one works", async ({ browser }, info) => {
+  const ada = await personAt(browser, "ada");
+  const bob = await personAt(browser, "bob");
+  const db = await emptyShopping(ada.page, bob.page);
+  const weekly = await makeList(ada.page, db, "Weekly groceries", WEEKLY);
+  await ada.page.goto(`/lists/${weekly.id}`);
+  const footer = ada.page.locator(".shopping-footer");
+  await expect(footer).toContainText("Checks for changes every 30 seconds");
+  await ada.page.route("**/find", (route) => route.abort());
+  await footer.getByRole("button", { name: "Refresh" }).click();
+  await expect(footer.getByRole("status")).toHaveText(/^Couldn't check for changes\. Last checked at \d{1,2}:\d{2}\s[AP]M\.$/);
+  await expect(footer).not.toContainText("Checks for changes");
+  await expect(ada.page.getByRole("heading", { name: "To get (4)" })).toBeVisible();
+  // The browser's own log of the request that failed.
+  ada.problems.splice(0, ada.problems.length, ...ada.problems.filter((problem) => !/Failed to load resource|Cross-Origin|NetworkError/.test(problem)));
+  await checkScreen(ada.page, info, "check-failed", ada.problems);
+  await ada.page.unroute("**/find");
+  await footer.getByRole("button", { name: "Refresh" }).click();
+  await expect(footer).toContainText("Checks for changes every 30 seconds");
+});
+
+for (const [size, viewport] of [["desktop", undefined], ["phone", PHONE]] as const) {
+  test(`an item in conflict, at ${size} width: who made the other version, and the versions as Item, Note and In the cart`, async ({ browser }, info) => {
+    const ada = await personAt(browser, "ada", "/", viewport);
+    const bob = await personAt(browser, "bob");
+    const db = await emptyShopping(ada.page, bob.page);
+    const weekly = await makeList(ada.page, db, "Weekly groceries", WEEKLY);
+    const { page } = ada;
+    // A conflict needs two servers; here the browser is told Milk has one.
+    const milk = weekly.items["Milk"] ?? "";
+    const bobId = await personIdOn(bob.page);
+    const stored = (await api<Record<string, unknown>>(page, "GET", `/api/v0/databases/${db}/documents/${milk}`)).body;
+    let sent: unknown = null;
+    await page.route("**/find", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { documents: { id: string }[] };
+      await route.fulfill({ response, json: { ...body, documents: body.documents.map((document) => (document.id === milk ? { ...document, inConflict: true } : document)) } });
+    });
+    await page.route(`**/documents/${milk}/conflict`, (route) =>
+      route.fulfill({
+        json: {
+          primaryId: milk,
+          version: "c1",
+          versions: [
+            { document: stored, isPrimary: true, authorized: true, deleted: false },
+            { document: { ...stored, id: `${milk}-bob`, updatedBy: bobId, content: { item: "Milk", note: "Oat milk", done: true } }, isPrimary: false, authorized: true, deleted: false },
+          ],
+        },
+      }),
+    );
+    await page.route(`**/documents/${milk}/conflict/resolve`, (route) => {
+      sent = route.request().postDataJSON();
+      return route.fulfill({ json: { editedThroughConflict: false } });
+    });
+    await page.goto(`/lists/${weekly.id}`);
+    const banner = page.locator(".crom-banner--conflict");
+    await expect(banner).toContainText("Bob Baker changed this item on another server at the same time.");
+    await banner.getByRole("button", { name: "Resolve the conflict" }).click();
+    const dialog = page.getByRole("dialog", { name: "Resolve the conflict" });
+    if (size === "desktop") {
+      const cells = (name: string) => dialog.getByRole("row", { name: new RegExp(`^${name}`) }).getByRole("cell");
+      await expect(cells("Note")).toHaveText(["Semi-skimmed, 2 liters", "Oat milk"]);
+      await expect(cells("In the cart")).toHaveText(["No", "Yes"]);
+    } else {
+      const second = dialog.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Version 2" }) });
+      await expect(second.getByRole("definition").filter({ hasText: "Oat milk" })).toBeVisible();
+    }
+    await checkScreen(page, info, `${size}-conflict`, ada.problems);
+    await dialog.getByRole("button", { name: "Save new content" }).click();
+    await dialog.getByRole("checkbox", { name: "In the cart" }).check();
+    await checkScreen(page, info, `${size}-conflict-new-content`, ada.problems);
+    await dialog.getByRole("button", { name: "Save as the resolution" }).click();
+    await page.getByRole("dialog", { name: "Save this as the item?" }).getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByText("The conflict is resolved.")).toBeVisible();
+    expect(sent).toMatchObject({ content: { item: "Milk", note: "Semi-skimmed, 2 liters", done: true } });
+  });
+}
