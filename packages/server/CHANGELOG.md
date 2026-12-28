@@ -2,6 +2,24 @@
 
 CromDB Server, the `@cromdb/server` package and the `ghcr.io/skaife/cromdb-server` image. Each release is tagged `server-vX.Y.Z`. While it is 0.x, a release may change settings or behavior; this file says what to look out for.
 
+## 0.7.1
+
+A fix for a database's settings on several servers, and clearer messages.
+
+To look out for:
+
+- Upgrade every server of a deployment. 0.7.0 and 0.7.1 servers sync as before, but one still on 0.7.0 keeps its own value of a setting that differs.
+
+Fixed:
+
+- Purge deletions after, on a database's Settings tab, could end up different on different servers when admins changed it on several of them before they synced, and stayed so. Now every server ends with the larger value. Servers that already differ settle at their first syncs after the upgrade. Saving the setting again, on any server, sets it on all of them. This is engine 0.8.2 (see [its changes](https://github.com/skaife/cromdb/blob/main/packages/engine/CHANGELOG.md)).
+
+Changed:
+
+- Asking the API for a database by its name says that databases are addressed by ID, and where to find it.
+- The Settings tab says that saving Purge deletions after again sets it on every copy.
+- Apps on other addresses, on the Settings page, says what counts as the same site: the same host on another port does, a different IP address doesn't.
+
 ## 0.7.0
 
 Web apps on other addresses of the same site.

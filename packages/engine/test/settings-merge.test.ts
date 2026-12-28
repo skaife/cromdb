@@ -1,5 +1,5 @@
 // Settings and registrations whose rows differ while their clocks are equal.
-// Engines before 0.9.0 kept the row already stored when an equal clock
+// Engines before 0.8.2 kept the row already stored when an equal clock
 // arrived, so replicas that merged the same concurrent settings in
 // different orders could hold different settings for good. Now such rows
 // merge, and each replica sends its settings row once more when this
@@ -87,7 +87,7 @@ function permutations<T>(items: readonly T[]): T[][] {
 describe("concurrent settings", () => {
   it("end the same on every replica, whatever order they arrived in, and the exchange stops", async () => {
     // a saves 10; b, from a's version, lowers it to 5; c, having neither,
-    // saves 3. d gets b's, then c's; c gets a's, then b's. Before 0.9.0, d
+    // saves 3. d gets b's, then c's; c gets a's, then b's. Before 0.8.2, d
     // ended with 5 and the others with 10, all with the same clock.
     const setup = await four();
     const [a, b, c, d] = setup.dbs as [Database, Database, Database, Database];

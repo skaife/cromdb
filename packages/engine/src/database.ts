@@ -100,7 +100,7 @@ const BACKUP_KEY = "backup";
 const REWOUND_KEY = "rewound";
 const RETIRED_KEY = "retired";
 // Set once this replica has added a change entry for the settings row on
-// opening (0.9.0), so settings that replicas of an earlier engine left
+// opening (0.8.2), so settings that replicas of an earlier engine left
 // different with equal clocks travel again and settle. See resendSettings.
 const SETTINGS_RESENT_KEY = "settingsResent";
 
@@ -688,7 +688,7 @@ function adoptBackup(adapter: StorageAdapter, state: OpenedState, acl: AclDocCon
 
 /**
  * Once per replica, in a database at level 4 or higher: a new change entry
- * for the settings row as it is, so it is sent again. Engines before 0.9.0
+ * for the settings row as it is, so it is sent again. Engines before 0.8.2
  * kept a settings row whose clock equalled one already stored, even when the
  * two rows differed, so replicas could hold different settings for good;
  * this engine merges such rows (see Database.#applySystemDocument), and the
@@ -2741,7 +2741,7 @@ export class Database {
    * versions of the settings and of a registration merge (see purge.ts);
    * for any other system document they are not supported yet. So does a
    * version of either whose clock equals the stored one's but whose row
-   * differs: engines before 0.9.0 kept the stored row, which left replicas
+   * differs: engines before 0.8.2 kept the stored row, which left replicas
    * different for good when they had merged the same versions in different
    * orders. The merged row is stored only if it differs; if only the
    * sender's differs, this row gets a new change entry so it goes back. So

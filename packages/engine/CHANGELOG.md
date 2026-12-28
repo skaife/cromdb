@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.2
+
+A fix for settings that could stay different on different replicas. No new level and no new format: 0.8.1 and 0.8.2 replicas sync both ways as before.
+
+- Settings no longer stay different on different replicas. When admins saved the settings on several replicas before they synced, 0.8.1 and earlier could end with the same version of the settings on every replica but a different `purgeAfterDays` on some (for example when one admin lowered it while another saved it elsewhere), and kept it so. Now a replica that receives the settings with the same version as its own but different content merges the two, the larger `purgeAfterDays`, and passes the result on, so every replica ends with the larger value. Saving the settings again, on any replica, sets the value on all of them, as before.
+- Each replica sends its settings once more the first time this engine opens it, so replicas that already disagree settle after the upgrade. A backup, or a rewound, retired or stale replica doesn't; a stale one does when it next opens after it isn't stale. A replica still on 0.8.1 keeps its own value until it is upgraded or someone saves the settings.
+- Registrations, which could differ the same way in their stamps (when and by whom they were last changed), merge the same way. Their content already agreed.
+- Nothing new is stored or sent that 0.8.1 can't read: a 0.8.1 replica syncs with this one both ways, with no refusals.
+
 ## 0.8.1
 
 Two additions for code that shows replicas and suspects. Nothing new is stored or sent: 0.8.0 and 0.8.1 replicas sync both ways as before.

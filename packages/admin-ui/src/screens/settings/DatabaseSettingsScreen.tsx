@@ -182,7 +182,7 @@ export function DatabaseSettingsScreen({ database, onRenamed }: { database: Sche
         />
         <div id={`${id}-days-help`} className="muted small">
           Shared by every copy of this database. A copy out of touch for longer than this needs a resync. If two admins change it at the same time, the larger value
-          wins.{readOnly === undefined ? "" : ` ${readOnly}, so this can't change now; the name can.`}
+          wins; saving it again sets it on every copy.{readOnly === undefined ? "" : ` ${readOnly}, so this can't change now; the name can.`}
         </div>
         {daysProblem === undefined || !admin ? null : (
           <div id={`${id}-days-problem`} className="field-error">

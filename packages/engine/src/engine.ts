@@ -1,7 +1,7 @@
 // What this engine is: its release and the database levels it handles.
 
 /** The CromDB version, as in package.json. */
-export const VERSION = "0.8.1";
+export const VERSION = "0.8.2";
 
 /**
  * The database levels this engine can open and sync. A level is a version of
