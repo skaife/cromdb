@@ -777,9 +777,11 @@ Databases (`{db}` is the database's ID):
 - `GET /databases/{db}/settings`: the database's name, `purgeAfterDays`,
   level, its file's size and free space (`space`), and when maintenance
   last compacted it (`compactedAt`). `PUT` (the database's admins) changes the name and
-  `purgeAfterDays`. The name is this server's only. `purgeAfterDays` is
-  shared by every replica: when two admins change it before their replicas
-  sync, the larger value wins, and saving it again sets it on every one.
+  `purgeAfterDays`. The name is shared by every server that holds the
+  database, and only the database's home changes it (`409 NOT_HOME` on
+  another). `purgeAfterDays` is shared by every replica: when two admins
+  change it before their replicas sync, the larger value wins, and saving it
+  again sets it on every one.
 - `GET /databases/{db}/replicas`: every replica this server's copy knows
   of, which one is this copy, how far this copy is known to hold each
   other one's changes (`knownThrough`), each one's `status` (`active` or
