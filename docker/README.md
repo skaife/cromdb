@@ -115,7 +115,7 @@ use, follow Keycloak's own guide for running it in production.
 ```sh
 docker run -d --name keycloak -p 8180:8080 --restart unless-stopped \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=change-me \
-  quay.io/keycloak/keycloak:26.8.1 start-dev --hostname http://host.docker.internal:8180
+  quay.io/keycloak/keycloak:26.8.4 start-dev --hostname http://host.docker.internal:8180
 ```
 
 On Linux, or anywhere without Docker Desktop, put the host's address or

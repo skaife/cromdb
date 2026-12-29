@@ -7,7 +7,7 @@
 import type { LoginHarness, TestUser } from "./harness.js";
 
 /** The image scripts/keycloak.mjs runs, by tag and digest. */
-export const KEYCLOAK_VERSION = "26.8.1";
+export const KEYCLOAK_VERSION = "26.8.4";
 
 const user = (username: string, email: string, name: string): TestUser => ({ username, password: `${username}-password`, email, name });
 

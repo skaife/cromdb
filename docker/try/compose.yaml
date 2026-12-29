@@ -20,7 +20,7 @@ name: cromdb-try
 services:
   keycloak:
     # Keycloak's own image. Keycloak is not part of CromDB.
-    image: quay.io/keycloak/keycloak:26.8.1
+    image: quay.io/keycloak/keycloak:26.8.4
     command: ["start-dev", "--import-realm", "--http-port=18180"]
     environment:
       KC_HEALTH_ENABLED: "true"
