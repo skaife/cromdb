@@ -1,5 +1,8 @@
 name: CI
 
+# Linux and Windows, on every push and pull request. macOS runs every night
+# and before a release: see macos.yml.
+
 on:
   push:
     branches: [main]
@@ -14,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -37,13 +40,14 @@ jobs:
       - run: npm test
 
   # Installs the packed packages (the engine, the browser client and its Vue
-  # composables) into new projects, as a user would get them. better-sqlite3 ships a different
-  # native binary for each OS, so this runs on all three.
+  # composables) into new projects, as a user would get them. better-sqlite3
+  # ships a different native binary for each OS, so this runs on each (macOS
+  # in macos.yml).
   package:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -63,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5

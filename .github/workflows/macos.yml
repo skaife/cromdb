@@ -1,0 +1,79 @@
+name: macOS
+
+# What ci.yml's test, package and demo jobs run on Linux and Windows, on
+# macOS: every night on main, and by hand on the commit of a release before
+# it is published ("Run workflow", or gh workflow run macos.yml). Not on
+# every push, because GitHub often has no macOS machine free.
+#
+# One job, so a run needs one machine. Each part runs even if one before it
+# failed.
+#
+# A night that fails, or never gets a machine, opens an issue in this
+# repository, or comments on the one already open. The next night that
+# passes closes it.
+
+on:
+  schedule:
+    - cron: "43 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            demo/package-lock.json
+      - run: npm ci
+      - run: npm run check-pins
+      - id: build
+        run: npm run build
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run typecheck
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm test
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node packages/engine/scripts/check-package.mjs
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node packages/client/scripts/check-package.mjs
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node packages/vue/scripts/check-package.mjs
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm ci --prefix demo
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run typecheck --prefix demo
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm test --prefix demo
+
+  report:
+    needs: macos
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: The nightly macOS run failed
+      RESULT: ${{ needs.macos.result }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open, comment on or close the issue
+        run: |
+          open=$(gh issue list --state open --author "app/github-actions" --limit 100 --json number,title --jq "[.[] | select(.title == env.TITLE)][0].number // empty")
+          if [ "$RESULT" = success ]; then
+            if [ -n "$open" ]; then gh issue close "$open" --comment "Passed on $GITHUB_SHA: $RUN"; fi
+            exit 0
+          fi
+          text="Result: $RESULT, on $GITHUB_SHA. $RUN"
+          if [ "$RESULT" = cancelled ]; then text="$text (cancelled: often GitHub had no macOS machine free)"; fi
+          if [ -n "$open" ]; then gh issue comment "$open" --body "$text"; else gh issue create --title "$TITLE" --body "$text"; fi
