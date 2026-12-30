@@ -36,7 +36,7 @@ export function twoServerScenario(makeHarness: () => Promise<LoginHarness>): voi
       const beta = await startTestServer(h, { serverName: "Beta", join: alpha.server.url });
       started.push(beta);
       const requests = async () => (await onAlpha.api("GET", "/api/v0/server/servers")).body.joinRequests as { requestId: string; name: string }[];
-      const deadline = Date.now() + 10_000;
+      const deadline = Date.now() + 25_000;
       while ((await requests()).length === 0) {
         if (Date.now() > deadline) throw new Error("Beta's join request never came");
         await new Promise((resolve) => setTimeout(resolve, 20));

@@ -159,5 +159,6 @@ describe("compact through the driver", () => {
     await driver.call("database.close", { handle: again.handle });
     expect(statSync(path).size).toBeLessThan(before);
     await driver.shutdown();
-  });
+    // 400 writes, each waiting for the disk.
+  }, 60_000);
 });

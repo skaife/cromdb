@@ -17,7 +17,7 @@ import { fakeHarness, missingCoverage, ONLY_ON_FAULTS, setupOutput, startTestSer
 
 // Several servers syncing with each other: up to about 9 s for one test on
 // a Windows runner, past the default 5 s.
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 60_000 });
 
 let h: LoginHarness;
 const started: TestServer[] = [];
@@ -43,7 +43,7 @@ async function adminOf(server: TestServer): Promise<TestBrowser> {
 }
 
 /** Waits until check passes, or fails after a while. */
-async function until(check: () => boolean | Promise<boolean>, what: string, ms = 10_000): Promise<void> {
+async function until(check: () => boolean | Promise<boolean>, what: string, ms = 25_000): Promise<void> {
   const end = Date.now() + ms;
   while (!(await check())) {
     if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);

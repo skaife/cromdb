@@ -10,7 +10,7 @@ To look out for:
 
 - Upgrade every server of a deployment. 0.7.0 and 0.7.1 servers sync as before, but one still on 0.7.0 keeps its own value of a setting that differs, and can still lose changes in a power cut.
 - If you recovered from a copy that went back (one put back from a volume or snapshot copy, say) with 0.7.0 or earlier, recover from the same copy again while it is kept: changes made on it may not have been shown.
-- Each change waits for the disk. On a slow one, such as an SD card, many small changes one after another take longer than before.
+- Each change waits for the disk. On a slow one, such as an SD card, and on some Windows machines, many small changes one after another take longer than before: a single save isn't noticeable, but 1,000 separate ones can take 20 to 30 seconds.
 
 Fixed:
 

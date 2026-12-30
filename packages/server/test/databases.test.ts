@@ -833,7 +833,8 @@ describe("the summary", () => {
     }
     await conflictOnAll(ids);
     expect((await ok(admin.api("GET", `${base(db)}/summary`))).body).toEqual({ replicas: 2, conflicts: CONFLICT_COUNT_CAP, conflictsCapped: true });
-  }, 60_000);
+    // Over 2,000 writes, each waiting for the disk.
+  }, 300_000);
 });
 
 describe("database settings", () => {
