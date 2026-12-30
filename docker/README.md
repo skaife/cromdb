@@ -634,8 +634,9 @@ each from the newest set on its Backups tab.
 
 ### Known issues in recovery
 
-Two problems affect only restoring and recovering. Everyday syncing and
-editing aren't affected. Both are planned to be fixed in a later release.
+Two problems come from restoring and recovering. A power cut could cause
+the first one too, in 0.7.0 and earlier. Both are planned to be fixed in a
+later release.
 
 - **A copy that went back.** A copy of the `cromdb-data` volume, or a
   snapshot of the machine, put back in place can write versions that
@@ -648,6 +649,10 @@ editing aren't affected. Both are planned to be fixed in a later release.
   [Copying the whole volume](#copying-the-whole-volume-one-server-only)).
   A server holds its writes after a start until it has synced, which
   catches most such copies before they write anything.
+  In 0.7.0 and earlier, a power cut or a crash of the machine could do the
+  same to a copy nobody touched: its last changes could be lost after
+  another server had them. From 0.7.1 a change is on the disk before the
+  server says it is saved.
 - **A suspect accepted late.** If a suspect is left undecided for longer
   than the database's purge time, and meanwhile the document is deleted
   and purged, accepting the suspect can bring the document back on that

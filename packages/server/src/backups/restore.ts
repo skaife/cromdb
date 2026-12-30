@@ -10,11 +10,11 @@
 
 import { createHash } from "node:crypto";
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { Driver } from "@cromdb/driver";
 import { Sessions } from "../auth/sessions.js";
-import { dataPaths, restrict } from "../data-dir.js";
+import { dataPaths, flush, restrict } from "../data-dir.js";
 import { SERVER_PRINCIPAL } from "../directory/directory.js";
 import { serverFile } from "../store/open.js";
 import { ServerDb } from "../store/server-db.js";
@@ -76,10 +76,12 @@ export async function checkSet(folder: string, only?: (file: ManifestFile) => bo
   return manifest;
 }
 
-/** Copies a set's file to place, readable by its owner only. */
+/** Copies a set's file to place, readable by its owner only, and on the disk before it is opened. */
 export function copyInto(folder: string, file: ManifestFile, place: string): void {
   copyFileSync(join(folder, ...file.path.split("/")), place);
   restrict(place, 0o600);
+  flush(place);
+  flush(dirname(place));
 }
 
 /**

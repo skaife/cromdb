@@ -489,9 +489,9 @@ of it is in use; when other servers hold it, it gets a new copy instead
 
 ### Known issues in recovery
 
-Two problems affect only restoring and recovering. Everyday syncing and
-editing aren't affected. Both are planned to be fixed in a later release
-of the engine.
+Two problems come from restoring and recovering. A power cut could cause
+the first one too, in 0.7.0 and earlier. Both are planned to be fixed in a
+later release of the engine.
 
 - **A copy that went back.** A database file, a volume or a snapshot put
   back in place outside CromDB can write versions that another server
@@ -503,6 +503,10 @@ of the engine.
   (see Restoring when servers sync). A server holds its writes after a
   start until it has synced, which catches most such copies before they
   write anything.
+  In 0.7.0 and earlier, a power cut or a crash of the machine could do the
+  same to a copy nobody touched: its last changes could be lost after
+  another server had them. From 0.7.1 a change is on the disk before the
+  server says it is saved.
 - **A suspect accepted late.** If a suspect is left undecided for longer
   than the database's purge time, and meanwhile the document is deleted
   and purged, accepting the suspect can bring the document back on this

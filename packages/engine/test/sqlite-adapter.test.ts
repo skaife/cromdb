@@ -310,6 +310,56 @@ describe("SqliteAdapter with a file database", () => {
     }
   });
 
+  // What the connection itself says: the setting isn't in the file.
+  const durability = (adapter: SqliteAdapter) => {
+    const { db } = adapter as unknown as { db: Database.Database };
+    return { synchronous: db.pragma("synchronous", { simple: true }), fullfsync: db.pragma("fullfsync", { simple: true }) };
+  };
+  const FULL = { synchronous: 2, fullfsync: 1 };
+
+  it("waits for the disk at every commit: a new file, reopened, exclusive, and after compact and a transaction", () => {
+    const filename = join(directory, "data.db");
+    for (const options of [{}, {}, { exclusive: true }, { exclusive: true }]) {
+      const adapter = SqliteAdapter.open(filename, options);
+      try {
+        expect(durability(adapter)).toEqual(FULL);
+        adapter.transaction(() => adapter.setLocal("a", "1"));
+        expect(durability(adapter)).toEqual(FULL);
+        adapter.compact();
+        expect(durability(adapter)).toEqual(FULL);
+        adapter.transaction(() => adapter.setLocal("a", "2"));
+        expect(durability(adapter)).toEqual(FULL);
+      } finally {
+        adapter.close();
+      }
+    }
+  });
+
+  it("waits for the disk in a file an engine before 0.8.2 made, and in a backup and an adopted one", async () => {
+    const filename = join(directory, "earlier.db");
+    SqliteAdapter.open(filename).close();
+    const raw = new Database(filename);
+    raw.pragma("synchronous = NORMAL");
+    raw.exec("INSERT INTO local_state VALUES ('x', 'y')");
+    raw.close();
+    const reopened = SqliteAdapter.open(filename);
+    expect(durability(reopened)).toEqual(FULL);
+    reopened.close();
+
+    const alice = Session.withId("alice");
+    const live = SqliteAdapter.open(join(directory, "live.db"));
+    const target = SqliteAdapter.open(join(directory, "backup.db"));
+    try {
+      await (await alice.openDatabase(live)).backup(target);
+      expect(durability(target)).toEqual(FULL);
+      await alice.openDatabase(target, { adopt: true });
+      expect(durability(target)).toEqual(FULL);
+    } finally {
+      live.close();
+      target.close();
+    }
+  });
+
   it("refuses a file with a later format version", () => {
     const filename = join(directory, "future.db");
     const raw = new Database(filename);

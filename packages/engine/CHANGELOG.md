@@ -2,7 +2,9 @@
 
 ## 0.8.2
 
-A fix for settings that could stay different on different replicas. No new level and no new format: 0.8.1 and 0.8.2 replicas sync both ways as before.
+Two fixes: writes a power cut could take back, and settings that could stay different on different replicas. No new level and no new format: 0.8.1 and 0.8.2 replicas sync both ways as before.
+
+- A write is on the disk before it returns. `SqliteAdapter` now opens files with SQLite's `synchronous = FULL`, and `fullfsync` on macOS. Before, with `NORMAL`, a power cut or a crash of the operating system could lose the last commits; a crash of the app alone couldn't. If another replica had already pulled them, the replica that lost them was then a copy that went back (see the README's Known issues). Each write now waits for one disk sync, so an app that writes documents one at a time in a loop is slower: about 0.9 ms instead of 0.24 ms for each on the machine we measured. A sync, a purge and a backup take about as long as before.
 
 - Settings no longer stay different on different replicas. When admins saved the settings on several replicas before they synced, 0.8.1 and earlier could end with the same version of the settings on every replica but a different `purgeAfterDays` on some (for example when one admin lowered it while another saved it elsewhere), and kept it so. Now a replica that receives the settings with the same version as its own but different content merges the two, the larger `purgeAfterDays`, and passes the result on, so every replica ends with the larger value. Saving the settings again, on any replica, sets the value on all of them, as before.
 - Each replica sends its settings once more the first time this engine opens it, so replicas that already disagree settle after the upgrade. A backup, or a rewound, retired or stale replica doesn't; a stale one does when it next opens after it isn't stale. A replica still on 0.8.1 keeps its own value until it is upgraded or someone saves the settings.

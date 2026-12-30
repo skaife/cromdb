@@ -219,6 +219,16 @@ export class SqliteAdapter implements StorageAdapter {
 
       if (!db.memory) {
         db.pragma("journal_mode = WAL");
+        // A commit returns once it is on the disk. better-sqlite3's default
+        // with WAL, NORMAL, leaves the newest commits to the operating
+        // system, so a power cut can take them back. For a replica that is
+        // more than a small loss: another one may have pulled them already,
+        // and this one would then be a copy that went back. On macOS a plain
+        // sync can stop at the drive's own cache; fullfsync goes past it, and
+        // does nothing on other systems. Both are this connection's, not the
+        // file's, so they are set at every open.
+        db.pragma("synchronous = FULL");
+        db.pragma("fullfsync = ON");
       }
 
       // Checked again inside the transaction in case another connection

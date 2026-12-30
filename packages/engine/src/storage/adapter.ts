@@ -115,7 +115,12 @@ export interface StorageAdapter {
    * engines that don't know levels (0.3.0 and earlier) refuse to open it.
    */
   markLevel?(level: number): void;
-  /** Runs fn all-or-nothing and rethrows its error. Calls may nest. */
+  /**
+   * Runs fn all-or-nothing and rethrows its error. Calls may nest. When the
+   * outermost call returns, what fn wrote should be safe from a power cut:
+   * other replicas may pull it right after, and a replica that then loses it
+   * is a copy that went back.
+   */
   transaction<T>(fn: () => T): T;
   close(): void;
 }

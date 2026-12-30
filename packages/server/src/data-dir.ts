@@ -1,6 +1,6 @@
 // The server's data directory: /data in the container, --data outside it.
 
-import { chmodSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, openSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export interface DataPaths {
@@ -31,5 +31,22 @@ export function dataPaths(dataDir: string): DataPaths {
 export function restrict(path: string, mode: 0o700 | 0o600): void {
   if (process.platform !== "win32") {
     chmodSync(path, mode);
+  }
+}
+
+/**
+ * Waits until what was written to a file, or the names in a folder, are on
+ * the disk, so a power cut can't take them back. For files written here:
+ * SQLite does this itself for a database it has open. Windows can't open a
+ * folder for this, and NTFS keeps its names in a journal of its own.
+ */
+export function flush(path: string): void {
+  const folder = statSync(path).isDirectory();
+  if (folder && process.platform === "win32") return;
+  const fd = openSync(path, folder ? "r" : "r+");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
   }
 }

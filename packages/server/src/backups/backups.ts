@@ -15,7 +15,7 @@ import { createReadStream, mkdirSync, renameSync, rmSync, statfsSync, statSync, 
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { Driver } from "@cromdb/driver";
-import { restrict } from "../data-dir.js";
+import { flush, restrict } from "../data-dir.js";
 import type { Databases } from "../databases.js";
 import { SERVER_PRINCIPAL } from "../directory/directory.js";
 import type { BackupRecord, ServerDb } from "../store/server-db.js";
@@ -362,7 +362,13 @@ export class Backups {
       const manifestPath = join(unfinished, MANIFEST_FILE);
       writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
       restrict(manifestPath, 0o600);
+      // The set's name says it is finished, and older sets are removed after
+      // it, so everything in it is on the disk before it gets that name.
+      flush(manifestPath);
+      flush(join(unfinished, "databases"));
+      flush(unfinished);
       renameSync(unfinished, join(folder, name));
+      flush(folder);
       partial = undefined;
       const set = setSummary(folder, name);
       if (set === undefined) {

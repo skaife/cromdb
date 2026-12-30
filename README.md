@@ -359,14 +359,16 @@ A person or the app resolves the conflict: `conflict()` lists the versions, and 
 
 `SqliteAdapter.open(file)` opens or creates a database file, and `":memory:"` opens one that lives only in memory. With `SqliteAdapter.open(file, { exclusive: true })`, the adapter takes the file's lock at open and keeps it until `close`, so no other connection or process can open the file meanwhile: they get `STORAGE_LOCKED`. Use it when one process owns the file, as a server does. The lock is SQLite's own, so the operating system releases it if the process dies, and no lock file is left behind. SQLite's locks aren't reliable on network file systems, so keep database files on a local disk.
 
+A write returns once it is on the disk, so a power cut can't take it back (0.8.2 and later; SQLite's `synchronous = FULL`, and `fullfsync` on macOS). That costs one disk sync for each write: well under a millisecond on a good SSD, and tens of milliseconds on a slow disk or an SD card. A sync, a purge or a backup is a few commits however many documents it covers, so it costs about the same as before. It relies on the disk being honest: some drives and virtual machines say data is written while it is still in a cache. A storage adapter of your own should make the same promise when its outermost `transaction` returns.
+
 ### Errors
 
 CromDB's own failures throw `CromDBError`, whose `code` says what went wrong, such as `ACCESS_DENIED` or `STALE_DOCUMENT`; `CromDBErrorCode` lists them all. A minor release can add codes, so code that handles errors should keep a fallback, such as a `default` case that passes on `e.code`. A `Record<CromDBErrorCode, ...>` or an exhaustive `switch` has no fallback: it stops compiling when a code is added, which is what you want only if you want to hear about every new code.
 
 ## Known issues
 
-Two problems affect only the ways of getting data back: restoring and
-recovering. Everyday syncing and editing aren't affected. Both are
+Two problems come from getting data back: restoring and recovering. A
+power cut could cause the first one too, in 0.8.1 and earlier. Both are
 planned to be fixed in a later release of the engine.
 
 - **A copy that went back.** A database file, a Docker volume or a
@@ -378,6 +380,11 @@ planned to be fixed in a later release of the engine.
   restored copy always takes a new identity. With more than one replica,
   never put a file, volume or snapshot back in place (see
   [Backup and recovery](#backup-and-recovery)).
+  In 0.8.1 and earlier, a power cut or a crash of the operating system
+  could do the same to a copy nobody touched: its last commits could be
+  lost after another replica had pulled them. A crash of the app alone
+  couldn't. From 0.8.2 a commit is on the disk before the write returns
+  (see [Storage](#storage)).
 - **A suspect accepted late.** If a suspect from recovering is left
   undecided for longer than the database's purge time, and meanwhile the
   document is deleted and purged, accepting the suspect can bring the
