@@ -12,6 +12,9 @@
 //   "Field notes"     restored from the first backup after changes made
 //                     since, then recovered from the file it replaced: three
 //                     suspects wait on its Backups tab (makeRecoveryData)
+//   "Put back"        recovered from a copy that went back and was then
+//                     written to: one suspect, whose version has the same
+//                     clock as the one here (makeRecoveryData)
 //   "Retired copy"    this server's copy retired from another replica, so it
 //                     is read-only for good, with the banner that says so
 //   "Spare copies"    one other replica per browser test project, named for
@@ -24,6 +27,9 @@
 // replicas, synced as "cromdb-server", change a document while this server
 // changes it too, then they sync.
 
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Driver } from "@cromdb/driver";
 import type { RunningServer } from "../dist/index.js";
 
@@ -234,10 +240,48 @@ export async function makeDevData(server: RunningServer, personId: string, now: 
 }
 
 /**
+ * "Put back": another replica's file is copied, the replica changes a note
+ * and syncs it here, and the copy, opened in its place, changes the same
+ * note otherwise. Recovering from the copy, as Ada, leaves that change as a
+ * suspect.
+ */
+async function makePutBack(server: RunningServer, personId: string, now: Date): Promise<void> {
+  const driver = server.databases.driver;
+  const made = await server.databases.create({ name: "Put back", personId, now });
+  const here = { handle: made.handle, principal: { id: SERVER } };
+  const hereInstance = (await driver.call("database.info", { handle: made.handle })).instanceId;
+  const folder = mkdtempSync(join(tmpdir(), "cromdb-dev-put-back-"));
+  try {
+    const [path, copy] = [join(folder, "other.cromdb"), join(folder, "copy.cromdb")];
+    const { ticket } = await driver.call("replicas.register", here);
+    const other = await driver.call("database.createFromTicket", { storage: { kind: "sqlite", path }, principal: { id: SERVER }, ticket });
+    const id = await make(driver, { handle: other.handle, principal: { id: personId } }, { title: "Ladder", where: "in the shed" });
+    await pull(driver, here, hereInstance, { handle: other.handle, principal: { id: SERVER } });
+    await driver.call("database.close", { handle: other.handle });
+    copyFileSync(path, copy);
+    const change = async (file: string, where: string) => {
+      const { handle } = await driver.call("database.open", { storage: { kind: "sqlite", path: file } });
+      const as = { handle, principal: { id: personId } };
+      const { document } = await driver.call("documents.get", { ...as, id });
+      if (document === null) throw new Error("No ladder");
+      await driver.call("documents.save", { ...as, id, ifVersion: document.version, content: { title: "Ladder", where } });
+      return handle;
+    };
+    const live = await change(path, "lent to Bob");
+    await pull(driver, { handle: live, principal: { id: SERVER } }, other.instanceId, here);
+    await driver.call("database.close", { handle: live });
+    await driver.call("database.close", { handle: await change(copy, "in the garage") });
+    await driver.call("database.recover", { handle: made.handle, principal: { id: personId }, from: { kind: "sqlite", path: copy } });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/**
  * After the first backup: "Field notes" changes (one note changed, one
  * deleted, one added), is restored from that backup, and is recovered from
  * the file the restore replaced, as Ada: those three changes wait as
- * suspects.
+ * suspects. And "Put back" (makePutBack).
  */
 export async function makeRecoveryData(server: RunningServer, personId: string, now: Date): Promise<void> {
   const driver = server.databases.driver;
@@ -266,4 +310,5 @@ export async function makeRecoveryData(server: RunningServer, personId: string, 
   await server.databases.withCopy(path, (copy) =>
     driver.call("database.recover", { handle: restored.state.handle, principal: { id: personId }, from: { kind: "sqlite", path: copy } }),
   );
+  await makePutBack(server, personId, now);
 }

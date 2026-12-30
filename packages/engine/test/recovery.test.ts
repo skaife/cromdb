@@ -602,6 +602,142 @@ describe("recover and suspects", () => {
   });
 });
 
+describe("recovering from a copy that went back and was written to", () => {
+  type Note = { text: string };
+
+  async function write(db: Database, id: string, text: string): Promise<void> {
+    const doc = await db.get<Note>(id);
+    if (doc === undefined) throw new Error(`no document ${id}`);
+    doc.content = { text };
+    await doc.save();
+  }
+
+  /**
+   * b holds what a wrote after a's file was copied. The copy, opened in a's
+   * place, then writes the same documents: its versions have the clocks b
+   * holds for a's.
+   */
+  async function wentBack() {
+    const { a, b, aAdapter, bAdapter } = await pair();
+    const ids: Record<"both" | "same" | "gone" | "ahead" | "shared", string> = { both: "", same: "", gone: "", ahead: "", shared: "" };
+    for (const name of Object.keys(ids) as (keyof typeof ids)[]) {
+      ids[name] = (await a.create<Note>({ text: "start" })).id;
+    }
+    const copies = [track(aAdapter.rawCopy()), track(aAdapter.rawCopy())] as const;
+    hours(1);
+    await write(a, ids.both, "seen by b");
+    await write(a, ids.same, "the same");
+    await write(a, ids.gone, "kept by b");
+    await write(a, ids.ahead, "first");
+    await write(a, ids.ahead, "second");
+    const shared = await a.get<Note>(ids.shared);
+    if (shared === undefined) throw new Error("no document");
+    shared.readers = ["bob"];
+    await shared.save();
+    await b.pullFrom(a);
+    hours(1);
+    const [oldAdapter, otherAdapter] = copies;
+    const old = await open(oldAdapter);
+    await write(old, ids.both, "only on the old copy");
+    await write(old, ids.same, "the same");
+    await (await old.get(ids.gone))?.delete();
+    await write(old, ids.ahead, "lost");
+    const oldShared = await old.get<Note>(ids.shared);
+    if (oldShared === undefined) throw new Error("no document");
+    oldShared.readers = ["alice"];
+    await oldShared.save();
+    return { a, b, bAdapter, oldAdapter, otherAdapter, ids };
+  }
+
+  it("finds a version whose clock is here with other content, and not one that says the same", async () => {
+    const { b, oldAdapter, ids } = await wentBack();
+    // "same" says the same. "ahead" was written once on the old copy and
+    // twice before: its clock is before the one here, so it can't be told
+    // from the version b had there.
+    expect(await b.recover(oldAdapter)).toEqual({ suspects: 3, known: 2, seen: 0 });
+    const suspects = await b.suspects<Note>();
+    expect(Object.fromEntries(suspects.map((suspect) => [suspect.documentId, suspect.reason]))).toEqual({
+      [ids.both]: "concurrent",
+      [ids.gone]: "deleted",
+      [ids.shared]: "concurrent",
+    });
+    const both = suspects.find((suspect) => suspect.documentId === ids.both);
+    expect(both?.document.content).toEqual({ text: "only on the old copy" });
+    expect(await b.recover(oldAdapter)).toEqual({ suspects: 0, known: 0, seen: 5 });
+  });
+
+  it("accepts one as a version after both, which every replica takes", async () => {
+    const { a, b, oldAdapter, ids } = await wentBack();
+    await b.recover(oldAdapter);
+    const both = (await b.suspects<Note>()).find((suspect) => suspect.documentId === ids.both);
+    if (both?.current === undefined) throw new Error("no suspect");
+    await both.accept({ ifVersion: both.current });
+    await a.pullFrom(b);
+    for (const db of [a, b]) {
+      const doc = await db.get<Note>(ids.both);
+      expect(doc?.content).toEqual({ text: "only on the old copy" });
+      expect(await doc?.conflict()).toBeUndefined();
+    }
+    expect((await b.recover(oldAdapter)).suspects).toBe(0);
+  });
+
+  it("shows where two replicas already differ under one clock: recover on one from a backup of the other", async () => {
+    const { a, b, ids, oldAdapter } = await wentBack();
+    // c takes the old copy's versions before anyone catches it, then syncs
+    // with b: equal clocks, so both keep what they have, with no conflict.
+    const old = await open(oldAdapter);
+    const { db: c } = await fromTicket(old);
+    await a.pullFrom(b);
+    const text = async (db: Database) => (await db.get<Note>(ids.both))?.content.text;
+    const backup = memory();
+    await c.backup(backup);
+    expect(await text(c)).toBe("only on the old copy");
+    expect(await text(b)).toBe("seen by b");
+    expect((await b.recover(backup)).suspects).toBe(3);
+    const both = (await b.suspects<Note>()).find((suspect) => suspect.documentId === ids.both);
+    expect(both?.document.content.text).toBe("only on the old copy");
+  });
+
+  it("never offers a discarded one again", async () => {
+    const { b, oldAdapter } = await wentBack();
+    await b.recover(oldAdapter);
+    for (const suspect of await b.suspects()) await suspect.discard();
+    expect(await b.recover(oldAdapter)).toEqual({ suspects: 0, known: 0, seen: 5 });
+    expect(await b.suspects()).toEqual([]);
+  });
+
+  it("finds what an engine before 0.8.2 called known, recovering again from the same copy", async () => {
+    const { b, bAdapter, oldAdapter, ids } = await wentBack();
+    await b.recover(oldAdapter);
+    // As those engines left it: every version whose clock was here known,
+    // with nothing kept of it.
+    for (const suspect of bAdapter.suspects?.("pending", undefined, 100) ?? []) {
+      bAdapter.putSuspect?.({ ...suspect, state: "known", reason: "known", version: null });
+    }
+    expect(await b.suspects()).toEqual([]);
+    expect(await b.recover(oldAdapter)).toEqual({ suspects: 3, known: 0, seen: 2 });
+    expect((await b.suspects()).map((suspect) => suspect.documentId).sort()).toEqual([ids.both, ids.gone, ids.shared].sort());
+  });
+
+  it("keeps apart versions with one clock from two such copies, whatever order they are recovered in", async () => {
+    const { b, oldAdapter, otherAdapter, ids } = await wentBack();
+    await write(await open(otherAdapter), ids.both, "only on the other copy");
+    // The other copy's untouched documents are before what b holds.
+    expect(await b.recover(otherAdapter)).toEqual({ suspects: 1, known: 4, seen: 0 });
+    expect((await b.recover(oldAdapter)).suspects).toBe(3);
+    const texts = (await b.suspects<Note>()).filter((suspect) => suspect.documentId === ids.both);
+    expect(texts.map((suspect) => suspect.document.content.text).sort()).toEqual(["only on the old copy", "only on the other copy"]);
+    for (const { key } of texts) expect((await b.suspect(key))?.key).toBe(key);
+    expect((await b.recover(oldAdapter)).suspects).toBe(0);
+    expect((await b.recover(otherAdapter)).suspects).toBe(0);
+    // Deciding one decides the document.
+    const [first] = texts;
+    if (first?.current === undefined) throw new Error("no suspect");
+    await first.accept({ ifVersion: first.current });
+    expect((await b.suspects()).some((suspect) => suspect.documentId === ids.both)).toBe(false);
+  });
+});
+
 describe("a database made by 0.7.0", () => {
   it("opens, backs up, is adopted and recovered from, at level 4", async () => {
     const seed = track(new TestAdapter("alice", "0.7.0"));

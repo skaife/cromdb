@@ -1,6 +1,6 @@
 // A database's Backups tab, its suspects, the banner of a copy that takes no
 // changes, and retiring a replica. The dev server's "Field notes" (three
-// suspects waiting), "Retired copy" and "Spare copies" are only looked at,
+// suspects waiting), "Put back" (one), "Retired copy" and "Spare copies" are only looked at,
 // except that each project retires its own spare copy; a test that restores
 // and decides suspects does so on a database it makes itself.
 
@@ -107,6 +107,21 @@ test("restore, then recover from the file it replaced, then accept one suspect a
   await expect(page.getByRole("link", { name: "Later", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Kept", exact: true }).click();
   await expect(page.locator(`input[value="after"]`)).toBeVisible();
+});
+
+test("a change made on a copy that went back is a suspect, shown beside the version here under the same clock", async ({ page }, info) => {
+  const watched = await watch(page);
+  await logIn(page, "ada");
+  await openDatabase(page, "Put back");
+  await openTab(page, "Backups");
+  const cards = page.getByRole("article");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.getByText("Changed in both")).toBeVisible();
+  await expect(cards.getByText("The old copy changed the document in a way this copy never saw.")).toBeVisible();
+  const where = cards.getByRole("row").filter({ hasText: "where" });
+  await expect(where.getByRole("cell")).toHaveText(["lent to Bob", "in the garage"]);
+  await expect(where.getByText("differs")).toBeVisible();
+  await checkScreen(page, info, "database-backups-put-back", watched);
 });
 
 test("a retired copy has a banner on every tab, and nothing there changes it", async ({ page }, info) => {

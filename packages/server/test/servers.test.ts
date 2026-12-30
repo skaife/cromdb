@@ -3,7 +3,7 @@
 // directory's home. Each server has its own data directory and port; they
 // share the fake login provider, so the same people log in on each.
 
-import { existsSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli/main.js";
@@ -1292,6 +1292,52 @@ describe("a new copy in place of this server's", () => {
     expect([down.status, down.body.error.code]).toEqual([502, "PEER_UNREACHABLE"]);
     b.offline = false;
     expect(b.server.databases.get(id)?.status).toBe("open");
+  });
+
+  it("then recover, finds what was written to a copy put back from an old file, whatever its versions are called", async () => {
+    const { a, b, adminA, adminB } = await pair();
+    const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
+    const id = await newDatabase(adminA, "Ledger");
+    await syncNow(adminB, ids.a);
+    await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
+    const doc = await writeDocument(adminB, id, "Start");
+    await syncNow(adminB, ids.a);
+    const live = join(b.dataDir, "databases", b.server.databases.get(id)?.record.file ?? "");
+    const copy = join(b.dataDir, "copy-of-ledger");
+    await b.restart(async () => copyFileSync(live, copy));
+    let admin = await adminOf(b);
+    await syncNow(admin, ids.a);
+    const change = async (title: string) => {
+      const read = await admin.api("GET", `/api/v0/databases/${id}/documents/${doc}`);
+      const saved = await admin.api("PUT", `/api/v0/databases/${id}/documents/${doc}`, { content: { title } }, { "if-match": read.headers.get("etag") ?? "" });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    };
+    await change("Seen by Alpha");
+    await syncNow(admin, ids.a);
+
+    // The old file is put back in place, and written to before b reaches a.
+    await b.restart(async () => {
+      for (const suffix of ["-wal", "-shm"]) rmSync(live + suffix, { force: true });
+      copyFileSync(copy, live);
+    });
+    admin = await adminOf(b);
+    expect((await admin.api("POST", "/api/v0/server/writes/take", { databaseId: id })).status).toBe(200);
+    await change("Only on the old copy");
+    // Alpha finds it went back and refuses it.
+    expect((await syncNow(admin, ids.a)).body.databases).toEqual([expect.objectContaining({ databaseId: id, error: expect.objectContaining({ code: "REWIND_DETECTED" }) })]);
+
+    // The way back the page offers: a new copy, then recover from the old file.
+    expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`)).status).toBe(200);
+    expect(await titleOf(admin, id, doc)).toBe("Seen by Alpha");
+    const kept = (await admin.api("GET", `/api/v0/databases/${id}/backups`)).body.replaced;
+    const found = await admin.api("POST", `/api/v0/databases/${id}/recover`, { replaced: kept[0].name });
+    expect(found.body).toEqual({ suspects: 1, known: 0, seen: 0 });
+    const [suspect] = (await admin.api("GET", `/api/v0/databases/${id}/suspects`)).body.suspects;
+    expect(suspect).toMatchObject({ documentId: doc, reason: "concurrent", document: { content: { title: "Only on the old copy" } }, currentDocument: { content: { title: "Seen by Alpha" } } });
+    const accepted = await admin.api("POST", `/api/v0/databases/${id}/suspects/${encodeURIComponent(suspect.key)}/accept`, { ifVersion: suspect.current });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    await syncNow(admin, ids.a);
+    expect(await titleOf(adminA, id, doc)).toBe("Only on the old copy");
   });
 
   it("is what restoring a database other servers hold means: putting the backup back in place is refused", async () => {

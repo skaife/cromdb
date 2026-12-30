@@ -53,6 +53,8 @@ export interface ModelFaults {
   recoverSkipsAbsent?: boolean;
   /** Recover takes versions this replica already has, or has superseded, as suspects too. */
   recoverTakesKnown?: boolean;
+  /** Recover goes by the clock alone, as engines before 0.8.2: a version with the clock of one here is known, whatever it says. */
+  recoverTrustsClock?: boolean;
   /** An accepted suspect's clock is its own, bumped, not merged with the versions here. */
   acceptWithoutMerge?: boolean;
   /** A retirement can be undone by a concurrent registration that says active. */
@@ -77,6 +79,11 @@ export interface ModelSuspect {
 /** A log entry's identity, as the engine's: its row, clock and time. */
 function entryKey(row: DocumentEnvelope | undefined, id: string): string {
   return `${id}|${canonicalString(row?.vectorClock ?? {})}|${row?.updatedAt ?? ""}`;
+}
+
+/** What a version says, whoever wrote it and when. */
+export function says(row: DocumentEnvelope): string {
+  return JSON.stringify([row.deleted, row.content, row.readers, row.writers]);
 }
 
 /** The key recover gives a version: its document and clock. */
@@ -805,11 +812,24 @@ export class Model {
         continue;
       }
       for (const version of this.#versions(old, primary.id)) {
-        const key = suspectKey(primary.id, version.vectorClock);
-        if (replica.suspects.has(key)) {
+        const same = (row: DocumentEnvelope) => says(row) === says(version) || this.faults.recoverTrustsClock === true;
+        const equal = here.filter((row) => compare(version.vectorClock, row.vectorClock) === "equal");
+        const before = here.some((row) => compare(version.vectorClock, row.vectorClock) === "before");
+        const known = (before || equal.some(same)) && !this.faults.recoverTakesKnown;
+        // The first key free, or held by a known version this one isn't;
+        // none if this very version was compared before.
+        const first = suspectKey(primary.id, version.vectorClock);
+        let key: string | undefined = first;
+        for (let nth = 2; key !== undefined; nth++) {
+          const earlier = replica.suspects.get(key);
+          if (earlier === undefined || (earlier.state === "known" && !known && equal.length > 0)) {
+            break;
+          }
+          key = earlier.state === "known" || same(earlier.version) ? undefined : `${first}|${nth}`;
+        }
+        if (key === undefined) {
           continue;
         }
-        const known = here.some((row) => ["before", "equal"].includes(compare(version.vectorClock, row.vectorClock))) && !this.faults.recoverTakesKnown;
         const { conflictOf: _conflictOf, ...rest } = version;
         replica.suspects.set(key, {
           key,

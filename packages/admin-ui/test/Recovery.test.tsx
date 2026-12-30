@@ -137,6 +137,18 @@ describe("the Backups tab", () => {
     expect(within(within(absent).getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Field", "In the old copy"]);
   });
 
+  it("shows who may read or write it when that differs, and only then", async () => {
+    const [first] = SUSPECTS.suspects;
+    const document = doc("doc-1", { title: "Printer jams" }, { readers: ["*"], writers: ["p-ada"] });
+    const currentDocument = doc("doc-1", { title: "Printer jams" }, { readers: ["p-ada"], writers: ["p-ada"], version: "doc-1-now" });
+    start("/databases/d-1/backups", { [`GET ${BASE}/suspects`]: { body: { suspects: [{ ...first, document, currentDocument }], next: null } } });
+    const card = await screen.findByRole("article", { name: "Suspect: document doc-1" });
+    const readers = (await within(card).findByRole("rowheader", { name: /^Readers/ })).closest("tr") as HTMLElement;
+    expect(readers.className).toContain("differs");
+    await waitFor(() => expect(within(readers).getAllByRole("cell").map((c) => c.textContent)).toEqual(["you", "Everyone with access"]));
+    expect(within(card).queryByRole("rowheader", { name: /^Writers/ })).toBeNull();
+  });
+
   it("accepts a suspect with its current as ifVersion, with edits, or discards it", async () => {
     const user = userEvent.setup();
     const key1 = encodeURIComponent("doc-1|k/1");

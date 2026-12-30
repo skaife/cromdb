@@ -144,6 +144,29 @@ describe("planted faults in the recovery model", () => {
     expect(await acceptConcurrent({ acceptWithoutMerge: true })).not.toEqual({ conflictRows: 0, after: true });
   });
 
+  // A copy that went back and wrote a document once more, where it had
+  // written it once since: both versions have one clock. Random programs
+  // that reach this are among the ones recoveryRuns leaves out.
+  async function recoverClash(faults: ModelFaults): Promise<number | "refused"> {
+    const system = new ModelSystem(2, START, 2, faults);
+    const [a, b] = system.replicas as [ModelReplica, ModelReplica];
+    const id = "7c8d9e0f-1a2b-4c3d-9e4f-5a6b7c8d9e0f";
+    system.model.create(a, id, START + 1);
+    const old = a.clone();
+    system.model.write(a, id, false, START + 2);
+    expect(system.model.pull(b, a, START + 3)).toBe("ok");
+    system.model.write(old, id, false, START + 4);
+    return system.model.recover(b, old);
+  }
+
+  it("recover finds a version whose clock is here with other content", async () => {
+    expect(await recoverClash({})).toBe(1);
+  });
+
+  it("recover going by the clock alone (planted)", async () => {
+    expect(await recoverClash({ recoverTrustsClock: true })).toBe(0);
+  });
+
   it("retired wins over a concurrent active", async () => {
     expect(await retiredRace({})).toBe("retired");
   });

@@ -338,10 +338,10 @@ These work on level-4 databases.
 **Recovering.** On a new replica, `db.recover(oldAdapter)`, admin only, compares every document version on an old copy (one that went back, got stuck stale, was retired, or a backup) with what this replica holds, and keeps each version only the old copy had as a suspect, on this replica only: suspects never replicate. Nothing is written to any document, and the old copy is only read. `db.suspects()` lists them, each with a reason:
 
 - `"absent"`: the document isn't on this replica. It may never have got here, or it may have been deleted and purged, so accepting it can bring back a document someone deleted.
-- `"concurrent"`: the document is here, and this version isn't superseded by what is here.
+- `"concurrent"`: the document is here, and this version isn't superseded by what is here. From 0.8.2 this includes a version with the vector clock of one here but other content, as a copy that went back and was then written to holds; before, it was counted as known and not shown.
 - `"deleted"`: the old copy deleted the document, which is live here.
 
-A person decides each one. `suspect.accept({ ifVersion: suspect.current })` writes it as a new version that supersedes everything this replica holds of the document, with the access that write would need, and it syncs like any other write. `acceptWithContent` writes content the person merged instead. `discard()` drops it. `db.suspect(key)` finds one pending suspect by its `key`, or returns undefined once it has been decided. Recovering again from the same copy offers only versions it hasn't compared before, so a discarded suspect never comes back. Changes to the ACL, settings and replicas made only on the old copy aren't recovered.
+A person decides each one. `suspect.accept({ ifVersion: suspect.current })` writes it as a new version that supersedes everything this replica holds of the document, with the access that write would need, and it syncs like any other write. `acceptWithContent` writes content the person merged instead. `discard()` drops it. `db.suspect(key)` finds one pending suspect by its `key`, or returns undefined once it has been decided. Recovering again from the same copy offers only versions it hasn't compared before, so a discarded suspect never comes back. If you recovered from a copy that went back with an engine before 0.8.2, recover from it again. One case still can't be seen: a document the copy changed fewer times after it went back than the replica it was copied from had. Its version counts as known. Changes to the ACL, settings and replicas made only on the old copy aren't recovered.
 
 **Storage space.** `adapter.spaceUsage()` returns `{ totalBytes, freeBytes }`, so an app can compact only when enough is free.
 
@@ -384,7 +384,9 @@ planned to be fixed in a later release of the engine.
   could do the same to a copy nobody touched: its last commits could be
   lost after another replica had pulled them. A crash of the app alone
   couldn't. From 0.8.2 a commit is on the disk before the write returns
-  (see [Storage](#storage)).
+  (see [Storage](#storage)). To check two replicas that may differ already,
+  make a backup of one and recover from it on the other: from 0.8.2, each
+  document that differs shows as a suspect.
 - **A suspect accepted late.** If a suspect from recovering is left
   undecided for longer than the database's purge time, and meanwhile the
   document is deleted and purged, accepting the suspect can bring the

@@ -2,7 +2,11 @@ import type { ChangeEntry, DocumentEnvelope } from "../envelope.js";
 
 /** What Database.recover keeps for each version it compared, in the replica's local quarantine. Never replicated. */
 export interface StoredSuspect {
-  /** The document ID and the version's clock, in canonical form, joined by "|". */
+  /**
+   * The document ID and the version's clock, in canonical form, joined by
+   * "|". When different versions with one clock were recovered, the second
+   * has "|2" after that, and so on.
+   */
   readonly key: string;
   readonly primaryId: string;
   /** "known" for a version this replica already had: kept so recovering again never offers it. */

@@ -6,7 +6,7 @@
 import fc from "fast-check";
 import type { DocumentEnvelope } from "../../src/envelope.js";
 import { canonicalString, compare, type VectorClock } from "../../src/vector-clock.js";
-import { HOUR } from "./sync-model.js";
+import { HOUR, says } from "./sync-model.js";
 
 export type Command =
   | { readonly op: "create"; readonly r: number }
@@ -191,9 +191,9 @@ export interface Trace {
   readonly violations: string[];
 }
 
-/** The clock in a suspect's key (document ID, "|", canonical clock). */
+/** The clock in a suspect's key (document ID, "|", canonical clock, and "|2" or higher when versions share a clock). */
 export function suspectClockOf(key: string): VectorClock {
-  return JSON.parse(`{${key.slice(key.indexOf("|") + 1)}}`) as VectorClock;
+  return JSON.parse(`{${key.split("|")[1] ?? ""}}`) as VectorClock;
 }
 
 function parseRow(text: string): { conflictOf: string | null; deleted: boolean; clock: VectorClock } {
@@ -528,7 +528,8 @@ export function divergence(system: System): string[] {
 /**
  * The keys of the versions only old has, worked out from the raw rows alone:
  * every version (primary or conflict row) whose clock no version of the same
- * document on fresh reaches. What recover must find, exactly.
+ * document on fresh reaches, or that only versions with other content reach
+ * with an equal clock. What recover must find, exactly.
  */
 export function onlyOn(old: readonly DocumentEnvelope[], fresh: readonly DocumentEnvelope[]): string[] {
   const versions = (rows: readonly DocumentEnvelope[]) => {
@@ -545,7 +546,11 @@ export function onlyOn(old: readonly DocumentEnvelope[], fresh: readonly Documen
   const keys: string[] = [];
   for (const [id, rows] of versions(old)) {
     for (const row of rows) {
-      if (!(here.get(id) ?? []).some((mine) => ["before", "equal"].includes(compare(row.vectorClock, mine.vectorClock)))) {
+      const has = (mine: DocumentEnvelope) => {
+        const order = compare(row.vectorClock, mine.vectorClock);
+        return order === "before" || (order === "equal" && says(mine) === says(row));
+      };
+      if (!(here.get(id) ?? []).some(has)) {
         keys.push(`${id}|${canonicalString(row.vectorClock)}`);
       }
     }

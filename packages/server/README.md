@@ -481,11 +481,14 @@ itself (a backup of the copy the server holds now) has nothing to recover:
 The same works for a copy that went back or was retired, which is read-only
 for good: restore the database from a backup (or, when other servers hold
 it, get a new copy from one of them), then recover from the file kept
-aside. A database whose file is a backup someone put in place by hand can
-be made the live copy (server admins,
-`POST /api/v0/databases/{databaseId}/adopt`), only safely when no other copy
-of it is in use; when other servers hold it, it gets a new copy instead
-(`409 ADOPT_REFUSED`).
+aside. If you did that with 0.7.0 or earlier, recover from the file again:
+those versions could take a change made on such a copy for one already here,
+and not show it.
+
+A database whose file is a backup someone put in place by hand can be made
+the live copy (server admins, `POST /api/v0/databases/{databaseId}/adopt`),
+only safely when no other copy of it is in use; when other servers hold it,
+it gets a new copy instead (`409 ADOPT_REFUSED`).
 
 ### Known issues in recovery
 

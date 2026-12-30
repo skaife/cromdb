@@ -4,16 +4,19 @@ CromDB Server, the `@cromdb/server` package and the `ghcr.io/skaife/cromdb-serve
 
 ## 0.7.1
 
-Fixes for changes a power cut could take back and for a database's settings on several servers, and clearer messages.
+Fixes for changes a power cut could take back, for recovering, and for a database's settings on several servers, and clearer messages.
 
 To look out for:
 
 - Upgrade every server of a deployment. 0.7.0 and 0.7.1 servers sync as before, but one still on 0.7.0 keeps its own value of a setting that differs, and can still lose changes in a power cut.
+- If you recovered from a copy that went back (one put back from a volume or snapshot copy, say) with 0.7.0 or earlier, recover from the same copy again while it is kept: changes made on it may not have been shown.
 - Each change waits for the disk. On a slow one, such as an SD card, many small changes one after another take longer than before.
 
 Fixed:
 
 - A change is on the disk before the server says it is saved. Before, a power cut or a crash of the machine could lose the last changes, even ones another server already had, and the server was then a copy that went back. Restored files and backup sets are on the disk too before the server goes on.
+- Recovering from a copy that went back shows the changes made on it afterwards as suspects. Some were taken for changes already here and dropped without a word.
+- A suspect shows its readers and writers when they differ from the document's here.
 - Purge deletions after, on a database's Settings tab, could end up different on different servers when admins changed it on several of them before they synced, and stayed so. Now every server ends with the larger value. Servers that already differ settle at their first syncs after the upgrade. Saving the setting again, on any server, sets it on all of them. This is engine 0.8.2 (see [its changes](https://github.com/skaife/cromdb/blob/main/packages/engine/CHANGELOG.md)).
 
 Changed:

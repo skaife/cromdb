@@ -13,34 +13,67 @@ import { canonicalString, compare } from "./vector-clock.js";
  *                 here, or it was deleted and purged, so accepting it may
  *                 bring back a document others deleted
  *   "concurrent"  the document is here, and this version isn't superseded by
- *                 anything here
+ *                 anything here. That includes one with the clock of a
+ *                 version here but other content, which a copy that went back
+ *                 and was then written to can hold
  *   "deleted"     the old copy deleted the document, which is live here
  */
 export type SuspectReason = "absent" | "concurrent" | "deleted";
 
-/** @internal The key a version gets: its document's ID and its clock. */
-export function suspectKey(primaryId: string, envelope: DocumentEnvelope): string {
-  return `${primaryId}|${canonicalString(envelope.vectorClock)}`;
+/**
+ * @internal The key a version gets: its document's ID and its clock. Copies
+ * that went back can hold different versions with one clock; the second one
+ * recovered gets nth 2, and so on.
+ */
+export function suspectKey(primaryId: string, envelope: DocumentEnvelope, nth = 1): string {
+  const key = `${primaryId}|${canonicalString(envelope.vectorClock)}`;
+  return nth === 1 ? key : `${key}|${nth}`;
+}
+
+/** JSON with every object's keys sorted. Unlike canonicalize, never throws: a string with a lone surrogate is text like any other here. */
+function sortedJson(value: unknown): string {
+  return JSON.stringify(value, (_key, member: unknown) =>
+    typeof member === "object" && member !== null && !Array.isArray(member)
+      ? Object.fromEntries(Object.entries(member).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : member,
+  );
+}
+
+/**
+ * @internal Whether two versions say the same: both deletions, or the same
+ * content, field types, readers and writers. Who wrote them and when doesn't
+ * count: nothing would be lost by keeping only one.
+ */
+export function sameVersion(a: DocumentEnvelope, b: DocumentEnvelope): boolean {
+  const said = (row: DocumentEnvelope) => (row.deleted ? "deleted" : sortedJson([row.content, row.fieldTypes, [...row.readers].sort(), [...row.writers].sort()]));
+  return said(a) === said(b);
 }
 
 /**
  * @internal For each version of one document on the old copy (its primary
  * row and conflict rows), whether this replica already has it or something
  * after it, and otherwise why it is a suspect.
+ *
+ * An equal clock alone doesn't make it known: a copy that went back writes
+ * under clocks others hold for the versions it lost. clash says that is why
+ * the version is a suspect. A version whose clock is before one here is
+ * known, even if it came from such a copy: what this replica had under that
+ * clock is gone, so there is nothing to compare it with.
  */
 export function classify(
   old: readonly DocumentEnvelope[],
   here: readonly DocumentEnvelope[],
-): { version: DocumentEnvelope; reason: SuspectReason | "known" }[] {
+): { version: DocumentEnvelope; reason: SuspectReason | "known"; clash: boolean }[] {
   return old.map((version) => {
-    const known = here.some((row) => {
+    let clash = false;
+    for (const row of here) {
       const order = compare(version.vectorClock, row.vectorClock);
-      return order === "before" || order === "equal";
-    });
-    if (known) {
-      return { version, reason: "known" };
+      if (order === "before" || (order === "equal" && sameVersion(version, row))) {
+        return { version, reason: "known", clash: false };
+      }
+      clash ||= order === "equal";
     }
-    return { version, reason: here.length === 0 ? "absent" : version.deleted ? "deleted" : "concurrent" };
+    return { version, reason: here.length === 0 ? "absent" : version.deleted ? "deleted" : "concurrent", clash };
   });
 }
 
@@ -67,7 +100,7 @@ export interface SuspectHost {
  */
 export class Suspect<T extends Record<string, unknown> = Record<string, unknown>> {
   readonly #host: SuspectHost;
-  /** Identifies the suspect on this replica: its document's ID and its version's clock. */
+  /** Identifies the suspect on this replica: its document's ID and its version's clock, and a number if another version recovered had the same. */
   readonly key: string;
   readonly documentId: string;
   readonly reason: SuspectReason;

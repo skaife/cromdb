@@ -13,7 +13,7 @@ import { useMe } from "../../app/session.ts";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { Name } from "../../components/Name.tsx";
 import { useReadOnly } from "../database/read-only.tsx";
-import { conflictRows } from "../documents/conflict.ts";
+import { conflictRows, sameNames } from "../documents/conflict.ts";
 import { blankRow, contentToRows, rowsToContent, type FieldRow } from "../documents/fields.ts";
 import { FieldRows } from "../documents/FieldRows.tsx";
 
@@ -52,7 +52,11 @@ export function SuspectCard({ databaseId, suspect, onDecided, onStale }: { datab
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | undefined>(undefined);
   const deletion = suspect.document.deleted;
-  const book = useNames([suspect.document.updatedBy, ...(suspect.currentDocument === undefined ? [] : [suspect.currentDocument.updatedBy])]);
+  const both = [suspect.document, ...(suspect.currentDocument === undefined ? [] : [suspect.currentDocument])];
+  // Who may read or write it, shown only when that differs: it can be all that does.
+  const access = (["readers", "writers"] as const).filter((list) => !deletion && both.some((document) => !sameNames(document[list], suspect.document[list])));
+  const book = useNames(both.flatMap((document) => [document.updatedBy, ...access.flatMap((list) => document[list])]));
+  const names = (ids: readonly string[]) => ids.map((id) => (id === "*" ? "Everyone with access" : book.label(id, me.personId).text)).join(", ");
 
   const versions: Version[] = [
     ...(suspect.currentDocument === undefined ? [] : [{ document: suspect.currentDocument, isPrimary: true, authorized: true, deleted: false }]),
@@ -142,6 +146,16 @@ export function SuspectCard({ databaseId, suspect, onDecided, onStale }: { datab
                 ))}
               </tr>
             ) : null}
+            {access.map((list) => (
+              <tr key={list} className="envelope-row differs">
+                <th scope="row">
+                  {list === "readers" ? "Readers" : "Writers"} <span className="badge amber">differs</span>
+                </th>
+                {versions.map((version, index) => (
+                  <td key={labels[index]}>{names(version.document[list])}</td>
+                ))}
+              </tr>
+            ))}
             {rows.map((row) => (
               <tr key={row.field} className={row.differs ? "differs" : undefined}>
                 <th scope="row">

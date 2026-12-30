@@ -61,7 +61,7 @@ import {
 import type { Session } from "./session.js";
 import { TICKET_FORMAT, frozenJson, parseTicket, type ParsedTicket, type ReplicaTicket } from "./ticket.js";
 import type { LiveDocumentsNarrowing, StorageAdapter, StoredSuspect } from "./storage/adapter.js";
-import { Suspect, classify, suspectKey, type RecoverResult, type SuspectHost } from "./recovery.js";
+import { Suspect, classify, sameVersion, suspectKey, type RecoverResult, type SuspectHost } from "./recovery.js";
 import {
   FILLED_IN_LISTS,
   PURGE_AFTER_DAYS_RANGE,
@@ -2333,9 +2333,12 @@ export class Database {
    * Nothing is written to any document, and old is only read.
    *
    * Only user documents are compared: changes to the ACL, settings or
-   * registrations made only on old are not recovered. Recovering again from
+   * registrations made only on old are not recovered. A version with the
+   * clock of one here but other content is a suspect too: a copy that went
+   * back and was then written to holds such versions. Recovering again from
    * the same copy finds only versions it hasn't compared before, so nothing
-   * discarded comes back. Admin only, both at level 4 or higher; old must hold
+   * discarded comes back; engines before 0.8.2 compared clocks alone, so a
+   * version they took for known is compared again. Admin only, both at level 4 or higher; old must hold
    * this database, and not be a copy of this replica (SYNC_MISMATCH). The
    * adapter needs the suspect methods (NOT_SUPPORTED otherwise).
    *
@@ -2394,9 +2397,24 @@ export class Database {
         const versions = byPrimary.get(primaryId) ?? [];
         const primary = versions.find((row) => row.conflictOf === undefined);
         const parentId = primary?.parentId ?? versions[0]?.parentId ?? primaryId;
-        for (const { version, reason } of classify(versions, this.#versionsHere(primaryId))) {
-          const key = suspectKey(primaryId, version);
-          if (getSuspect(key) !== undefined) {
+        for (const { version, reason, clash } of classify(versions, this.#versionsHere(primaryId))) {
+          let key = suspectKey(primaryId, version);
+          let compared = false;
+          for (let nth = 2; ; nth++) {
+            const stored = getSuspect(key);
+            // A known version's content isn't kept. If this one differs from
+            // what is here under its clock, it isn't the one that was known
+            // (or an engine before 0.8.2 went by the clock alone).
+            if (stored === undefined || (stored.version === null && clash)) {
+              break;
+            }
+            if (stored.version === null || sameVersion(stored.version as DocumentEnvelope, version)) {
+              compared = true;
+              break;
+            }
+            key = suspectKey(primaryId, version, nth);
+          }
+          if (compared) {
             seen++;
             continue;
           }
