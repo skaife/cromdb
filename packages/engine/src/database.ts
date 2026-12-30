@@ -2,7 +2,8 @@ import { effectiveAdmins, grantFor, isLockedOut, type AccessLists, type Grant } 
 import { EVERYONE, SYSTEM, validatePrincipalName, validateReplicaName } from "./acl.js";
 import { Acl, type AclHost, type AclWrite } from "./acl-document.js";
 import { canonicalize } from "./canonical.js";
-import { arrange, conflictRowId, latestCount, writerClock, writerKeyIndex } from "./conflict.js";
+import { parseBookmark, wentBack, type Bookmark, type Mismatch } from "./bookmark.js";
+import { arrange, conflictRowId, freshWriterClock, latestCount, writerClock, writerKeyIndex } from "./conflict.js";
 import { Conflict, type ConflictHost, type ConflictRow, type Resolution } from "./conflict-object.js";
 import { DEFAULT_POLICY, compareRank, isKnownPolicy, policyNamed, type ConflictPolicy } from "./conflict-policy.js";
 import { Document, type DocumentHost, type WriteResult } from "./document.js";
@@ -25,7 +26,7 @@ import {
   type ParsedFindOptions,
 } from "./find-filter.js";
 import { HELLO_PROTOCOL, MAX_TIPS, parseHello, syncLevel, type LogTip, type PeerCheck, type SyncHello } from "./handshake.js";
-import { newId } from "./ids.js";
+import { newId, newWriterNumber } from "./ids.js";
 import type { JsonObject } from "./json.js";
 import { isAuthorizedVersion, rulesFor, type PrincipalRules } from "./principals.js";
 import {
@@ -99,6 +100,11 @@ const STALE_KEY = "stale";
 const BACKUP_KEY = "backup";
 const REWOUND_KEY = "rewound";
 const RETIRED_KEY = "retired";
+// How far into this replica's own log another replica said it holds, at most.
+// Those entries are the ones others know; later ones may exist only here.
+const CONFIRMED_KEY = "confirmed";
+// The identities this storage had before, oldest first (see PastIdentity).
+const PAST_IDENTITIES_KEY = "pastIdentities";
 // Set once this replica has added a change entry for the settings row on
 // opening (0.8.2), so settings that replicas of an earlier engine left
 // different with equal clocks travel again and settle. See resendSettings.
@@ -338,6 +344,67 @@ function readLocalJson<T>(adapter: StorageAdapter, key: string, what: string): T
   } catch {
     throw new CromDBError("INVALID_DATABASE", `The stored ${what} is malformed`);
   }
+}
+
+/**
+ * An identity this storage had before it went back and took a new one. The
+ * change log goes on in place, so its first entries are the old identity's.
+ */
+interface PastIdentity {
+  readonly instanceId: string;
+  /**
+   * The log up to here is the old identity's as other replicas know it: this
+   * replica holds that much of it, and purging a deletion recorded there
+   * counts as the old identity's purge. 0 if forked.
+   */
+  readonly through: number;
+  /**
+   * The storage was written to after it went back, before that was noticed.
+   * Its entries can be other than the ones others hold at the same positions,
+   * so it claims nothing. To be recovered from, not to join the others.
+   */
+  readonly forked: boolean;
+}
+
+function readPastIdentities(adapter: StorageAdapter): readonly PastIdentity[] {
+  return readLocalJson<PastIdentity[]>(adapter, PAST_IDENTITIES_KEY, "list of earlier identities") ?? [];
+}
+
+function readConfirmed(adapter: StorageAdapter): number {
+  return Number(adapter.getLocal(CONFIRMED_KEY) || 0);
+}
+
+/** The change entry at seq, if it is still there. */
+function changeEntryAt(adapter: StorageAdapter, seq: number): ChangeEntry | undefined {
+  if (adapter.changeAt !== undefined) {
+    return adapter.changeAt(seq);
+  }
+  const [first] = adapter.changesSince(seq - 1);
+  return first?.seq === seq ? first : undefined;
+}
+
+/** The identity of the change entry at seq (see entryIdentity), or undefined if it isn't there. */
+function entryIdentityAt(adapter: StorageAdapter, seq: number): string | undefined {
+  const entry = seq === 0 ? undefined : changeEntryAt(adapter, seq);
+  return entry === undefined ? undefined : entryIdentity(entry.docId, entry.vectorClock, entry.timestamp);
+}
+
+/**
+ * How the storage differs from what its bookmark says, or undefined if it
+ * doesn't. Not for a storage that takes no writes anyway (a backup, or one
+ * rewound or retired): it is only read, and a backup's log was made anew. A
+ * bookmark of an identity this storage had before is from before it took its
+ * present one, with nothing kept since: a stop in between, not an old copy.
+ */
+function bookmarkMismatch(adapter: StorageAdapter, bookmark: Bookmark): Mismatch | undefined {
+  const instanceId = adapter.getLocal(INSTANCE_ID_KEY);
+  if (instanceId === undefined) {
+    return { why: "it holds no database", forked: false };
+  }
+  if (isBlocked(readBlocks(adapter)) || readPastIdentities(adapter).some((past) => past.instanceId === bookmark.instanceId)) {
+    return undefined;
+  }
+  return wentBack(bookmark, { instanceId, lastSeq: adapter.lastSeq(), entryAt: (seq) => entryIdentityAt(adapter, seq) });
 }
 
 function readBlocks(adapter: StorageAdapter): Blocks {
@@ -628,33 +695,20 @@ function checkSessionKind(session: Session, level: number): void {
 }
 
 /**
- * Makes a backup a writable replica with a new instance ID: registers it,
- * retires the backed-up replica's ID, records that it holds that replica's
- * log as far as the backup did, and clears the mark. In the caller's
- * transaction.
+ * Gives the storage a new instance ID: registers it as introduced by the old
+ * one, whose registration becomes retired, and records that this replica
+ * holds the old one's log as far as through. In the caller's transaction.
  */
-function adoptBackup(adapter: StorageAdapter, state: OpenedState, acl: AclDocContent, timestamp: string): OpenedState {
-  const blocks = readBlocks(adapter);
-  const mark = blocks.backup;
-  if (mark === undefined) {
-    throw new CromDBError("NOT_SUPPORTED", "This storage isn't a backup; only a backup can be adopted");
-  }
-  if (blocks.rewound !== undefined || blocks.retired !== undefined) {
-    throw new CromDBError("NOT_SUPPORTED", "This backup is also marked rewound or retired, and can't be adopted");
-  }
-  if (state.level < PURGE_LEVEL) {
-    throw new CromDBError("NOT_SUPPORTED", `Adopting needs a database at level ${PURGE_LEVEL} or higher; this one is at level ${state.level}`);
-  }
-  const rules = rulesFor(state.level, state.unicodeVersion);
-  const admins = effectiveAdmins(rules, acl);
+function replaceIdentity(adapter: StorageAdapter, state: OpenedState, acl: AclDocContent, timestamp: string, replaced: string, through: number): OpenedState {
+  const admins = effectiveAdmins(rulesFor(state.level, state.unicodeVersion), acl);
   const instanceId = newId();
-  const old = adapter.getDocument(registrationDocId(state.databaseId, mark.of));
+  const old = adapter.getDocument(registrationDocId(state.databaseId, replaced));
   const oldName = old !== undefined && Object.hasOwn(old.content, "name") ? old.content["name"] : undefined;
   const id = registrationDocId(state.databaseId, instanceId);
   const content: RegistrationContent = {
     instanceId,
     status: "active",
-    introducedBy: mark.of,
+    introducedBy: replaced,
     introducedAt: timestamp,
     ...(typeof oldName === "string" ? { name: oldName } : {}),
   };
@@ -679,11 +733,52 @@ function adoptBackup(adapter: StorageAdapter, state: OpenedState, acl: AclDocCon
     );
   }
   adapter.setLocal(INSTANCE_ID_KEY, instanceId);
-  const knowledge = readLocalSeqMap(adapter, KNOWLEDGE_KEY);
-  adapter.setLocal(KNOWLEDGE_KEY, JSON.stringify(maxMerge(knowledge, { [mark.of]: mark.lastSeq }, instanceId)));
+  if (through > 0) {
+    adapter.setLocal(KNOWLEDGE_KEY, JSON.stringify(maxMerge(readLocalSeqMap(adapter, KNOWLEDGE_KEY), { [replaced]: through }, instanceId)));
+  }
+  adapter.setLocal(CONFIRMED_KEY, "");
+  return { ...state, instanceId };
+}
+
+/**
+ * Makes a backup a writable replica with a new instance ID, holding the
+ * backed-up replica's log as far as the backup did, and clears the mark. In
+ * the caller's transaction.
+ */
+function adoptBackup(adapter: StorageAdapter, state: OpenedState, acl: AclDocContent, timestamp: string): OpenedState {
+  const blocks = readBlocks(adapter);
+  const mark = blocks.backup;
+  if (mark === undefined) {
+    throw new CromDBError("NOT_SUPPORTED", "This storage isn't a backup, nor shown by a bookmark to have gone back; only those can be adopted");
+  }
+  if (blocks.rewound !== undefined || blocks.retired !== undefined) {
+    throw new CromDBError("NOT_SUPPORTED", "This backup is also marked rewound or retired, and can't be adopted");
+  }
+  requireAdoptable(state);
+  const adopted = replaceIdentity(adapter, state, acl, timestamp, mark.of, mark.lastSeq);
   adapter.setLocal(BACKUP_KEY, "");
   adapter.markBackup?.(false);
-  return { ...state, instanceId };
+  return adopted;
+}
+
+/**
+ * Makes a storage that went back a new replica, with its content and change
+ * log as they are. It claims the old identity's log only as far as another
+ * replica confirmed it, and nothing if it was written to since it went back.
+ * In the caller's transaction.
+ */
+function adoptOldCopy(adapter: StorageAdapter, state: OpenedState, acl: AclDocContent, timestamp: string, forked: boolean): OpenedState {
+  requireAdoptable(state);
+  const through = forked ? 0 : Math.min(readConfirmed(adapter), adapter.lastSeq());
+  const past: PastIdentity = { instanceId: state.instanceId, through, forked };
+  adapter.setLocal(PAST_IDENTITIES_KEY, JSON.stringify([...readPastIdentities(adapter), past]));
+  return replaceIdentity(adapter, state, acl, timestamp, state.instanceId, through);
+}
+
+function requireAdoptable(state: OpenedState): void {
+  if (state.level < PURGE_LEVEL) {
+    throw new CromDBError("NOT_SUPPORTED", `Adopting needs a database at level ${PURGE_LEVEL} or higher; this one is at level ${state.level}`);
+  }
 }
 
 /**
@@ -834,6 +929,7 @@ export class Database {
     replicaName?: unknown,
     replicaOf?: unknown,
     adopt?: unknown,
+    bookmark?: unknown,
   ): Database {
     if (replicaOf !== undefined && replicaName !== undefined) {
       throw new TypeError("replicaName and replicaOf can't be given together: a replica made from a ticket is named by registerReplica");
@@ -844,9 +940,21 @@ export class Database {
     if (adopt === true && (replicaOf !== undefined || replicaName !== undefined)) {
       throw new TypeError("adopt opens an existing backup; replicaName and replicaOf can't be given with it");
     }
+    if (bookmark !== undefined && (replicaOf !== undefined || replicaName !== undefined)) {
+      throw new TypeError("bookmark is for opening a replica that was open before; replicaName and replicaOf can't be given with it");
+    }
+    const expected = bookmark === undefined ? undefined : parseBookmark(bookmark);
     // Checked in full before anything is written.
     const ticket = replicaOf === undefined ? undefined : parseTicket(replicaOf, engineVersion);
     const state = adapter.transaction(() => {
+      const mismatch = expected === undefined ? undefined : bookmarkMismatch(adapter, expected);
+      if (mismatch !== undefined && (adopt !== true || adapter.getLocal(INSTANCE_ID_KEY) === undefined)) {
+        throw new CromDBError(
+          "REWIND_DETECTED",
+          `This storage isn't where its bookmark says it was: ${mismatch.why}. An old copy was likely put in its place. Nothing was written. ` +
+            "Open it with { adopt: true } and the bookmark to go on as a new replica, or make a new replica from a ticket and recover from this one",
+        );
+      }
       if (ticket !== undefined) {
         setUpFromTicket(session, adapter, ticket);
       }
@@ -864,9 +972,12 @@ export class Database {
       }
       if (adopt === true) {
         if (!grant.admin) {
-          throw new CromDBError("ACCESS_DENIED", `${JSON.stringify(session.principal)} cannot adopt this backup; only admins can`);
+          throw new CromDBError("ACCESS_DENIED", `${JSON.stringify(session.principal)} cannot adopt this storage; only admins can`);
         }
-        opened = adoptBackup(adapter, opened, lists, now().toISOString());
+        opened =
+          mismatch === undefined
+            ? adoptBackup(adapter, opened, lists, now().toISOString())
+            : adoptOldCopy(adapter, opened, lists, now().toISOString(), mismatch.forked);
       }
       // A backup, or a copy that went back or was retired, is only read:
       // opening it writes nothing, not even its engine's level.
@@ -1544,6 +1655,10 @@ export class Database {
           return { level, stale: missing };
         }
       }
+      const confirmed = peer.knowledge?.[this.instanceId] ?? 0;
+      if (confirmed > readConfirmed(this.#adapter)) {
+        this.#adapter.setLocal(CONFIRMED_KEY, String(confirmed));
+      }
       this.#adapter.setLocal(
         PEER_HELLO_PREFIX + peer.instanceId,
         JSON.stringify({
@@ -1934,11 +2049,7 @@ export class Database {
 
   /** The change entry at seq, if it is still there. */
   #entryAt(seq: number): ChangeEntry | undefined {
-    if (this.#adapter.changeAt !== undefined) {
-      return this.#adapter.changeAt(seq);
-    }
-    const [first] = this.#adapter.changesSince(seq - 1);
-    return first?.seq === seq ? first : undefined;
+    return changeEntryAt(this.#adapter, seq);
   }
 
   /** The tips of peer's hellos this replica checked, oldest first. */
@@ -2059,8 +2170,15 @@ export class Database {
       const cutoff = this.#now().getTime() - purgeAfterDays * DAY_MS;
       const checkpoints = readCheckpoints(adapter);
       const candidate = purgeCandidate(checkpoints, cutoff);
-      const horizons = this.#horizons();
-      let horizon = horizons[this.instanceId] ?? 0;
+      // A deletion recorded under an earlier identity counts as that one's
+      // purge: a replica that holds its log that far has the deletion, though
+      // it holds nothing yet of this identity's.
+      const horizons: Record<string, number> = { ...this.#horizons() };
+      const past = readPastIdentities(adapter);
+      const book = (seq: number): void => {
+        const owner = past.find(({ through }) => seq <= through)?.instanceId ?? this.instanceId;
+        horizons[owner] = Math.max(horizons[owner] ?? 0, seq);
+      };
       let tombstones = 0;
       let entries = 0;
       for (const primary of adapter.primaryDocuments()) {
@@ -2075,7 +2193,7 @@ export class Database {
         removeChanges(seqs);
         tombstones++;
         entries += seqs.length;
-        horizon = Math.max(horizon, ...seqs);
+        seqs.forEach(book);
       }
       // A puller gets each document once, as its current version, for its
       // latest entry, so earlier entries for the same document send nothing.
@@ -2090,11 +2208,11 @@ export class Database {
       const superseded = all.filter((entry) => latest.get(entry.docId) !== entry.seq).map((entry) => entry.seq);
       removeChanges(superseded);
       entries += superseded.length;
-      if (horizon > 0) {
-        adapter.setLocal(HORIZONS_KEY, JSON.stringify({ ...horizons, [this.instanceId]: horizon }));
+      if (tombstones > 0) {
+        adapter.setLocal(HORIZONS_KEY, JSON.stringify(horizons));
       }
       adapter.setLocal(CHECKPOINTS_KEY, JSON.stringify(trimCheckpoints(checkpoints, cutoff)));
-      return Object.freeze({ tombstones, entries, horizon });
+      return Object.freeze({ tombstones, entries, horizon: horizons[this.instanceId] ?? 0 });
     });
   }
 
@@ -2184,6 +2302,27 @@ export class Database {
       this.#refreshLevel();
       this.#noteLog();
       return PURGE_LEVEL;
+    });
+  }
+
+  /**
+   * Where this replica's change log is now: plain JSON, to keep outside the
+   * storage, in a place that isn't put back together with it. Given to
+   * Session.openDatabase the next time, it shows whether an old copy of the
+   * storage was put in its place meanwhile.
+   *
+   * It names only what is committed, so a bookmark a crash leaves behind is
+   * never ahead of the storage. Keep the latest: changes made after it can go
+   * back unseen. Make one before another replica pulls from this one, so no
+   * other replica holds a change the bookmark doesn't cover, and one before
+   * closing. Write it whole (to another file, flushed, then renamed). Anyone
+   * the database admits can read it.
+   */
+  async bookmark(): Promise<Bookmark> {
+    return this.#adapter.transaction(() => {
+      this.#requireVisible();
+      const seq = this.#adapter.lastSeq();
+      return Object.freeze({ instanceId: this.instanceId, seq, entry: entryIdentityAt(this.#adapter, seq) ?? null });
     });
   }
 
@@ -2607,7 +2746,7 @@ export class Database {
         primary ?? { ...version, createdAt: version.createdAt, createdBy: version.createdBy },
         body,
         body.deleted ? "delete" : "put",
-        writerClock(this.instanceId, base, clocks),
+        here.length === 0 ? freshWriterClock(this.instanceId, base, newWriterNumber()) : writerClock(this.instanceId, base, clocks),
       );
       this.#arrange(primaryId, body.parentId);
       this.#noteLog();

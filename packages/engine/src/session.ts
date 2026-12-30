@@ -1,3 +1,4 @@
+import type { Bookmark } from "./bookmark.js";
 import { ANONYMOUS, validatePrincipalName } from "./acl.js";
 import { Database } from "./database.js";
 import { validatePrincipalId } from "./principals.js";
@@ -87,10 +88,28 @@ export class Session {
    * still in use don't know the new replica, so they refuse it: while any
    * other copy is in use, make a new replica from a ticket and recover from
    * the backup instead.
+   *
+   * bookmark, from Database.bookmark when the replica was last open, checks
+   * that the storage is still where it was, or further on: REWIND_DETECTED if
+   * an old copy was put in its place, if it holds another replica, or if it
+   * is empty, and nothing is written. Writing on in an old copy would give
+   * changes positions and clocks others may already know for the changes that
+   * were lost. Without a bookmark nothing is checked, and only a later sync may
+   * show it. After replacing the storage on purpose (a restore, an adopted
+   * backup, a new copy), open it once without the old bookmark. Not with
+   * replicaName or replicaOf (TypeError).
+   *
+   * To go on with an old copy, open it with that bookmark and adopt: true, as
+   * an admin, at level 4 or higher: it keeps its content, gets a new instance
+   * ID, registers itself and retires its old one, and takes writes at once.
+   * Replicas still in use refuse it, as they refuse an adopted backup, so
+   * changes made on it stay there until a replica made from a ticket recovers
+   * from it. Then make a new bookmark; if the app stops before that, the old
+   * one still opens it.
    */
   async openDatabase(
     adapter: StorageAdapter,
-    options: { now?: () => Date; replicaName?: string; replicaOf?: ReplicaTicket; adopt?: boolean } = {},
+    options: { now?: () => Date; replicaName?: string; replicaOf?: ReplicaTicket; adopt?: boolean; bookmark?: Bookmark } = {},
   ): Promise<Database> {
     return Database.open(
       this,
@@ -100,6 +119,7 @@ export class Session {
       options.replicaName,
       options.replicaOf,
       options.adopt,
+      options.bookmark,
     );
   }
 }

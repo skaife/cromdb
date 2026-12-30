@@ -108,3 +108,14 @@ export function writerClock(instanceId: string, base: VectorClock, stored: reado
   }
   return { ...base, [keyFor(next)]: 1 };
 }
+
+/**
+ * The clock for a write by instanceId to a document it no longer has, made
+ * from base. The replica may have written the document before, and purged it
+ * since: it can't know how far its counts had come, and one it used again
+ * would name two versions. So it starts a key of its own that nobody has
+ * seen, number being random (newWriterNumber).
+ */
+export function freshWriterClock(instanceId: string, base: VectorClock, number: number): VectorClock {
+  return { ...base, [`${instanceId}/${number}`]: 1 };
+}

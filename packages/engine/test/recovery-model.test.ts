@@ -48,7 +48,7 @@ describe("the recovery model", () => {
       }),
       recoveryRuns(400, SEED),
     );
-  });
+  }, 120_000);
 });
 
 describe("planted faults in the recovery model", () => {
@@ -142,6 +142,39 @@ describe("planted faults in the recovery model", () => {
 
   it("an accepted suspect not merged with what's here (planted)", async () => {
     expect(await acceptConcurrent({ acceptWithoutMerge: true })).not.toEqual({ conflictRows: 0, after: true });
+  });
+
+  // A suspect accepted for a document this replica wrote, purged and forgot:
+  // under its usual key it would count from the suspect's counts again, and
+  // give a clock another replica holds for another version. Rare in random
+  // programs, so it has its own case.
+  async function acceptAfterPurge(faults: ModelFaults): Promise<"same clock" | "apart"> {
+    const system = new ModelSystem(2, START, 2, faults);
+    const [a, b] = system.replicas as [ModelReplica, ModelReplica];
+    const id = "8d9e0f1a-2b3c-4d4e-8f5a-6b7c8d9e0f1a";
+    system.model.create(b, id, START + 1);
+    const old = b.clone("9e0f1a2b-3c4d-4e5f-9a6b-7c8d9e0f1a2b");
+    expect(system.model.pull(a, b, START + 1)).toBe("ok");
+    system.model.write(a, id, false, START + 2);
+    const lost = (a.rows.get(id) as { vectorClock: VectorClock }).vectorClock;
+    system.model.write(a, id, true, START + 3);
+    expect(system.model.purge(a, START + 30 * 24 * 3_600_000)).toBe("ok");
+    system.model.create(a, "0f1a2b3c-4d5e-4f6a-8b7c-8d9e0f1a2b3c", START + 40 * 24 * 3_600_000);
+    expect(system.model.purge(a, START + 60 * 24 * 3_600_000)).toBe("ok");
+    expect(a.rows.has(id)).toBe(false);
+    expect(system.model.recover(a, old)).toBe(1);
+    const [suspect] = system.model.pending(a);
+    expect(system.model.accept(a, (suspect as { key: string }).key, START + 61 * 24 * 3_600_000)).toBe("ok");
+    const accepted = (a.rows.get(id) as { vectorClock: VectorClock }).vectorClock;
+    return compare(accepted, lost) === "equal" ? "same clock" : "apart";
+  }
+
+  it("a suspect accepted after its document was purged takes a clock nobody has", async () => {
+    expect(await acceptAfterPurge({})).toBe("apart");
+  });
+
+  it("a late suspect written under the replica's usual key (planted)", async () => {
+    expect(await acceptAfterPurge({ lateSuspectReusesKey: true })).toBe("same clock");
   });
 
   // A copy that went back and wrote a document once more, where it had

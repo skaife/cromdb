@@ -11,6 +11,7 @@ export {
   type ReplicaInfo,
   type SyncState,
 } from "./database.js";
+export type { Bookmark } from "./bookmark.js";
 export type { Document, DocumentAccess, WriteResult } from "./document.js";
 export type { Conflict, ConflictVersion } from "./conflict-object.js";
 export type { DocumentSet } from "./document-set.js";

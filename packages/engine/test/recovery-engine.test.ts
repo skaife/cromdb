@@ -18,6 +18,7 @@ import {
   rescue,
   resurrections,
   runProgram,
+  suspectClockOf,
   suspectKeys,
   type Command,
   type Flags,
@@ -125,7 +126,17 @@ class SideBySide implements RecoverySystem {
   }
 
   async decide(r: number, pick: number, accept: boolean, now: number): Promise<{ outcome: Outcome; id?: string; key?: string }> {
-    return this.#same(`decide at ${r}`, await this.engine.decide(r, pick, accept, now), await this.model.decide(r, pick, accept, now));
+    const engine = await this.engine.decide(r, pick, accept, now);
+    // A late suspect gets a random writer key: the model takes the engine's.
+    const numbers = this.model.model.nextWriterNumbers;
+    numbers.length = 0;
+    if (accept && engine.outcome === "ok" && engine.id !== undefined) {
+      const prefix = `${this.engine.instanceIds[r]}/`;
+      const before = suspectClockOf(engine.key ?? "");
+      const clock = (this.engine.adapters[r] as TestAdapter).getDocument(engine.id)?.vectorClock ?? {};
+      numbers.push(...Object.keys(clock).filter((key) => key.startsWith(prefix) && !Object.hasOwn(before, key)).map((key) => Number(key.slice(prefix.length))));
+    }
+    return this.#same(`decide at ${r}`, engine, await this.model.decide(r, pick, accept, now));
   }
 
   async recoverAgain(r: number, now: number): Promise<number | "skipped"> {

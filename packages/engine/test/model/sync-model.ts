@@ -15,7 +15,8 @@
 // document), so the numbers differ between the two; every decision compares
 // positions in the same replica's log, so the decisions are the same.
 
-import { arrange, conflictRowId, latestCount, writerClock, writerKeyIndex } from "../../src/conflict.js";
+import { arrange, conflictRowId, freshWriterClock, latestCount, writerClock, writerKeyIndex } from "../../src/conflict.js";
+import { newWriterNumber } from "../../src/ids.js";
 import { DEFAULT_POLICY, policyNamed } from "../../src/conflict-policy.js";
 import type { DocumentEnvelope } from "../../src/envelope.js";
 import { rulesFor } from "../../src/principals.js";
@@ -57,6 +58,8 @@ export interface ModelFaults {
   recoverTrustsClock?: boolean;
   /** An accepted suspect's clock is its own, bumped, not merged with the versions here. */
   acceptWithoutMerge?: boolean;
+  /** A suspect accepted for a document that isn't here any more is written under the replica's usual key, whose counts it no longer knows. */
+  lateSuspectReusesKey?: boolean;
   /** A retirement can be undone by a concurrent registration that says active. */
   activeWins?: boolean;
   /** Adopting a backup keeps the backed-up replica's instance ID. */
@@ -205,6 +208,8 @@ export function writeTag(instanceId: string, now: number): { w: string } {
 
 export class Model {
   readonly replicas: ModelReplica[] = [];
+  /** Numbers to use for late suspects' writer keys, as the engine chose them; random if none. */
+  readonly nextWriterNumbers: number[] = [];
 
   constructor(
     readonly principal: string,
@@ -885,7 +890,10 @@ export class Model {
           id: primaryId,
           parentId: stored?.parentId ?? version.parentId,
           kind: "document",
-          vectorClock: writerClock(replica.id, base, clocks),
+          vectorClock:
+            here.length === 0 && !this.faults.lateSuspectReusesKey
+              ? freshWriterClock(replica.id, base, this.nextWriterNumbers.shift() ?? newWriterNumber())
+              : writerClock(replica.id, base, clocks),
           deleted: version.deleted,
           ...(version.deleted ? { deletedAt: at } : {}),
           createdAt: stored?.createdAt ?? version.createdAt,

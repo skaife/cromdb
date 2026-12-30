@@ -6,6 +6,11 @@ export function newId(): string {
   return randomUUID();
 }
 
+/** A random whole number from 1 to 2^48, for a writer key no replica has seen (see freshWriterClock). */
+export function newWriterNumber(): number {
+  return parseInt(newId().replaceAll("-", "").slice(0, 12), 16) + 1;
+}
+
 /** RFC 4122 version 5 (name-based, SHA-1) UUID. */
 export function derivedId(namespace: string, name: string): string {
   if (typeof namespace !== "string" || !UUID_PATTERN.test(namespace)) {

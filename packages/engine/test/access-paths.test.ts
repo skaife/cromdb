@@ -223,6 +223,7 @@ const CALLS: Record<string, Calls> = {
     return true;
   },
   "Database.raiseLevel": (w) => w.db.raiseLevel(),
+  "Database.bookmark": (w) => w.db.bookmark(),
   "Database.syncState": (w) => w.db.syncState(),
   "Database.retireReplica": async (w) => {
     await w.db.retireReplica(w.b.instanceId);
@@ -292,6 +293,7 @@ const TABLE: Record<string, readonly string[]> = {
   "Database.getSettings":               ["+",     "+",     "+",     "+",     "+",     "+",     "x",     "x",     "x"],
   "Database.saveSettings":              ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
   "Database.raiseLevel":                ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
+  "Database.bookmark":                  ["+",     "+",     "+",     "+",     "+",     "+",     "x",     "x",     "x"],
   "Database.syncState":                 ["+",     "+",     "+",     "+",     "+",     "+",     "x",     "x",     "x"],
   "Database.retireReplica":             ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
   "Database.backup":                    ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
