@@ -700,7 +700,7 @@ describe("what the new routes refuse", () => {
     const big = await a.browser().request("/api/v0/peer/join", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ x: "x".repeat(2 * 1024 * 1024) }) });
     expect(big.status).toBe(400);
     // A 33 MB body for each peer route takes a while.
-  }, 30_000);
+  }, 60_000);
 
   it("answer the peer routes with a token only, and the rest with a body that fits", async () => {
     const { a, b } = await pair();

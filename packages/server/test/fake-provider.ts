@@ -290,6 +290,10 @@ export async function fakeProvider(realms: readonly FakeRealmOptions[], provider
   }
 
   const server: Server = createServer((req, res) => {
+    // One request per connection. The tests block this process for seconds on a
+    // slow disk; a connection kept open passes its keep-alive time meanwhile,
+    // and the next fetch on it fails with ECONNRESET.
+    res.setHeader("connection", "close");
     const url = new URL(req.url ?? "/", origin);
     requests.push(`${req.method} ${url.pathname}`);
     const match = /^\/realms\/([^/]+)(\/.*)$/.exec(url.pathname);

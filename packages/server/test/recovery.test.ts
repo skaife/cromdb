@@ -12,7 +12,7 @@ import { expectExit, runMain, tempDir } from "./helpers.js";
 
 // Every test here makes backups or recovers from a copy: about 3 s each on
 // a Windows runner, past the default 5 s now and then.
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 60_000 });
 
 const SERVER = { id: "cromdb-server" };
 
@@ -348,8 +348,8 @@ describe("the backups of a copy that takes no changes", () => {
     const last = await backUp(admin);
     expect(await setNames(admin)).toEqual([last, after[2]]);
     expect((await admin.api("GET", "/api/v0/server/status")).body.backups.skippedDatabases).toEqual([]);
-    // A restart and six backups: 5.8 s on a Windows runner.
-  }, 30_000);
+    // A restart and six backups: 5.8 s on a Windows runner, 48 s on one with a slow disk.
+  }, 120_000);
 
   it("are counted as none kept when no set holds it", async () => {
     const { admin, databaseId, set } = await withNotes();
@@ -393,7 +393,7 @@ describe("the backups of a database the server couldn't open", () => {
     const back = await backUp(admin);
     expect(await setNames(admin)).toEqual([back, after[2]]);
     expect((await admin.api("GET", "/api/v0/server/backups")).body.skippedDatabases).toEqual([]);
-  }, 30_000);
+  }, 120_000);
 });
 
 describe("what every route here refuses", () => {

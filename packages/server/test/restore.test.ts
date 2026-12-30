@@ -15,7 +15,7 @@ import { expectExit, runMain, tempDir } from "./helpers.js";
 
 // Every test here makes backups or restarts a server: 3 to 5 s each on a
 // Windows runner, past the default 5 s now and then.
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 60_000 });
 
 const DAY_MS = 86_400_000;
 

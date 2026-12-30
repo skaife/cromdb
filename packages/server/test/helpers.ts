@@ -84,6 +84,10 @@ export interface FakeIssuer {
 export async function fakeIssuer(realm = "cromdb"): Promise<FakeIssuer> {
   let fake: FakeIssuer;
   const server: Server = createServer((req, res) => {
+    // One request per connection. The tests block this process for seconds on a
+    // slow disk; a connection kept open passes its keep-alive time meanwhile,
+    // and the next fetch on it fails with ECONNRESET.
+    res.setHeader("connection", "close");
     const path = new URL(req.url ?? "/", "http://x").pathname;
     const body = path === `/realms/${realm}/.well-known/openid-configuration` ? fake.discovery : path === `/realms/${realm}/certs` ? fake.jwks : undefined;
     if (body === undefined) {

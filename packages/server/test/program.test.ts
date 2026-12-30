@@ -61,7 +61,7 @@ describe("the cromdb-server program", () => {
       expect(code).toBe(0);
       expect(output).toContain("SIGTERM: stopping");
     }
-  }, 30_000);
+  }, 60_000);
 
   it("locks its data directory while it runs, and frees it however it stops", async () => {
     const data = dir.join("data");
@@ -88,7 +88,7 @@ describe("the cromdb-server program", () => {
     const free = spawnSync(process.execPath, [program, "config", "list", "--data", data], { encoding: "utf8" });
     expect(free.stderr).toBe("");
     expect(free.status).toBe(0);
-  }, 30_000);
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------------------
