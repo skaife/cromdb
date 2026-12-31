@@ -388,7 +388,7 @@ A person decides each one. `suspect.accept({ ifVersion: suspect.current })` writ
 
 ### Conflicts
 
-Each document carries a vector clock, so replicas can tell an edit that follows another from two edits made independently. Independent edits are never silently merged or dropped. The one exception is an old file put back without being noticed: see [Known issues](#known-issues). Every replica picks the same version as the primary, the one `get` and `find` return, and keeps the others as conflict versions.
+Each document carries a vector clock, so replicas can tell an edit that follows another from two edits made independently. Independent edits are never silently merged or dropped. The one exception is a replica's file that was put back, or used twice, without being noticed: see [Known issues](#known-issues). Every replica picks the same version as the primary, the one `get` and `find` return, and keeps the others as conflict versions.
 
 A person or the app resolves the conflict: `conflict()` lists the versions, and `resolveWith`, `resolveWithContent` or `resolveByDeleting` writes one version that replaces them. `find({ inConflict: true })` lists documents waiting for a decision. Saving a document that is still in conflict works, and its result has `editedThroughConflict: true`, so the app can prompt the user to resolve it. A resolve call reports the same way: it is true when versions the user can't read are left in conflict.
 
