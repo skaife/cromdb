@@ -116,7 +116,7 @@ test("a database the server can't check takes no changes until a sync, and a sta
   await expect(second.getByText("This copy is stale.")).toBeVisible();
   await second.getByRole("button", { name: "Get a new copy from dev-server…" }).click();
   const dialog = second.getByRole("alertdialog", { name: "Get a new copy from dev-server?" });
-  await expect(dialog).toContainText("dev-server retires this server's copy and gives it a new one, made from its own.");
+  await expect(dialog).toContainText("If this copy can join dev-server again, it does, and keeps all it holds.");
   await checkScreen(second, info, "database-stale-new-copy", watched);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await second.context().close();
@@ -132,8 +132,14 @@ test("an old file put back shows on the database's page and on Server status, wi
   const id = await openShared(second);
   await expect(second.getByText("An old file of this database was put back.")).toBeVisible();
   await expect(second.getByRole("link", { name: "New document" })).toBeVisible();
-  await expect(second.getByRole("button", { name: "Get a new copy from dev-server…" })).toBeVisible();
+  await expect(second.getByRole("button", { name: "Bring it up to date" })).toBeVisible();
   await checkScreen(second, info, "database-old-file", watched);
+
+  change = (database) => ({ ...database, oldFile: old, newCopy: { from: "x", fromName: "dev-server", requestedAt: "2026-12-30T14:20:00.000Z" } });
+  await second.reload();
+  await expect(second.getByText("The old file of this database is being brought up to date.")).toBeVisible();
+  await expect(second.getByRole("button", { name: "Bring it up to date" })).toHaveCount(0);
+  await checkScreen(second, info, "database-old-file-waiting", watched);
 
   change = (database) => ({ ...database, oldFile: { ...old, newCopyAt: "2026-12-30T14:20:00.000Z", replaced: "x" } });
   await second.reload();
@@ -142,7 +148,7 @@ test("an old file put back shows on the database's page and on Server status, wi
 
   change = (database) => ({ ...database, oldFile: old, otherHolders: [] });
   await second.reload();
-  await expect(second.getByText("Everything works.")).toBeVisible();
+  await expect(second.getByText(/^Everything works\. If there is a backup/)).toBeVisible();
   await expect(second.getByRole("button", { name: "Done with the old file" })).toBeVisible();
   await checkScreen(second, info, "database-old-file-alone", watched);
 
@@ -167,6 +173,32 @@ test("an old file put back shows on the database's page and on Server status, wi
   await second.context().close();
 });
 
+test("what a sync can't settle is told: two versions of a document, and other access lists", async ({ browser }, info) => {
+  const second = await secondPage(browser);
+  const watched = await watch(second);
+  await logInSecond(second);
+  await rewrite(second, /^\/api\/v0\/databases\/[^/]+\/backups$/, (backups) => ({ ...backups, suspects: 1, sameClock: 1 }));
+  let why = "joined";
+  await second.route(
+    (url) => /\/access-differences$/.test(url.pathname),
+    async (route) => {
+      const acl = (await (await second.request.get(route.request().url().replace("access-differences", "acl"))).json()) as Record<string, string[]>;
+      const { admins, creators, writers, noAccess } = acl;
+      await route.fulfill({ json: { differences: [{ why, from: "x", fromName: "dev-server", at: "2026-12-30T14:20:00.000Z", lists: { admins, creators, writers, noAccess, readers: ["*"] } }] } });
+    },
+  );
+  await openShared(second);
+  await expect(second.getByText("One document has two versions that a sync can't choose between.")).toBeVisible();
+  await expect(second.getByText("The old file put back here had other access lists.")).toBeVisible();
+  await expect(second.getByText(/^Reader: only in the old file, everyone who logs in/)).toBeVisible();
+  await checkScreen(second, info, "database-differences", watched);
+  why = "synced";
+  await second.reload();
+  await expect(second.getByText(/^dev-server has other access lists than this server/)).toBeVisible();
+  await checkScreen(second, info, "database-access-synced", watched);
+  await second.context().close();
+});
+
 test("When a server is lost shows the databases at risk, the copies here, and what losing each server would mean", async ({ browser }, info) => {
   const second = await secondPage(browser);
   const watched = await watch(second);
@@ -182,7 +214,7 @@ test("When a server is lost shows the databases at risk, the copies here, and wh
 
   await here.getByRole("button", { name: `Get a new copy: ${SHARED}` }).click();
   const dialog = second.getByRole("alertdialog", { name: `Get a new copy of "${SHARED}"?` });
-  await expect(dialog).toContainText("dev-server retires this server's copy and gives it a new one, made from its own.");
+  await expect(dialog).toContainText("If this server's copy can join dev-server again, it does, and keeps all it holds.");
   await checkScreen(second, info, "servers-lost-new-copy", watched);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await second.context().close();

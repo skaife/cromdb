@@ -551,11 +551,21 @@ export function onlyOn(old: readonly DocumentEnvelope[], fresh: readonly Documen
         return order === "before" || (order === "equal" && says(mine) === says(row));
       };
       if (!(here.get(id) ?? []).some(has)) {
-        keys.push(`${id}|${canonicalString(row.vectorClock)}`);
+        const key = `${id}|${canonicalString(row.vectorClock)}`;
+        const nth = keys.filter((one) => one === key || one.startsWith(`${key}|`)).length + 1;
+        keys.push(nth === 1 ? key : `${key}|${nth}`);
       }
     }
   }
   return keys.sort();
+}
+
+/** An old copy's rows, with the versions still waiting there for a decision that no row says already. */
+export function withWaiting(rows: readonly DocumentEnvelope[], waiting: readonly DocumentEnvelope[]): DocumentEnvelope[] {
+  const extra = waiting.filter(
+    (version) => !rows.some((row) => row.kind === "document" && (row.conflictOf ?? row.id) === version.id && compare(row.vectorClock, version.vectorClock) === "equal" && says(row) === says(version)),
+  );
+  return [...rows, ...extra];
 }
 
 /** The keys of the suspects a replica holds other than known ones, from RecoverySystem.suspects lines. */

@@ -13,6 +13,7 @@ import {
   divergence,
   heal,
   onlyOn,
+  withWaiting,
   recoveryProgramArbitrary,
   recoveryRuns,
   rescue,
@@ -211,7 +212,7 @@ class CheckedEngine extends EngineSystem {
 
   override async reinstance(r: number, x: number, now: number): Promise<Outcome> {
     const old = this.adapters[r] as TestAdapter;
-    const oldRows = old.allDocuments();
+    const oldRows = withWaiting(old.allDocuments(), old.inner.suspects("pending", undefined, Number.MAX_SAFE_INTEGER).flatMap(({ version }) => (version === null ? [] : [version])));
     const outcome = await super.reinstance(r, x, now);
     if (outcome !== "skipped") {
       // recover ran right after the pull; nothing has changed on the new

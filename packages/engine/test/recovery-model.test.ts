@@ -62,6 +62,7 @@ describe("planted faults in the recovery model", () => {
 
   it.each([
     ["recover leaving out absent documents", { recoverSkipsAbsent: true }],
+    ["recover leaving behind what still waited on the old copy", { recoverSkipsWaiting: true }],
     ["recover taking known versions", { recoverTakesKnown: true }],
   ] as const)("%s", async (_name, faults) => {
     expect(await caught(faults)).toBe(true);

@@ -392,8 +392,9 @@ describe("identities", () => {
           if ((key === "updatedBy" || key === "createdBy") && typeof inner === "string") {
             seen.add(inner);
           }
-          // Sync batches carry system documents, which the services do write.
-          if (key !== "documents") {
+          // Sync batches carry system documents, which the services do write,
+          // and a hello its sender's registration.
+          if (key !== "documents" && key !== "registration") {
             walk(inner);
           }
         }

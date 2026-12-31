@@ -15,6 +15,7 @@ import { DocumentsScreen } from "../documents/DocumentsScreen.tsx";
 import { ReplicasScreen } from "../replicas/ReplicasScreen.tsx";
 import { DatabaseSettingsScreen } from "../settings/DatabaseSettingsScreen.tsx";
 import { HomeBanner } from "./home.tsx";
+import { AccessDifferencesBanner, ClashBanner } from "./differences.tsx";
 import { OldFileBanner } from "./old-file.tsx";
 import { readOnlyReason, ReadOnlyContext, StateBanner } from "./read-only.tsx";
 import { SyncBanner, syncPendingReason } from "./sync.tsx";
@@ -29,7 +30,7 @@ export function DatabasePage() {
   const databaseId = useParams()["databaseId"] ?? "";
   const [state, setState] = useState<State>({ kind: "loading" });
   const [reloads, setReloads] = useState(0);
-  const [suspects, setSuspects] = useState<{ count: number; capped: boolean } | undefined>(undefined);
+  const [suspects, setSuspects] = useState<{ count: number; capped: boolean; sameClock: number } | undefined>(undefined);
   const admin = state.kind === "loaded" && state.database.access.admin;
 
   useEffect(() => {
@@ -50,7 +51,7 @@ export function DatabasePage() {
   // The Backups tab's count of suspects waiting, for the database's admins.
   const countSuspects = useCallback(() => {
     api("getDatabaseBackups", { params: { databaseId } }).then(
-      ({ data }) => setSuspects({ count: data.suspects, capped: data.suspectsCapped }),
+      ({ data }) => setSuspects({ count: data.suspects, capped: data.suspectsCapped, sameClock: data.sameClock }),
       () => setSuspects(undefined),
     );
   }, [databaseId]);
@@ -74,6 +75,8 @@ export function DatabasePage() {
       <StateBanner database={database} onAdopted={() => setReloads(reloads + 1)} />
       <OldFileBanner database={database} onChanged={() => setReloads(reloads + 1)} />
       <SyncBanner database={database} onChanged={() => setReloads(reloads + 1)} />
+      {database.access.admin ? <ClashBanner databaseId={database.databaseId} count={suspects?.sameClock ?? 0} /> : null}
+      {database.access.admin ? <AccessDifferencesBanner key={`${database.databaseId} ${reloads}`} database={database} onChanged={() => setReloads(reloads + 1)} /> : null}
       <HomeBanner database={database} onChanged={() => setReloads(reloads + 1)} />
       <nav aria-label="Database" className="tabs">
         <NavLink to={`${base}/documents`} className={tab}>
@@ -105,10 +108,10 @@ export function DatabasePage() {
       <ReadOnlyContext.Provider value={readOnlyReason(database.state) ?? syncPendingReason(database)}>
       <Routes>
         <Route index element={<Navigate to={`${base}/documents`} replace />} />
-        <Route path="documents/*" element={<DocumentsScreen database={database} />} />
+        <Route path="documents/*" element={<DocumentsScreen database={database} changes={reloads} />} />
         <Route
           path="access"
-          element={database.access.admin ? <AccessScreen database={database} /> : <p className="muted">Only the database&apos;s admins can see who has access to it.</p>}
+          element={database.access.admin ? <AccessScreen database={database} onSaved={() => setReloads(reloads + 1)} /> : <p className="muted">Only the database&apos;s admins can see who has access to it.</p>}
         />
         <Route path="replicas" element={<ReplicasScreen database={database} onChanged={() => setReloads(reloads + 1)} />} />
         <Route

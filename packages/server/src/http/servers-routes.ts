@@ -423,7 +423,7 @@ export const SERVERS_ROUTES: readonly Route[] = [
     path: "/api/v0/server/databases/{catalogId}/new-copy",
     operationId: "getNewCopy",
     summary:
-      "Gets a new copy of a database this server holds from another server that holds it, in place of this server's copy: for a copy that is stale, went back, or was restored from a backup. The other server retires this server's copy; the old file is kept aside for 30 days, to recover from. Over a link this server runs it is done at once; when the other server runs the link, in that server's next round.",
+      "Puts this server's copy of a database right with a ticket from another server that holds it: for a copy that is stale, went back, or is from an old file. The copy joins the others with all it holds: its changes go out, and what it missed comes in. One that can't (it was away longer than deletions are kept, or was written to after it went back before anyone noticed, or is a backup) is replaced with an empty copy that fills with what the others hold, and its file is kept aside for 30 days, to recover from (replaced). Over a link this server runs it is done at once; when only other servers run links to this one, in the next round of one of them.",
     tag: "administration",
     auth: "serverAdmin",
     pathParams: catalogId,

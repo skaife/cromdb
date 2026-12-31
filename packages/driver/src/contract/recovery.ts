@@ -184,6 +184,126 @@ export const BACKUP_CHECKS: readonly ContractCheck[] = [
     },
   },
   {
+    capabilities: ["join", "bookmark", "backup", "documents", "sync", "acl", "replicas", "tickets", "purge"],
+    name: "database.join gives an old file the ticket's identity, keeps what it holds, and syncs both ways",
+    async run(ctx) {
+      const path = ctx.filePath();
+      const old = ctx.filePath();
+      if (path === undefined || old === undefined) {
+        return;
+      }
+      const a = replica(await ctx.create(ALICE));
+      const made = await ctx.call("database.createFromTicket", { storage: file(path), principal: ALICE, ticket: (await ctx.call("replicas.register", a.alice)).ticket });
+      const b = replica(made);
+      const { document: shared } = await ctx.call("documents.create", { ...a.alice, content: { n: 1 } });
+      await pull(ctx, a, b);
+      await pull(ctx, b, a);
+      await ctx.call("database.close", { handle: b.handle });
+      copyFileSync(path, old);
+      const again = await ctx.call("database.open", { storage: file(path) });
+      await ctx.call("documents.create", { handle: again.handle, principal: ALICE, content: { n: 2 } });
+      await pull(ctx, { ...b, handle: again.handle, alice: { handle: again.handle, principal: ALICE } }, a);
+      const { bookmark } = await ctx.call("sync.bookmark", { handle: again.handle, principal: ALICE });
+      await ctx.call("database.close", { handle: again.handle });
+
+      // The old file goes on by itself: a new document, one edited, and lists of its own.
+      const alone = await ctx.call("database.adopt", { storage: file(old), principal: ALICE, bookmark });
+      const on = { handle: alone.handle, principal: ALICE };
+      const { document: mine } = await ctx.call("documents.create", { ...on, content: { n: 3 } });
+      await ctx.call("documents.save", { ...on, id: shared.id, ifVersion: shared.version, content: { n: 4 } });
+      const { acl } = await ctx.call("acl.get", on);
+      const { admins, creators, writers, noAccess } = acl;
+      await ctx.call("acl.save", { ...on, ifVersion: acl.version, admins, creators, writers, readers: ["bob"], noAccess });
+      const { ticket } = await ctx.call("replicas.register", a.alice);
+      const { hello: peer } = await ctx.call("sync.hello", a.alice);
+      await ctx.fails("ALREADY_OPEN", "database.join", { storage: file(old), principal: ALICE, ticket, peer });
+      await ctx.call("database.close", { handle: alone.handle });
+      await ctx.fails("ACCESS_DENIED", "database.join", { storage: file(old), principal: BOB, ticket, peer });
+
+      const joined = await ctx.call("database.join", { storage: file(old), principal: ALICE, ticket, peer });
+      assertEqual([joined.databaseId, joined.instanceId], [a.databaseId, (ticket as { instanceId?: unknown }).instanceId], "the joined storage's database and instance ID");
+      const now = replica(joined);
+      assertEqual((await ctx.call("documents.get", { ...now.alice, id: mine.id })).document?.content, { n: 3 }, "a document only the old file had, after joining");
+      await pull(ctx, now, a);
+      await pull(ctx, a, now);
+      for (const on of [a, now]) {
+        assertEqual((await ctx.call("documents.find", { ...on.alice, limit: 10 })).documents.map((one) => one.content["n"]).sort(), [2, 3, 4], "the documents after both synced");
+        assertEqual((await ctx.call("suspects.list", { ...on.alice, limit: 10 })).suspects.length, 0, "suspects after joining");
+      }
+      const statuses = Object.fromEntries((await ctx.call("replicas.list", a.alice)).replicas.map((one) => [one.instanceId, one.status]));
+      assertEqual([statuses[made.instanceId], statuses[joined.instanceId]], ["retired", "active"], "the old identity and the new one, at the replica that gave the ticket");
+
+      const { differences } = await ctx.call("acl.differences", now.alice);
+      assertEqual(differences.map((one) => [one.why, one.lists.readers]), [["joined", ["bob"]]], "the old file's access lists");
+      assertEqual((await ctx.call("acl.get", now.alice)).acl.readers, (await ctx.call("acl.get", a.alice)).acl.readers, "the readers in force after joining");
+      await ctx.fails("ACCESS_DENIED", "acl.differences", { ...now.alice, principal: BOB });
+      await ctx.call("acl.dismissDifferences", now.alice);
+      assertEqual((await ctx.call("acl.differences", now.alice)).differences, [], "the differences once dismissed");
+      await ctx.call("database.close", { handle: joined.handle });
+      assertEqual((await ctx.call("database.open", { storage: file(old) })).instanceId, joined.instanceId, "the joined storage's instance ID, opened again");
+    },
+  },
+  {
+    capabilities: ["join", "documents", "sync", "tickets", "backup"],
+    name: "sync.introduce lets in a replica a ticket made, and not one that made its own identity",
+    async run(ctx) {
+      const a = replica(await ctx.create(ALICE));
+      const make = async (from: Replica) => replica(await ctx.call("database.createFromTicket", { storage: ctx.storage(), principal: ALICE, ticket: (await ctx.call("replicas.register", from.alice)).ticket }));
+      const b = await make(a);
+      await pull(ctx, a, b);
+      const c = await make(b);
+      const { document } = await ctx.call("documents.create", { ...c.alice, content: { n: 1 } });
+      const { hello } = await ctx.call("sync.hello", c.alice);
+      await ctx.fails("SYNC_MISMATCH", "sync.checkPeer", { ...a.alice, hello });
+      // a knows b, which wrote c's registration.
+      assertEqual(await ctx.call("sync.introduce", { ...a.alice, hello }), { introduced: true }, "a replica another one's ticket made");
+      assertEqual(await ctx.call("sync.introduce", { ...a.alice, hello }), { introduced: false }, "one known already");
+      await pull(ctx, c, a);
+      assertEqual((await ctx.call("documents.get", { ...a.alice, id: document.id })).document?.content, { n: 1 }, "a document from the replica introduced");
+
+      const path = ctx.filePath();
+      if (path === undefined) {
+        return;
+      }
+      await ctx.call("database.backup", { ...b.alice, target: file(path) });
+      const own = replica(await ctx.call("database.adopt", { storage: file(path), principal: ALICE }));
+      const { hello: adopted } = await ctx.call("sync.hello", own.alice);
+      assertEqual(await ctx.call("sync.introduce", { ...a.alice, hello: adopted }), { introduced: false }, "a backup made live, which gave itself its identity");
+      await ctx.fails("SYNC_MISMATCH", "sync.checkPeer", { ...a.alice, hello: adopted });
+      await ctx.fails("ACCESS_DENIED", "sync.introduce", { ...a.alice, principal: BOB, hello });
+    },
+  },
+  {
+    capabilities: ["join", "documents", "tickets"],
+    name: "database.join refuses a used ticket, another database and missing storage, and leaves the storage as it was",
+    async run(ctx) {
+      const path = ctx.filePath();
+      const other = ctx.filePath();
+      const missing = ctx.filePath();
+      if (path === undefined || other === undefined || missing === undefined) {
+        return;
+      }
+      const a = replica(await ctx.create(ALICE));
+      const { ticket: first } = await ctx.call("replicas.register", a.alice);
+      const b = replica(await ctx.call("database.createFromTicket", { storage: file(path), principal: ALICE, ticket: first }));
+      await ctx.call("documents.create", { ...b.alice, content: { n: 1 } });
+      await ctx.call("database.close", { handle: b.handle });
+      await ctx.fails("SYNC_MISMATCH", "database.join", { storage: file(path), principal: ALICE, ticket: first });
+      const reopened = await ctx.call("database.open", { storage: file(path) });
+      assertEqual(reopened.instanceId, b.instanceId, "a storage database.join refused, opened again");
+      assertEqual((await ctx.call("documents.find", { handle: reopened.handle, principal: ALICE, limit: 10 })).documents.length, 1, "its documents");
+
+      const { ticket } = await ctx.call("replicas.register", a.alice);
+      const foreign = await ctx.call("database.create", { storage: file(other), principal: ALICE });
+      await ctx.call("database.close", { handle: foreign.handle });
+      await ctx.fails("SYNC_MISMATCH", "database.join", { storage: file(other), principal: ALICE, ticket });
+      await ctx.fails("NO_DATABASE", "database.join", { storage: file(missing), principal: ALICE, ticket });
+      assert(!existsSync(missing), "database.join made a file");
+      // Refused each time, the ticket is still good.
+      await ctx.call("database.createFromTicket", { storage: ctx.storage(), principal: ALICE, ticket });
+    },
+  },
+  {
     capabilities: ["backup", "acl", "documents"],
     name: "database.adopt refuses what isn't a backup, and non-admins, writing nothing",
     async run(ctx) {

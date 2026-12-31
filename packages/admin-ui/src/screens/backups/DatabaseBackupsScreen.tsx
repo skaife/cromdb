@@ -242,8 +242,8 @@ export function DatabaseBackupsScreen({ database, onChanged }: { database: Schem
       ) : (
         <>
           <p className="muted small">
-            Each is a version only an old copy had, beside the document as it is here now. Accepting writes it as a new version, which replicates; discarding drops it, and
-            recovering again won&apos;t offer it. Suspects stay on this server&apos;s copy only.
+            Each is a version only another copy had, beside the document as it is here now. Accepting writes it as a new version, which replicates; discarding drops it, and
+            recovering again won&apos;t offer it.
           </p>
           {list.map((suspect) => (
             <SuspectCard key={suspect.key} databaseId={databaseId} suspect={suspect} onDecided={() => decided(suspect.key)} onStale={() => void loadSuspects()} />

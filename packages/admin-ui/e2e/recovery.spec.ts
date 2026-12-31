@@ -122,6 +122,20 @@ test("a change made on a copy that went back is a suspect, shown beside the vers
   await expect(where.getByRole("cell")).toHaveText(["lent to Bob", "in the garage"]);
   await expect(where.getByText("differs")).toBeVisible();
   await checkScreen(page, info, "database-backups-put-back", watched);
+
+  // The same two as a sync would bring them, which this server alone can't: the reply is written here.
+  await page.route(
+    (url) => /\/suspects$/.test(url.pathname),
+    async (route) => {
+      const response = await route.fetch();
+      const { suspects, next } = (await response.json()) as { suspects: Record<string, unknown>[]; next: null };
+      await route.fulfill({ response, json: { suspects: suspects.map((suspect) => ({ ...suspect, sameClock: true, fromName: "office-2" })), next } });
+    },
+  );
+  await page.reload();
+  await expect(cards.getByText("Two versions")).toBeVisible();
+  await expect(cards.getByRole("button", { name: "Keep the one here" })).toBeVisible();
+  await checkScreen(page, info, "database-two-versions", watched);
 });
 
 test("a retired copy has a banner on every tab, and nothing there changes it", async ({ page }, info) => {

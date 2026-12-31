@@ -80,7 +80,9 @@ export function LostServerPage() {
       setMessage({
         kind: "notice",
         text:
-          data.delivery === "now"
+          data.joined
+            ? `"${copy.entry.name}" here has joined ${data.fromName} again with all it holds. Nothing is left to do.`
+            : data.delivery === "now"
             ? `A new copy of "${copy.entry.name}" from ${data.fromName} is in place. The old file is kept for 30 days: recover from it on the Backups tab to bring forward what only it had.`
             : `A new copy of "${copy.entry.name}" was asked of ${data.fromName}: it comes in that server's next sync with this one.`,
       });
@@ -260,10 +262,10 @@ export function LostServerPage() {
           onCancel={() => setAsking(undefined)}
         >
           <p>
-            {asking.others.length === 1 ? (asking.others[0]?.name ?? "Another server") : "Another server that holds it"} retires this server&apos;s copy and gives it a new one, made
-            from its own. Changes only this copy has stay in its file, which is kept aside for 30 days.
+            If this server&apos;s copy can join {asking.others.length === 1 ? (asking.others[0]?.name ?? "the other server") : "the others"} again, it does, and keeps all it holds.
+            If it can&apos;t, a new copy takes its place, and its file is kept aside for 30 days.
           </p>
-          <p>Do this when this server&apos;s copy went back or is stale. Then recover from that file on the Backups tab, to accept or discard what only it had.</p>
+          <p>Do this when this server&apos;s copy went back or is stale. If a new copy took its place, recover from that file on the Backups tab, to accept or discard what only it had.</p>
         </ConfirmDialog>
       ) : null}
     </section>

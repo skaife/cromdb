@@ -19,7 +19,7 @@ import { useReadOnly } from "../database/read-only.tsx";
 type Loaded = { readonly kind: "loaded"; readonly acl: Schemas["Acl"]; readonly version: string };
 type State = { readonly kind: "loading" } | { readonly kind: "failed"; readonly message: string; readonly denied: boolean } | Loaded;
 
-export function AccessScreen({ database }: { database: Schemas["Database"] }) {
+export function AccessScreen({ database, onSaved }: { database: Schemas["Database"]; onSaved: () => void }) {
   usePageTitle(`${database.name}: Access`);
   const me = useMe();
   const readOnly = useReadOnly();
@@ -91,6 +91,7 @@ export function AccessScreen({ database }: { database: Schemas["Database"] }) {
       setState({ kind: "loaded", acl: data, version: version ?? data.version });
       setRows(gridRows(listsOf(data), me.personId));
       setNotice("Saved. Every replica gets the new access when it syncs.");
+      onSaved();
     } catch (error) {
       if (error instanceof ApiError && error.code === "STALE_VERSION") setStale(true);
       else setProblem(errorMessage(error));

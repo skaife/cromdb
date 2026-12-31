@@ -357,6 +357,17 @@ export interface Schemas {
     })[];
     suspects: number;
     suspectsCapped: boolean;
+    sameClock: number;
+  };
+  AccessDifference: {
+    why: "joined" | "synced";
+    from: string;
+    fromName?: string;
+    at: string;
+    lists: Schemas["AclLists"];
+  };
+  AccessDifferences: {
+    differences: Schemas["AccessDifference"][];
   };
   RecoverRequest: {
     set: string;
@@ -373,10 +384,12 @@ export interface Schemas {
     documentId: string;
     reason: "absent" | "concurrent" | "deleted";
     from: string;
+    fromName?: string;
     recoveredAt: string;
     document: Schemas["Document"];
     current: string | null;
     currentDocument?: Schemas["Document"];
+    sameClock: boolean;
   };
   SuspectPage: {
     suspects: Schemas["Suspect"][];
@@ -806,13 +819,20 @@ export interface Schemas {
       [key: string]: unknown;
     };
     replaces?: string;
+    hello?: {
+      [key: string]: unknown;
+    };
   };
   TicketRequest: {
     databaseId: string;
     replaces?: string;
+    anyway?: boolean;
   };
   TicketAnswer: {
     ticket: {
+      [key: string]: unknown;
+    };
+    hello?: {
       [key: string]: unknown;
     };
   };
@@ -826,6 +846,7 @@ export interface Schemas {
     wanted: ({
       databaseId: string;
       replaces: string;
+      hello: boolean;
     })[];
   };
   TicketReceived: {
@@ -835,6 +856,7 @@ export interface Schemas {
     from: string;
     fromName: string;
     delivery: "now" | "waiting";
+    joined: boolean;
     replaced: string | null;
   };
   DatabaseHome: {
@@ -939,6 +961,8 @@ export const OPERATIONS = {
   acceptSuspect: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/accept", ifMatch: false },
   acceptSuspectWithContent: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/accept-content", ifMatch: false },
   discardSuspect: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/discard", ifMatch: false },
+  listAccessDifferences: { method: "GET", path: "/api/v0/databases/{databaseId}/access-differences", ifMatch: false },
+  dismissAccessDifferences: { method: "POST", path: "/api/v0/databases/{databaseId}/access-differences/dismiss", ifMatch: false },
   oldFileDone: { method: "POST", path: "/api/v0/databases/{databaseId}/old-file/done", ifMatch: false },
   adoptDatabase: { method: "POST", path: "/api/v0/databases/{databaseId}/adopt", ifMatch: false },
   peerInfo: { method: "GET", path: "/api/v0/peer/info", ifMatch: false },
@@ -2015,6 +2039,37 @@ export interface Operations {
   };
   discardSuspect: {
     params: { databaseId: string; key: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      204: undefined;
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  listAccessDifferences: {
+    params: { databaseId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      200: Schemas["AccessDifferences"];
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  dismissAccessDifferences: {
+    params: { databaseId: string; };
     query: Record<string, never>;
     body: undefined;
     ifMatch: false;

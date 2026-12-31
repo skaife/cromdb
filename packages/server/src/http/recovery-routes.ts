@@ -29,8 +29,9 @@ import {
   visibleDatabase,
 } from "./database-routes.js";
 import { ApiError } from "./errors.js";
+import { peerErrors } from "./peer-routes.js";
 import type { Context, Route } from "./route.js";
-import { Adopted, DatabaseBackups, PAGE_LIMIT, RecoverRequest, Recovered, SuspectAccept, SuspectAcceptContent, SuspectPage, Written } from "./schemas.js";
+import { AccessDifferences, Adopted, DatabaseBackups, PAGE_LIMIT, RecoverRequest, Recovered, SuspectAccept, SuspectAcceptContent, SuspectPage, Written } from "./schemas.js";
 
 /** Suspects are counted up to this many for the Backups tab. */
 export const SUSPECT_COUNT_CAP = 1000;
@@ -61,15 +62,17 @@ function copiesInSets(context: Context, databaseId: string): { set: string; fold
   return copies;
 }
 
-async function countSuspects(context: Context, db: OpenDatabase): Promise<{ suspects: number; suspectsCapped: boolean }> {
+async function countSuspects(context: Context, db: OpenDatabase): Promise<{ suspects: number; suspectsCapped: boolean; sameClock: number }> {
   let count = 0;
+  let sameClock = 0;
   let after: string | undefined;
   do {
     const page = await run(context, db, "suspects.list", { limit: PAGE_LIMIT.max, ...(after === undefined ? {} : { after }) });
     count += page.suspects.length;
+    sameClock += page.suspects.filter((suspect) => suspect.sameClock === true).length;
     after = page.next ?? undefined;
   } while (after !== undefined && count <= SUSPECT_COUNT_CAP);
-  return { suspects: Math.min(count, SUSPECT_COUNT_CAP), suspectsCapped: count > SUSPECT_COUNT_CAP };
+  return { suspects: Math.min(count, SUSPECT_COUNT_CAP), suspectsCapped: count > SUSPECT_COUNT_CAP, sameClock };
 }
 
 /** A suspect as the API shows it, with the document as this copy holds it now, when the person can read it. */
@@ -86,11 +89,19 @@ async function suspectJson(context: Context, db: OpenDatabase, suspect: SuspectD
     documentId: suspect.documentId,
     reason: suspect.reason,
     from: suspect.from,
+    ...fromName(context, db, suspect.from),
     recoveredAt: suspect.recoveredAt,
     document: documentJson(suspect.document, false),
     current: suspect.current,
     ...(currentDocument === undefined ? {} : { currentDocument }),
+    sameClock: suspect.sameClock === true,
   };
+}
+
+/** The name of the server whose copy an instance is, if any has it now. */
+function fromName(context: Context, db: OpenDatabase, instanceId: string): { fromName?: string } {
+  const holder = context.services.peers.holderOf(db.record.databaseId, instanceId);
+  return holder === undefined ? {} : { fromName: holder.name };
 }
 
 function key(context: Context): string {
@@ -273,7 +284,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     method: "post",
     path: "/api/v0/databases/{databaseId}/suspects/{key}/discard",
     operationId: "discardSuspect",
-    summary: "Drops the suspect: nothing is written, and recovering again never offers it. For the database's admins.",
+    summary: "Drops the suspect, and recovering again never offers it. Nothing is written, except for one a sync brought (sameClock): the document here is written once more, so that every server keeps it. For the database's admins.",
     tag: "databases",
     auth: "person",
     pathParams: keyParams,
@@ -281,11 +292,48 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       204: { description: "Discarded." },
       403: notAdmin,
       404: error(`NOT_FOUND: ${NO_DATABASE} Or no suspect waiting with this key.`),
+      409: error("READ_ONLY: for one a sync brought (sameClock), this copy takes no changes now."),
+      503: error("SYNC_PENDING: for one a sync brought (sameClock), changes to this database wait. DATABASE_RESTORING, JOINING: as for any route."),
     },
     worksReadOnly: true,
     handler: async (context) => {
       const db = await adminDatabase(context, "discard suspects");
+      const { suspect } = await run(context, db, "suspects.get", { key: key(context) });
+      // Settling one a sync brought is a change like any other.
+      if (suspect?.sameClock === true) await peerErrors(() => (context.services.peers.requireWrites(db.record.databaseId), { status: 204 }));
       await run(context, db, "suspects.discard", { key: key(context) });
+      return { status: 204 };
+    },
+  },
+  {
+    method: "get",
+    path: "/api/v0/databases/{databaseId}/access-differences",
+    operationId: "listAccessDifferences",
+    summary:
+      "Access lists other than the ones in force that this copy knows of: those an old file put back here had before it joined the others again, and those another server has that no sync can settle. For the database's admins.",
+    tag: "databases",
+    auth: "person",
+    pathParams: databaseParam,
+    responses: { 200: json("The lists, oldest first; none usually.", AccessDifferences), 403: notAdmin, 404: notFound },
+    handler: async (context) => {
+      const db = await adminDatabase(context, "see other access lists");
+      const { differences } = await run(context, db, "acl.differences", {});
+      return { status: 200, json: { differences: differences.map((one) => ({ ...one, ...fromName(context, db, one.from) })) } };
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v0/databases/{databaseId}/access-differences/dismiss",
+    operationId: "dismissAccessDifferences",
+    summary: "Forgets the other access lists, on this server only. The lists in force stay as they are. For the database's admins.",
+    tag: "databases",
+    auth: "person",
+    pathParams: databaseParam,
+    responses: { 204: { description: "Forgotten." }, 403: notAdmin, 404: notFound },
+    worksReadOnly: true,
+    handler: async (context) => {
+      const db = await adminDatabase(context, "dismiss other access lists");
+      await run(context, db, "acl.dismissDifferences", {});
       return { status: 204 };
     },
   },
@@ -301,7 +349,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     responses: {
       204: { description: "The notice is gone." },
       404: error(`NOT_FOUND: ${NO_DATABASE} Or it has no such notice.`),
-      409: error("NOT_ALLOWED: other servers hold the database and don't take changes from this copy: get a new copy first."),
+      409: error("NOT_ALLOWED: other servers hold the database and don't take changes from this copy: bring it up to date on its page first."),
     },
     worksReadOnly: true,
     handler: async (context) => {
@@ -311,7 +359,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       if (old === undefined) throw new ApiError("NOT_FOUND", "There is no old file to deal with for this database");
       const holders = peers.otherHolders(databaseId);
       if (old.newCopyAt === null && holders.length > 0) {
-        throw new ApiError("NOT_ALLOWED", `${holders.map((server) => server.name).join(" and ")} ${holders.length === 1 ? "doesn't" : "don't"} take changes from this copy: get a new copy first`, { holders });
+        throw new ApiError("NOT_ALLOWED", `${holders.map((server) => server.name).join(" and ")} ${holders.length === 1 ? "doesn't" : "don't"} take changes from this copy: bring it up to date on its page first`, { holders });
       }
       await databases.oldFileDone(databaseId, personId(context), "marked as done");
       return { status: 204 };

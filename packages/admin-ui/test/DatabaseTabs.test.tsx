@@ -326,33 +326,106 @@ describe("a database other servers hold", () => {
 
   const OLD = { noticedAt: "2026-12-30T14:02:00.000Z", found: "data", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newCopyAt: null, replaced: null };
 
-  it("says an old file was put back, what works and what to do, and gets the new copy; then the step left", async () => {
+  it("says an old file was put back in a few words, and one button brings it up to date", async () => {
+    let oldFile: Record<string, unknown> | null = OLD;
+    const server = start("/databases/d-1/documents", {
+      "GET /api/v0/databases/d-1": () => ({ body: { ...DB, otherHolders: OTHERS, oldFile } }),
+      "POST /api/v0/server/databases/d-1/new-copy": () => {
+        oldFile = null;
+        return { body: { from: "s-2", fromName: "office-2", delivery: "now", joined: true, replaced: null } };
+      },
+    });
+    const banner = (await screen.findByText("An old file of this database was put back.")).closest(".banner") as HTMLElement;
+    expect(banner.textContent).toContain("People can go on reading and saving here. Nothing syncs with office-2 until this is brought up to date.");
+    expect(within(banner).getAllByRole("button").map((button) => button.textContent)).toEqual(["Bring it up to date"]);
+    // Nothing is refused: the documents can be changed.
+    expect(await screen.findByRole("link", { name: "New document" })).toBeTruthy();
+    await userEvent.setup().click(within(banner).getByRole("button", { name: "Bring it up to date" }));
+    expect((await screen.findByText("It is up to date.")).closest(".banner")?.textContent).toContain("What people saved here has gone to office-2");
+    expect(screen.queryByText("An old file of this database was put back.")).toBeNull();
+    expect(server.sent.filter((s) => s.url.endsWith("/new-copy"))).toHaveLength(1);
+  });
+
+  it("points to Backups when the old file couldn't join, and ends when the admin says so", async () => {
     let oldFile: Record<string, unknown> | null = OLD;
     start("/databases/d-1/documents", {
       "GET /api/v0/databases/d-1": () => ({ body: { ...DB, otherHolders: OTHERS, oldFile } }),
       "POST /api/v0/server/databases/d-1/new-copy": () => {
         oldFile = { ...OLD, newCopyAt: "2026-12-30T14:20:00.000Z", replaced: "x.cromdb.2026-12-30T14-20-00Z" };
-        return { body: { from: "s-2", fromName: "office-2", delivery: "now", replaced: "databases/replaced/x.cromdb.2026-12-30T14-20-00Z" } };
+        return { body: { from: "s-2", fromName: "office-2", delivery: "now", joined: false, replaced: "databases/replaced/x.cromdb.2026-12-30T14-20-00Z" } };
       },
       "POST /api/v0/databases/d-1/old-file/done": () => {
         oldFile = null;
         return { status: 204 };
       },
     });
-    const banner = (await screen.findByText("An old file of this database was put back.")).closest(".banner") as HTMLElement;
-    expect(banner.textContent).toContain("office-2 doesn't take changes from this copy, or send it any, until you get a new copy.");
-    expect(within(banner).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "Get a new copy, below. It brings back everything that had reached office-2. The old file is kept.",
-      "On the Backups tab, recover from the old file, to bring over what was saved in it.",
-    ]);
-    // Nothing is refused: the documents can be changed.
-    expect(await screen.findByRole("link", { name: "New document" })).toBeTruthy();
     const user = userEvent.setup();
-    await user.click(within(banner).getByRole("button", { name: "Get a new copy from office-2…" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Get a new copy" }));
-    expect(await screen.findByText("One step left after an old file was put back.")).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Bring it up to date" }));
+    expect((await screen.findByText("One step left after an old file was put back.")).closest(".banner")?.textContent).toContain("recover it on the Backups tab");
     await user.click(screen.getByRole("button", { name: "Done with the old file" }));
     await waitFor(() => expect(screen.queryByText("One step left after an old file was put back.")).toBeNull());
+    expect(screen.queryByText("It is up to date.")).toBeNull();
+  });
+
+  it("says why the old file wasn't brought up to date, keeps the button, and says when it waits for the other server's sync", async () => {
+    let newCopy: Record<string, unknown> | null = null;
+    let refuse = true;
+    start("/databases/d-1/documents", {
+      "GET /api/v0/databases/d-1": () => ({ body: { ...DB, otherHolders: OTHERS, oldFile: OLD, newCopy } }),
+      "POST /api/v0/server/databases/d-1/new-copy": () => {
+        if (refuse) return { status: 503, body: { error: { code: "PEER_UNREACHABLE", message: "office-2 can't be reached" } } };
+        newCopy = { from: "s-2", fromName: "office-2", requestedAt: "2026-12-30T14:20:00.000Z" };
+        return { body: { from: "s-2", fromName: "office-2", delivery: "waiting", joined: false, replaced: null } };
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Bring it up to date" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("office-2 can't be reached");
+    refuse = false;
+    await user.click(screen.getByRole("button", { name: "Bring it up to date" }));
+    expect((await screen.findByText("The old file of this database is being brought up to date.")).closest(".banner")?.textContent).toContain("There is nothing more to do");
+    expect(screen.queryByRole("button", { name: "Bring it up to date" })).toBeNull();
+  });
+
+  const LISTS = { admins: ["p-ada"], creators: [], writers: [], readers: ["*"], noAccess: [] };
+  const ACL = { ...LISTS, version: "v-1", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", updatedAt: "2026-11-12T10:00:00Z", updatedBy: "p-ada" };
+
+  it("shows the access lists the old file had where they differ, until an admin has seen them", async () => {
+    let differences: unknown[] = [{ why: "joined", from: "i-1", at: "2026-12-30T14:20:00.000Z", lists: { ...LISTS, readers: [], writers: ["*"] } }];
+    start("/databases/d-1/documents", {
+      "GET /api/v0/databases/d-1/acl": { headers: { etag: '"v-1"' }, body: ACL },
+      "GET /api/v0/databases/d-1/access-differences": () => ({ body: { differences } }),
+      "POST /api/v0/databases/d-1/access-differences/dismiss": () => {
+        differences = [];
+        return { status: 204 };
+      },
+    });
+    const banner = (await screen.findByText("The old file put back here had other access lists.")).closest(".banner") as HTMLElement;
+    expect(within(banner).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Writer: only in the old file, everyone who logs in", "Reader: only now, everyone who logs in"]);
+    await userEvent.setup().click(within(banner).getByRole("button", { name: "Don't show this again" }));
+    await waitFor(() => expect(screen.queryByText("The old file put back here had other access lists.")).toBeNull());
+  });
+
+  it("warns that another server has other access lists, and settles it by saving the ones here again", async () => {
+    let differences: unknown[] = [{ why: "synced", from: "i-1", fromName: "office-2", at: "2026-12-30T14:20:00.000Z", lists: { ...LISTS, readers: [] } }];
+    const server = start("/databases/d-1/documents", {
+      "GET /api/v0/databases/d-1/acl": { headers: { etag: '"v-1"' }, body: ACL },
+      "GET /api/v0/databases/d-1/access-differences": () => ({ body: { differences } }),
+      "PUT /api/v0/databases/d-1/acl": () => {
+        differences = [];
+        return { headers: { etag: '"v-2"' }, body: ACL };
+      },
+    });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Keep this server's lists" }));
+    await waitFor(() => expect(screen.queryByText(/office-2 has other access lists than this server/)).toBeNull());
+    expect(server.sent.find((s) => s.method === "PUT")?.body).toEqual(LISTS);
+  });
+
+  it("says that documents have two versions a sync can't choose between", async () => {
+    start("/databases/d-1/documents", {
+      "GET /api/v0/databases/d-1/backups": { body: { copies: [], replaced: [], suspects: 3, suspectsCapped: false, sameClock: 2 } },
+    });
+    expect((await screen.findByText("2 documents have two versions that a sync can't choose between.")).closest(".banner")?.textContent).toContain("Choose one on the Backups tab");
   });
 
   it("on a server alone, says everything works after an old file was put back, and ends the notice", async () => {
@@ -365,7 +438,7 @@ describe("a database other servers hold", () => {
       },
     });
     const banner = (await screen.findByText("An old file of this database was put back.")).closest(".banner") as HTMLElement;
-    expect(banner.textContent).toContain("The file has no changes in it");
+    expect(banner.textContent).toContain("It has no changes in it");
     expect(banner.textContent).toContain("Everything works.");
     await userEvent.setup().click(within(banner).getByRole("button", { name: "Done with the old file" }));
     await waitFor(() => expect(screen.queryByText("An old file of this database was put back.")).toBeNull());
@@ -382,7 +455,7 @@ describe("a database other servers hold", () => {
     const user = userEvent.setup();
     await user.click(within(banner).getByRole("button", { name: "Get a new copy from office-2…" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Get a new copy from office-2?" });
-    expect(dialog.textContent).toContain("office-2 retires this server's copy and gives it a new one, made from its own.");
+    expect(dialog.textContent).toContain("If this copy can join office-2 again, it does, and keeps all it holds.");
     await user.click(within(dialog).getByRole("button", { name: "Get a new copy" }));
     expect(
       await screen.findByText("A new copy from office-2 is in place. The old file is kept for 30 days: recover from it on the Backups tab to bring forward what only it had."),

@@ -44,6 +44,12 @@ export interface SyncHello {
    * restored or copied.
    */
   readonly tips?: Readonly<Record<string, readonly LogTip[]>>;
+  /**
+   * 0.9.0 and later, level 4 and above: the sender's registration, for a
+   * replica that doesn't know it (see Database.introducePeer). Not checked
+   * here, nor by checkPeer: a hello can't vouch for its own sender.
+   */
+  readonly registration?: unknown;
 }
 
 /** A change entry's position, and its identity: a hash of its document ID, clock and time. */

@@ -25,6 +25,7 @@ import {
   type FindFilter as EngineFindFilter,
   type ReplicaTicket,
   type Suspect,
+  type SyncHello,
 } from "cromdb";
 import { decodeContent, encodeContent, parseTimestamp } from "./codec.js";
 import { Handles, LEVEL, RAISES_FROM, refuseLevel } from "./handles.js";
@@ -39,7 +40,7 @@ const PACKAGE = JSON.parse(readFileSync(new URL("../package.json", import.meta.u
 /** The cromdb version this driver is pinned to, from its package.json. */
 export const ENGINE_PIN = PACKAGE.dependencies["cromdb"] ?? "";
 
-const CAPABILITIES: readonly Capability[] = ["documents", "conflicts", "sync", "acl", "replicas", "tickets", "purge", "compact", "raise", "backup", "recover", "retire", "space", "bookmark"];
+const CAPABILITIES: readonly Capability[] = ["documents", "conflicts", "sync", "acl", "replicas", "tickets", "purge", "compact", "raise", "backup", "recover", "retire", "space", "bookmark", "join"];
 
 export interface Level4DriverOptions {
   /** The clock every database opened through the driver uses, for tests. The engine's purge counts days by it. */
@@ -94,6 +95,7 @@ async function suspectData(suspect: Suspect<Record<string, unknown>>): Promise<S
     recoveredAt: suspect.recoveredAt.toISOString(),
     document: await documentData(suspect.document),
     current: suspect.current ?? null,
+    sameClock: suspect.sameClock,
   };
 }
 
@@ -224,6 +226,8 @@ export function createLevel4Driver(options: Level4DriverOptions = {}): Driver {
       return {};
     },
     "database.adopt": ({ storage, principal, bookmark }) => handles.adopt(storage, principal, bookmark as unknown as Bookmark | undefined),
+    "database.join": ({ storage, principal, ticket, peer }) =>
+      handles.join(storage, principal, ticket as unknown as ReplicaTicket, peer as unknown as SyncHello | undefined),
     "database.recover": ({ handle, principal, from }) => handles.recover(handle, principal, from),
     "database.purge": ({ handle, principal }) =>
       handles.use(handle, principal, async (db) => {
@@ -352,6 +356,8 @@ export function createLevel4Driver(options: Level4DriverOptions = {}): Driver {
 
     "sync.hello": ({ handle, principal }) =>
       handles.use(handle, principal, async (db) => ({ hello: (await db.syncHello()) as unknown as JsonObject })),
+    "sync.introduce": ({ handle, principal, hello }) =>
+      handles.use(handle, principal, async (db) => ({ introduced: await db.introducePeer(hello as unknown as SyncHello) })),
     "sync.checkPeer": ({ handle, principal, hello }) =>
       handles.use(handle, principal, async (db) => {
         const { level } = await db.checkPeer((hello ?? undefined) as Parameters<Database["checkPeer"]>[0]);
@@ -381,6 +387,20 @@ export function createLevel4Driver(options: Level4DriverOptions = {}): Driver {
         acl.noAccess = [...noAccess];
         await acl.save();
         return { acl: aclData(acl) };
+      }),
+    "acl.differences": ({ handle, principal }) =>
+      handles.use(handle, principal, async (db) => ({
+        differences: (await db.accessDifferences()).map(({ why, from, at, lists: { admins, creators, writers, readers, noAccess } }) => ({
+          why,
+          from,
+          at,
+          lists: { admins: [...admins], creators: [...creators], writers: [...writers], readers: [...readers], noAccess: [...noAccess] },
+        })),
+      })),
+    "acl.dismissDifferences": ({ handle, principal }) =>
+      handles.use(handle, principal, async (db) => {
+        await db.dismissAccessDifferences();
+        return {};
       }),
     "replicas.list": ({ handle, principal }) =>
       handles.use(handle, principal, async (db) => ({

@@ -90,20 +90,31 @@ export const aclData: Schema = object({
   updatedOn: string,
 });
 
+export const aclDifference: Schema = object({
+  why: { enum: ["joined", "synced"] },
+  from: string,
+  at: timestamp,
+  lists: object({ admins: stringList, creators: stringList, writers: stringList, readers: stringList, noAccess: stringList }),
+});
+
 export const replicaData: Schema = object(
   { instanceId: string, name: string, createdAt: timestamp, maxLevel: level, knownThrough: count, status: { enum: ["active", "retired"] }, introducedBy: string },
   ["instanceId", "createdAt", "status"],
 );
 
-export const suspectData: Schema = object({
-  key: string,
-  documentId: string,
-  reason: { enum: ["absent", "concurrent", "deleted"] },
-  from: string,
-  recoveredAt: timestamp,
-  document: documentData,
-  current: nullable(string),
-});
+export const suspectData: Schema = object(
+  {
+    key: string,
+    documentId: string,
+    reason: { enum: ["absent", "concurrent", "deleted"] },
+    from: string,
+    recoveredAt: timestamp,
+    document: documentData,
+    current: nullable(string),
+    sameClock: boolean,
+  },
+  ["key", "documentId", "reason", "from", "recoveredAt", "document", "current"],
+);
 
 export const conflictData: Schema = object({
   primaryId: string,
@@ -194,6 +205,10 @@ export const SCHEMAS = {
     input: object({ storage, principal, bookmark: enginePayload }, ["storage", "principal"]),
     output: object({ handle, databaseId: string, instanceId: string, level, retired: string }),
   },
+  "database.join": {
+    input: object({ storage, principal, ticket: enginePayload, peer: enginePayload }, ["storage", "principal", "ticket"]),
+    output: opened,
+  },
   "database.recover": {
     input: onDatabase({ from: storage }),
     output: object({ suspects: count, known: count, seen: count }),
@@ -277,6 +292,10 @@ export const SCHEMAS = {
     input: onDatabase({}),
     output: object({ hello: enginePayload }),
   },
+  "sync.introduce": {
+    input: onDatabase({ hello: enginePayload }),
+    output: object({ introduced: boolean }),
+  },
   "sync.checkPeer": {
     input: onDatabase({ hello: nullable(enginePayload) }),
     output: object({ level }),
@@ -300,6 +319,14 @@ export const SCHEMAS = {
   "acl.save": {
     input: onDatabase({ ifVersion: string, admins: stringList, creators: stringList, writers: stringList, readers: stringList, noAccess: stringList }),
     output: object({ acl: aclData }),
+  },
+  "acl.differences": {
+    input: onDatabase({}),
+    output: object({ differences: { type: "array", items: aclDifference } }),
+  },
+  "acl.dismissDifferences": {
+    input: onDatabase({}),
+    output: object({}),
   },
   "replicas.list": {
     input: onDatabase({}),

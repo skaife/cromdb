@@ -1,11 +1,22 @@
-// Recovering versions only an old copy of a replica had: which versions are
-// suspects, and the Suspect object a person decides with. Database.recover and
-// the suspect methods do the storage and access parts.
+// Versions a person must decide about: which are suspects, and the Suspect
+// object a person decides with. They come from Database.recover (versions only
+// an old copy of a replica had) and from sync (a version with the clock of one
+// here but other content). Database does the storage and access parts.
+//
+// Two versions with one clock come from a copy that went back and was written
+// to: it used a count again. Every other rule takes equal clocks for the same
+// version, so each replica keeps the one it has, and the other as a suspect.
+// Settling them must reach the other replicas, whose clocks can't tell which
+// of the two a later version was made from. So a version made while a clash is
+// known says which versions its writer had seen, with a settle key for each:
+// "<instanceId>/<n>", where n is settleNumber(version). It is a writer key
+// like any other to engines that don't know this.
 
+import { createHash } from "node:crypto";
 import type { Document, WriteResult } from "./document.js";
 import type { DocumentEnvelope } from "./envelope.js";
 import type { StoredSuspect } from "./storage/adapter.js";
-import { canonicalString, compare } from "./vector-clock.js";
+import { canonicalString, compare, countFor, type VectorClock } from "./vector-clock.js";
 
 /**
  * Why a version is a suspect:
@@ -47,6 +58,24 @@ function sortedJson(value: unknown): string {
 export function sameVersion(a: DocumentEnvelope, b: DocumentEnvelope): boolean {
   const said = (row: DocumentEnvelope) => (row.deleted ? "deleted" : sortedJson([row.content, row.fieldTypes, [...row.readers].sort(), [...row.writers].sort()]));
   return said(a) === said(b);
+}
+
+/** @internal The n of the settle key that says a writer had seen this version of a document. */
+export function settleNumber(primaryId: string, version: DocumentEnvelope): number {
+  const said = version.deleted ? "deleted" : sortedJson([version.content, version.fieldTypes, [...version.readers].sort(), [...version.writers].sort()]);
+  const hash = createHash("sha256").update(`settle:${primaryId}|${canonicalString(version.vectorClock)}|${said}`, "utf8").digest("hex");
+  return parseInt(hash.slice(0, 12), 16) + 1;
+}
+
+/** @internal Whether a clock holds this settle number, by any replica. */
+export function settles(clock: VectorClock, number: number): boolean {
+  return Object.keys(clock).some((key) => key.endsWith(`/${number}`) && countFor(clock, key) > 0);
+}
+
+/** @internal clock with instanceId's settle keys for these versions. */
+export function withSettled(clock: VectorClock, instanceId: string, primaryId: string, versions: readonly DocumentEnvelope[]): VectorClock {
+  const numbers = versions.map((version) => settleNumber(primaryId, version)).filter((number) => !settles(clock, number));
+  return numbers.length === 0 ? clock : { ...clock, ...Object.fromEntries(numbers.map((number) => [`${instanceId}/${number}`, 1])) };
 }
 
 /**
@@ -94,9 +123,11 @@ export interface SuspectHost {
 }
 
 /**
- * A version only an old copy had, found by Database.recover and kept on this
- * replica, never replicated, until a person accepts or discards it. A
- * snapshot: read it again with Database.suspects to see later changes.
+ * A version kept aside on this replica, never replicated, until a person
+ * accepts or discards it: one only an old copy had, found by
+ * Database.recover, or one a sync brought that has the clock of a version
+ * here but other content (sameClock). A snapshot: read it again with
+ * Database.suspects to see later changes.
  */
 export class Suspect<T extends Record<string, unknown> = Record<string, unknown>> {
   readonly #host: SuspectHost;
@@ -104,8 +135,15 @@ export class Suspect<T extends Record<string, unknown> = Record<string, unknown>
   readonly key: string;
   readonly documentId: string;
   readonly reason: SuspectReason;
-  /** The instance ID of the copy it was recovered from. */
+  /** The instance ID of the copy it was recovered from, or of the replica whose sync brought it. */
   readonly from: string;
+  /**
+   * A sync brought it: it has the same clock as a version here but other
+   * content, so nothing could tell the two apart. A copy that went back was
+   * written to. The other replicas can hold either as the current one, and
+   * accepting or discarding settles it on all of them.
+   */
+  readonly sameClock: boolean;
   readonly recoveredAt: Date;
   /** The old copy's version, read-only. For a deletion, deleted is true and its content is empty. */
   readonly document: Document<T>;
@@ -123,6 +161,7 @@ export class Suspect<T extends Record<string, unknown> = Record<string, unknown>
     this.documentId = stored.primaryId;
     this.reason = stored.reason as SuspectReason;
     this.from = stored.from;
+    this.sameClock = stored.clash === true;
     this.recoveredAt = new Date(stored.recoveredAt);
     this.document = document;
     this.current = current;
@@ -151,7 +190,13 @@ export class Suspect<T extends Record<string, unknown> = Record<string, unknown>
     return this.#host.accept(this.key, options);
   }
 
-  /** Drops the suspect: nothing is written, and recovering again never offers it. */
+  /**
+   * Drops the suspect, and recovering again never offers it. Nothing is
+   * written, except for one with sameClock while the document is here: other
+   * replicas may hold it as the current version, so what this replica has is
+   * written as a new version, which takes the access a save needs and
+   * settles it everywhere (READ_ONLY on a replica that takes no writes).
+   */
   async discard(): Promise<void> {
     this.#host.discard(this.key);
   }

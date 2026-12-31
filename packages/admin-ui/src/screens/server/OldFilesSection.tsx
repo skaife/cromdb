@@ -37,7 +37,7 @@ export function OldFilesSection({ status }: { status: Status }) {
       ) : (
         <p>
           <strong>This server&apos;s whole data folder was probably put back from an old copy.</strong> If the people or invitations changed since, the other servers will refuse
-          this server when it next reaches them, and this page then says what to do. If they didn&apos;t, the steps for each database below are enough.
+          this server when it next reaches them, and this page then says what to do. If they didn&apos;t, putting each database below right is enough.
         </p>
       ),
     });
@@ -48,7 +48,7 @@ export function OldFilesSection({ status }: { status: Status }) {
       body:
         oldFile.newCopyAt !== null ? (
           <p>
-            <strong>{name}: one step left after an old file was put back.</strong> A new copy took its place: on{" "}
+            <strong>{name}: one step left after an old file was put back.</strong> It couldn&apos;t join the other servers again, so a new copy took its place: on{" "}
             <Link to={`${page(databaseId)}/backups`}>its Backups tab</Link>, recover from the file that was replaced, to bring over what was saved in it.
           </p>
         ) : (
@@ -56,22 +56,19 @@ export function OldFilesSection({ status }: { status: Status }) {
             <p>
               <strong>{name}: an old file of this database was put back.</strong> {howFarBack(oldFile)} {directoryWentBack ? null : whatWorks(shared)}
             </p>
-            {directoryWentBack ? null : shared ? (
-              <ol>
-                <li>
-                  On <Link to={page(databaseId)}>its page</Link>, get a new copy from another server. It brings back everything that had reached the others. The old file is kept.
-                </li>
-                <li>On its Backups tab, recover from the old file, to bring over what was saved in it.</li>
-              </ol>
-            ) : (
-              <ol>
-                <li>
-                  If there is a backup from after the file&apos;s last change, recover from it on <Link to={`${page(databaseId)}/backups`}>its Backups tab</Link>.
-                </li>
-                <li>
-                  Then end this notice on <Link to={page(databaseId)}>its page</Link>.
-                </li>
-              </ol>
+            {directoryWentBack ? null : (
+              <p>
+                {shared ? (
+                  <>
+                    <Link to={page(databaseId)}>Bring it up to date on its page</Link>: it takes one button.
+                  </>
+                ) : (
+                  <>
+                    If there is a backup from after that last change, recover what the file lacks on <Link to={`${page(databaseId)}/backups`}>its Backups tab</Link>. Then end this
+                    notice on <Link to={page(databaseId)}>its page</Link>.
+                  </>
+                )}
+              </p>
             )}
           </>
         ),

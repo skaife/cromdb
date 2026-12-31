@@ -1,6 +1,7 @@
 import type { Bookmark } from "./bookmark.js";
 import { ANONYMOUS, validatePrincipalName } from "./acl.js";
 import { Database } from "./database.js";
+import type { SyncHello } from "./handshake.js";
 import { validatePrincipalId } from "./principals.js";
 import type { StorageAdapter } from "./storage/adapter.js";
 import type { ReplicaTicket } from "./ticket.js";
@@ -97,19 +98,37 @@ export class Session {
    * were lost. Without a bookmark nothing is checked, and only a later sync may
    * show it. After replacing the storage on purpose (a restore, an adopted
    * backup, a new copy), open it once without the old bookmark. Not with
-   * replicaName or replicaOf (TypeError).
+   * replicaName, and with replicaOf only to join (TypeError).
    *
    * To go on with an old copy, open it with that bookmark and adopt: true, as
    * an admin, at level 4 or higher: it keeps its content, gets a new instance
    * ID, registers itself and retires its old one, and takes writes at once.
    * Replicas still in use refuse it, as they refuse an adopted backup, so
-   * changes made on it stay there until a replica made from a ticket recovers
-   * from it. Then make a new bookmark; if the app stops before that, the old
-   * one still opens it.
+   * changes made on it stay there until it joins them, or a replica made from
+   * a ticket recovers from it. Then make a new bookmark; if the app stops
+   * before that, the old one still opens it.
+   *
+   * replicaOf with adopt: true joins a storage to the replicas in use with
+   * what it holds: it takes the identity in the ticket and keeps its content,
+   * in one transaction. The next syncs bring in what it lacks and take out
+   * what only it had, and documents changed on both sides become ordinary
+   * conflicts. An empty storage is the simple case of the same thing. It is
+   * for an old copy that went on as above, or a retired replica's storage;
+   * not for a copy of a storage that is still in use, since the identities it
+   * had are retired everywhere. The database's access lists are the ticket's:
+   * see Database.accessDifferences for what this storage's had. Refused, with
+   * nothing written, for another database (SYNC_MISMATCH), another level or a
+   * backup (NOT_SUPPORTED), a session that isn't an admin on both sides
+   * (ACCESS_DENIED), a storage that was written to after it went back, before
+   * that was noticed (REWIND_DETECTED), and one that was away longer than
+   * deletions are kept (STALE_REPLICA): then make a new replica from the
+   * ticket, which is still unused, and recover from this storage. peer, the
+   * hello of the replica that made the ticket (its syncHello), is what shows
+   * the last of these; without it, the first sync does.
    */
   async openDatabase(
     adapter: StorageAdapter,
-    options: { now?: () => Date; replicaName?: string; replicaOf?: ReplicaTicket; adopt?: boolean; bookmark?: Bookmark } = {},
+    options: { now?: () => Date; replicaName?: string; replicaOf?: ReplicaTicket; adopt?: boolean; bookmark?: Bookmark; peer?: SyncHello } = {},
   ): Promise<Database> {
     return Database.open(
       this,
@@ -120,6 +139,7 @@ export class Session {
       options.replicaOf,
       options.adopt,
       options.bookmark,
+      options.peer,
     );
   }
 }

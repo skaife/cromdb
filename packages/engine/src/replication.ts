@@ -570,12 +570,12 @@ function checkSystemContent(id: string, content: JsonObject, context: EnvelopeCo
  * Checks an incoming envelope fully and returns a fresh copy. Throws
  * INVALID_BATCH if anything is malformed. A conflict document must have the
  * ID its primary's ID and its clock give. carrier names what brought it, for
- * messages: "batch" or "ticket".
+ * messages: "batch", "ticket" or "hello".
  */
-export function validateEnvelope(value: unknown, context: EnvelopeContext, carrier: "batch" | "ticket" = "batch"): DocumentEnvelope {
+export function validateEnvelope(value: unknown, context: EnvelopeContext, carrier: "batch" | "ticket" | "hello" = "batch"): DocumentEnvelope {
   const fields = readObject(value, `A ${carrier} document`, ENVELOPE_FIELDS);
   const id = requireField(fields, "id", `A ${carrier} document`, isNonEmptyString, "a non-empty string");
-  const what = `${carrier === "batch" ? "Batch" : "Ticket"} document ${JSON.stringify(id)}`;
+  const what = `${carrier.charAt(0).toUpperCase()}${carrier.slice(1)} document ${JSON.stringify(id)}`;
 
   const kind = requireField(fields, "kind", what, (v): v is DocumentKind => v === "document" || v === "system", '"document" or "system"');
   const parentId = requireField(fields, "parentId", what, isNonEmptyString, "a non-empty string");

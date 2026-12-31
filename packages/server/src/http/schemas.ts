@@ -457,6 +457,8 @@ export const DatabaseBackups: Schema = object({
   /** Pending suspects, counted up to the cap. */
   suspects: integer,
   suspectsCapped: boolean,
+  /** How many of those counted are versions that look the same to a sync as the ones here (sameClock). */
+  sameClock: integer,
 });
 
 /** Where to recover from: a copy in a backup set, or a file a restore replaced. */
@@ -481,8 +483,10 @@ export const Suspect: Schema = object(
     documentId: string,
     /** "absent": not in this copy, so accepting may bring back a document someone deleted; "concurrent": a version this copy never superseded; "deleted": the old copy deleted the document, which is live here. */
     reason: { enum: ["absent", "concurrent", "deleted"] },
-    /** The instance ID of the copy it was recovered from. */
+    /** The instance ID of the copy it was recovered from, or that a sync brought it from. */
     from: string,
+    /** The server whose copy that is, if one of the deployment has it now. */
+    fromName: string,
     recoveredAt: timestamp,
     /** The old copy's version. For a deletion, deleted is true and content is empty. */
     document: Document,
@@ -490,9 +494,31 @@ export const Suspect: Schema = object(
     current: nullableString,
     /** The document as this copy holds it now, when you can read it. */
     currentDocument: Document,
+    /**
+     * A sync brought it: two servers hold different versions of the document
+     * that look the same to a sync, so each keeps its own until someone
+     * chooses. Accepting or discarding it here settles it on every server.
+     */
+    sameClock: boolean,
   },
-  ["key", "documentId", "reason", "from", "recoveredAt", "document", "current"],
+  ["key", "documentId", "reason", "from", "recoveredAt", "document", "current", "sameClock"],
 );
+
+/** Access lists other than the ones in force that this copy knows of. */
+export const AccessDifference: Schema = object(
+  {
+    /** "joined": an old file put back here had them when its copy joined the others again; the others' lists are in force. "synced": another server has them as its lists, and no sync can tell which are later; saving the lists settles it. */
+    why: { enum: ["joined", "synced"] },
+    /** The instance ID of the copy that has or had them. */
+    from: string,
+    /** The server whose copy that is, if one of the deployment has it now. */
+    fromName: string,
+    at: timestamp,
+    lists: AclLists,
+  },
+  ["why", "from", "at", "lists"],
+);
+export const AccessDifferences: Schema = object({ differences: { type: "array", items: AccessDifference } });
 
 export const SuspectPage: Schema = object({ suspects: { type: "array", items: Suspect }, next: nullableString });
 
@@ -921,24 +947,27 @@ export const CatalogList: Schema = object({ databases: { type: "array", items: C
 export const AddDatabase: Schema = object({ serverId: shortText });
 /** "delivered": sent to it now; "collect": kept here until its next round with this server. */
 export const DatabaseAdded: Schema = object({ delivery: { enum: ["delivered", "collect"] } });
-/** replaces: a new copy in place of the receiver's copy with this instance ID, which it asked the caller for. */
-export const TicketDelivery: Schema = object({ databaseId: shortText, ticket: EngineJson, replaces: shortText }, ["databaseId", "ticket"]);
-/** replaces: the caller's copy, for a new copy in its place; this server retires it first. */
-export const TicketRequest: Schema = object({ databaseId: shortText, replaces: shortText }, ["databaseId"]);
-export const TicketAnswer: Schema = object({ ticket: EngineJson });
+/** replaces: for the receiver's copy with this instance ID, which it asked the caller for. hello: the caller's, taken with the ticket, sent only to a server that asked for it. */
+export const TicketDelivery: Schema = object({ databaseId: shortText, ticket: EngineJson, replaces: shortText, hello: EngineJson }, ["databaseId", "ticket"]);
+/** replaces: the caller's copy, to join again or be replaced; this server retires that identity first. anyway: even if this server's own copy is from an old file. */
+export const TicketRequest: Schema = object({ databaseId: shortText, replaces: shortText, anyway: boolean }, ["databaseId"]);
+/** hello: this server's for that database, taken with the ticket. Servers up to 0.7.1 send none. */
+export const TicketAnswer: Schema = object({ ticket: EngineJson, hello: EngineJson }, ["ticket"]);
 export const TicketReceived: Schema = object({ databaseId: string });
 export const TicketList: Schema = object({
   tickets: { type: "array", items: object({ databaseId: string, ticket: EngineJson }) },
-  /** The new copies this server asks of the caller (which runs the link), each in place of this server's copy replaces. */
-  wanted: { type: "array", items: object({ databaseId: string, replaces: string }) },
+  /** The tickets this server asks of the caller (which runs the link), each for this server's copy replaces; hello: with the caller's hello. */
+  wanted: { type: "array", items: object({ databaseId: string, replaces: string, hello: boolean }) },
 });
 
-/** "now": the new copy is in place; "waiting": it comes in the next round of the server asked, which runs the link. */
+/** "now": it is done; "waiting": it comes in the next round of the server asked, which runs the link. */
 export const NewCopyMade: Schema = object({
   from: string,
   fromName: string,
   delivery: { enum: ["now", "waiting"] },
-  /** Where the old file is kept (30 days), to recover from; null while waiting. */
+  /** This server's copy joined the others with all it holds, and nothing is left to do. false while waiting, or when an empty copy took its place. */
+  joined: boolean,
+  /** Where the old file is kept (30 days), to recover from, when an empty copy took its place; else null. */
   replaced: nullableString,
 });
 export const HomeMove: Schema = object({ serverId: shortText });
@@ -998,6 +1027,8 @@ export const NAMED_SCHEMAS: Readonly<Record<string, Schema>> = {
   MaintenanceResult,
   Space,
   DatabaseBackups,
+  AccessDifference,
+  AccessDifferences,
   RecoverRequest,
   Recovered,
   Suspect,

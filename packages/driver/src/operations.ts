@@ -11,7 +11,7 @@ export const INTERFACE_VERSION = 0;
  * Named groups of operations a driver may support. Names are never renamed or
  * reused. Operations under "core" are in every driver.
  */
-export const CAPABILITIES = ["documents", "conflicts", "sync", "acl", "replicas", "tickets", "purge", "compact", "raise", "backup", "recover", "retire", "space", "bookmark"] as const;
+export const CAPABILITIES = ["documents", "conflicts", "sync", "acl", "replicas", "tickets", "purge", "compact", "raise", "backup", "recover", "retire", "space", "bookmark", "join"] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
 // Shapes shared by many operations.
@@ -88,6 +88,16 @@ export interface AclData extends AclLists {
   readonly updatedOn: string;
 }
 
+/** Access lists other than the ones in force (acl.differences). */
+export interface AclDifference {
+  /** "joined": this storage had them before it joined. "synced": another replica has them, with the same version clock. */
+  readonly why: "joined" | "synced";
+  /** The replica that has them, or the instance ID this storage had. */
+  readonly from: string;
+  readonly at: string;
+  readonly lists: AclLists;
+}
+
 export interface ReplicaData {
   readonly instanceId: string;
   readonly name?: string;
@@ -154,13 +164,20 @@ export interface SuspectData {
    * superseded here; "deleted": the old copy deleted it, and it is live here.
    */
   readonly reason: "absent" | "concurrent" | "deleted";
-  /** The instance ID of the copy it was recovered from. */
+  /** The instance ID of the copy it was recovered from, or of the replica whose sync brought it. */
   readonly from: string;
   readonly recoveredAt: string;
   /** The old copy's version, read-only. For a deletion, deleted is true and content is empty. */
   readonly document: DocumentData;
   /** Everything this replica holds of the document now, as one version, or null if it holds nothing. Accepting needs it as ifVersion. */
   readonly current: string | null;
+  /**
+   * A sync brought it: another replica holds it with the clock of a version
+   * here but other content, which no sync settles. Accepting or discarding it
+   * settles it on every replica, by a write; so does any save of the document
+   * here. Absent from drivers without the capability "join".
+   */
+  readonly sameClock?: boolean;
 }
 
 /** What database.recover found. */
@@ -284,6 +301,24 @@ export interface Operations {
     output: Opened & { readonly retired: string };
   };
   /**
+   * Opens storage that already holds this database as a new replica of the
+   * group the ticket is from, keeping every document it holds: a new instance
+   * ID, the ticket's, and every identity it had before retired. What only it
+   * holds goes out with the syncs that follow, and what it missed comes in.
+   * For storage that went back and went on by itself (database.adopt), and
+   * for a new copy of any replica's own storage. As principal, an admin of
+   * both. The group's access lists replace its own; if they differed,
+   * acl.differences has them. peer is the hello of the replica that gave the
+   * ticket, taken with it: with it, storage that lacks what the others have
+   * purged is refused here (STALE_REPLICA), not found stale at the first pull.
+   * It is written in one step: refused, the storage is as it was and the
+   * ticket unused.
+   */
+  "database.join": {
+    input: { readonly storage: Storage; readonly principal: Principal; readonly ticket: JsonObject; readonly peer?: JsonObject };
+    output: Opened;
+  };
+  /**
    * Admin only. Compares every document version in from, another copy of this
    * database that the driver opens read-only and closes again, with this
    * replica, and keeps each version only from has as a suspect. Writes no
@@ -364,6 +399,14 @@ export interface Operations {
     output: Written;
   };
   "sync.hello": { input: OnDatabase; output: { readonly hello: JsonObject } };
+  /**
+   * Takes in the registration a peer's hello carries, for a replica this one
+   * doesn't know, when the only way to those that do is that peer. The caller
+   * vouches for it: only when something other than the peer says it is one of
+   * this database's replicas. false, and nothing changes, when it is known
+   * already, or made its own identity (database.adopt) and hasn't joined.
+   */
+  "sync.introduce": { input: OnDatabase & { readonly hello: JsonObject }; output: { readonly introduced: boolean } };
   "sync.checkPeer": { input: OnDatabase & { readonly hello: JsonObject | null }; output: { readonly level: number } };
   "sync.export": {
     input: OnDatabase & { readonly since: number; readonly limit?: number };
@@ -380,6 +423,15 @@ export interface Operations {
     input: OnDatabase & AclLists & { readonly ifVersion: string };
     output: { readonly acl: AclData };
   };
+  /**
+   * Admin only. Access lists other than the ones in force that this replica
+   * knows of, oldest first: those a joined storage had, and those another
+   * replica holds under the same version clock, which no sync settles. A save
+   * of the lists settles the second kind.
+   */
+  "acl.differences": { input: OnDatabase; output: { readonly differences: readonly AclDifference[] } };
+  /** Admin only. Forgets what acl.differences gives, on this replica alone. */
+  "acl.dismissDifferences": { input: OnDatabase; output: Record<string, never> };
   "replicas.list": { input: OnDatabase; output: { readonly replicas: readonly ReplicaData[] } };
   "replicas.register": { input: OnDatabase & { readonly name?: string }; output: { readonly ticket: JsonObject } };
   /**
@@ -438,6 +490,7 @@ export const OPERATION_CAPABILITY = {
   "database.space": "space",
   "database.backup": "backup",
   "database.adopt": "backup",
+  "database.join": "join",
   "database.recover": "recover",
   "database.purge": "purge",
   "settings.get": "purge",
@@ -455,12 +508,15 @@ export const OPERATION_CAPABILITY = {
   "conflicts.resolveWithContent": "conflicts",
   "conflicts.resolveByDeleting": "conflicts",
   "sync.hello": "sync",
+  "sync.introduce": "join",
   "sync.checkPeer": "sync",
   "sync.export": "sync",
   "sync.apply": "sync",
   "sync.position": "sync",
   "acl.get": "acl",
   "acl.save": "acl",
+  "acl.differences": "join",
+  "acl.dismissDifferences": "join",
   "replicas.list": "replicas",
   "replicas.register": "tickets",
   "replicas.retire": "retire",

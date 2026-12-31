@@ -77,7 +77,7 @@ function keep(path: string): () => void {
 }
 
 describe("one old file put back", () => {
-  it("on a server others sync with: found at the start, used on at once, shown, and put right with a new copy and Recover", async () => {
+  it("on a server others sync with: found at the start, used on at once, shown, and brought up to date with one button", async () => {
     const { a, b, adminA, aId, id, doc } = await pair();
     let putBack = () => {};
     await b.restart(async () => void (putBack = keep(fileOf(b, id))));
@@ -116,19 +116,15 @@ describe("one old file put back", () => {
     expect((await database(admin, id)).oldFile).toEqual(shown.oldFile);
     expect(await titleOf(admin, id, onOld)).toBe("Saved on the old file");
 
-    expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`)).status).toBe(200);
-    const after = (await database(admin, id)).oldFile;
-    expect(after).toMatchObject({ noticedAt: shown.oldFile.noticedAt, newCopyAt: expect.any(String), replaced: expect.any(String) });
-    expect(await titleOf(admin, id, later)).toBe("Seen by Alpha");
-    const found = await admin.api("POST", `/api/v0/databases/${id}/recover`, { replaced: after.replaced });
-    expect(found.body).toMatchObject({ suspects: 1, seen: 0 });
+    // One button: it joins Alpha's copy again with all it holds.
+    const made = await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`);
+    expect(made.body).toMatchObject({ delivery: "now", joined: true, replaced: null });
     expect((await database(admin, id)).oldFile).toBeNull();
     expect((await statusOf(admin)).databases.oldFiles).toEqual([]);
-    const [suspect] = (await admin.api("GET", `/api/v0/databases/${id}/suspects`)).body.suspects;
-    expect(suspect).toMatchObject({ documentId: onOld, document: { content: { title: "Saved on the old file" } } });
-    expect((await admin.api("POST", `/api/v0/databases/${id}/suspects/${encodeURIComponent(suspect.key)}/accept`, {})).status).toBe(200);
-    expect((await syncNow(admin, aId)).body.databases).toEqual([expect.objectContaining({ databaseId: id, error: null })]);
+    expect(await titleOf(admin, id, later)).toBe("Seen by Alpha");
     expect(await titleOf(adminA, id, onOld)).toBe("Saved on the old file");
+    expect((await admin.api("GET", `/api/v0/databases/${id}/suspects`)).body.suspects).toEqual([]);
+    expect((await syncNow(admin, aId)).body.databases).toEqual([expect.objectContaining({ databaseId: id, error: null })]);
     expect(await titleOf(adminA, id, doc)).toBe("Synced");
     // Honestly gone: only the newer file, which someone replaced, had it.
     expect((await titleOf(admin, id, unseen)) ?? null).toBeNull();
@@ -598,7 +594,7 @@ describe.skipIf(process.platform === "win32")("a power cut at any step", () => {
     }
   });
 
-  it("while a new copy is taken: the old file or the new one is there, never shown as an old file", async () => {
+  it("while a good copy joins again: it is there all the time, with all it holds, never shown as an old file", async () => {
     const watch = await watchedServer();
     const { b, adminB, id, doc } = await pair(watch.options);
     const { shots, take } = camera(b);
@@ -610,10 +606,53 @@ describe.skipIf(process.platform === "win32")("a power cut at any step", () => {
       await onShot(shot, async (_server, browser) => {
         expect(await database(browser, id), shot).toMatchObject({ state: "ok", oldFile: null, syncPending: false });
         const title = await titleOf(browser, id, doc);
-        expect(title === "Synced" || title === undefined).toBe(true);
+        expect(title).toBe("Synced");
         await writeDocument(browser, id, "Works");
       });
     }
+  });
+
+  it("while an old file joins: it happened or it didn't, what was saved on it is there, and nothing looks like a rollback", async () => {
+    const watch = await watchedServer();
+    const { b, aId, id, doc } = await pair(watch.options);
+    let putBack = () => {};
+    await b.restart(async () => void (putBack = keep(fileOf(b, id))));
+    let admin = await adminOf(b);
+    const later = await writeDocument(admin, id, "Seen by Alpha");
+    await syncNow(admin, aId);
+    await b.restart(async () => putBack());
+    admin = await adminOf(b);
+    const onOld = await writeDocument(admin, id, "Saved on the old file");
+    const goesBy = await instanceOf(b.server, id);
+    const { noticedAt } = (await database(admin, id)).oldFile;
+    const { shots, take } = camera(b);
+    watch.watch(take);
+    expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`)).body).toMatchObject({ joined: true });
+    watch.watch(undefined);
+    expect(shots.length).toBeGreaterThan(8);
+    const seen = { before: 0, after: 0 };
+    for (const shot of shots) {
+      await onShot(shot, async (server, browser) => {
+        const shown = await database(browser, id);
+        expect(shown, shot).toMatchObject({ state: "ok", syncPending: false });
+        expect([await titleOf(browser, id, doc), await titleOf(browser, id, onOld)]).toEqual(["Synced", "Saved on the old file"]);
+        if ((await instanceOf(server, id)) === goesBy) {
+          // Not yet: the same notice, and the button works again.
+          seen.before++;
+          expect(shown.oldFile, shot).toMatchObject({ noticedAt, newCopyAt: null });
+        } else {
+          seen.after++;
+          expect(shown.oldFile, shot).toBeNull();
+        }
+        await writeDocument(browser, id, "Works");
+      });
+    }
+    expect(Math.min(seen.before, seen.after)).toBeGreaterThan(0);
+    // Stopped half way, and pressed again.
+    await b.restart();
+    admin = await adminOf(b);
+    expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`)).body).toMatchObject({ joined: true });
+    expect(await titleOf(admin, id, later)).toBe("Seen by Alpha");
   });
 
   it("while documents are saved and synced: a good file is never shown as an old one", async () => {

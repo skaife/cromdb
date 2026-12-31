@@ -1,4 +1,4 @@
-import { effectiveAdmins, grantFor, isLockedOut, type AccessLists, type Grant } from "./access.js";
+import { ACCESS_TYPES, effectiveAdmins, grantFor, isLockedOut, type AccessLists, type Grant } from "./access.js";
 import { EVERYONE, SYSTEM, validatePrincipalName, validateReplicaName } from "./acl.js";
 import { Acl, type AclHost, type AclWrite } from "./acl-document.js";
 import { canonicalize } from "./canonical.js";
@@ -62,7 +62,7 @@ import {
 import type { Session } from "./session.js";
 import { TICKET_FORMAT, frozenJson, parseTicket, type ParsedTicket, type ReplicaTicket } from "./ticket.js";
 import type { LiveDocumentsNarrowing, StorageAdapter, StoredSuspect } from "./storage/adapter.js";
-import { Suspect, classify, sameVersion, suspectKey, type RecoverResult, type SuspectHost } from "./recovery.js";
+import { Suspect, classify, sameVersion, settleNumber, settles, suspectKey, withSettled, type RecoverResult, type SuspectHost } from "./recovery.js";
 import {
   FILLED_IN_LISTS,
   PURGE_AFTER_DAYS_RANGE,
@@ -109,6 +109,11 @@ const PAST_IDENTITIES_KEY = "pastIdentities";
 // opening (0.8.2), so settings that replicas of an earlier engine left
 // different with equal clocks travel again and settle. See resendSettings.
 const SETTINGS_RESENT_KEY = "settingsResent";
+// "1" once a suspect with the clock of a version here was kept, so writes and
+// syncs look for one only then.
+const CLASHES_KEY = "clashes";
+// Access lists other than the ones in use here: see AccessDifference.
+const ACCESS_DIFFERENCES_KEY = "accessDifferences";
 
 // A page of find reads at most this many candidates per document asked for,
 // so a filter that matches little can't make one page read everything.
@@ -206,6 +211,24 @@ export interface SyncState {
   readonly rewound: boolean;
   /** This replica holds its own registration as retired. Permanent: it takes no writes and doesn't sync. */
   readonly retired: boolean;
+}
+
+/**
+ * Access lists another copy of the database had, which aren't in use here,
+ * for an admin to look at: from Database.accessDifferences.
+ */
+export interface AccessDifference {
+  /**
+   * "joined": this storage held them when it joined the database's other
+   * replicas from a ticket, whose lists took their place. "synced": another
+   * replica has them as its lists, with the same clock as the ones here, so
+   * neither replaces the other until an admin saves the lists once more.
+   */
+  readonly why: "joined" | "synced";
+  /** The replica that has them, or the identity this storage had. */
+  readonly from: string;
+  readonly at: string;
+  readonly lists: AccessLists;
 }
 
 interface OpenedState {
@@ -555,7 +578,7 @@ function initialize(
  */
 function setUpFromTicket(session: Session, adapter: StorageAdapter, ticket: ParsedTicket): void {
   if (!adapter.isEmpty()) {
-    throw new CromDBError("INVALID_DATABASE", "The target for a new replica must be empty");
+    throw new CromDBError("INVALID_DATABASE", "The target for a new replica must be empty; with { adopt: true }, a storage of this database joins with what it holds");
   }
   checkSessionKind(session, ticket.level);
   if (session.kind === "named") {
@@ -732,6 +755,23 @@ function checkSessionKind(session: Session, level: number): void {
   }
 }
 
+/** Writes the registration of an identity this storage had as retired, by its new one. */
+function retireIdentity(adapter: StorageAdapter, databaseId: string, by: string, retired: string, admins: readonly string[], timestamp: string): void {
+  const old = adapter.getDocument(registrationDocId(databaseId, retired));
+  if (old === undefined || old.kind !== "system" || old.content["status"] === "retired") {
+    return;
+  }
+  writeDocument(
+    adapter,
+    by,
+    SYSTEM,
+    timestamp,
+    old,
+    { id: old.id, parentId: old.parentId, kind: "system", deleted: false, readers: admins, writers: admins, content: { ...old.content, status: "retired" }, fieldTypes: {} },
+    "put",
+  );
+}
+
 /**
  * Gives the storage a new instance ID: registers it as introduced by the old
  * one, whose registration becomes retired, and records that this replica
@@ -759,17 +799,7 @@ function replaceIdentity(adapter: StorageAdapter, state: OpenedState, acl: AclDo
     { id, parentId: id, kind: "system", deleted: false, readers: admins, writers: admins, content: { ...content }, fieldTypes: {} },
     "put",
   );
-  if (old !== undefined && old.kind === "system" && old.content["status"] !== "retired") {
-    writeDocument(
-      adapter,
-      instanceId,
-      SYSTEM,
-      timestamp,
-      old,
-      { id: old.id, parentId: old.parentId, kind: "system", deleted: false, readers: admins, writers: admins, content: { ...old.content, status: "retired" }, fieldTypes: {} },
-      "put",
-    );
-  }
+  retireIdentity(adapter, state.databaseId, instanceId, replaced, admins, timestamp);
   adapter.setLocal(INSTANCE_ID_KEY, instanceId);
   if (through > 0) {
     adapter.setLocal(KNOWLEDGE_KEY, JSON.stringify(maxMerge(readLocalSeqMap(adapter, KNOWLEDGE_KEY), { [replaced]: through }, instanceId)));
@@ -811,6 +841,157 @@ function adoptOldCopy(adapter: StorageAdapter, state: OpenedState, acl: AclDocCo
   const past: PastIdentity = { instanceId: state.instanceId, through, forked };
   adapter.setLocal(PAST_IDENTITIES_KEY, JSON.stringify([...readPastIdentities(adapter), past]));
   return replaceIdentity(adapter, state, acl, timestamp, state.instanceId, through);
+}
+
+/**
+ * Joins the database's other replicas with what the storage holds: it takes
+ * the identity in the ticket and keeps its content and change log, so its own
+ * changes go out in the next syncs as well as the others' coming in. The
+ * identities it had are retired in it, which the others learn the same way.
+ *
+ * Only a storage that could sync if the others knew it: its log must be as
+ * others know it (not written to after it went back unnoticed), and it must
+ * not have been away longer than deletions are kept, by what it holds. peer,
+ * the hello of the replica that made the ticket, lets both be checked before
+ * anything is written; without it, the first pull finds what is too old.
+ *
+ * The database's access lists are the others': versions of them don't merge.
+ * What this storage's lists had is kept as an AccessDifference. In the
+ * caller's transaction.
+ */
+function joinWithContent(
+  session: Session,
+  adapter: StorageAdapter,
+  ticket: ParsedTicket,
+  engineVersion: string,
+  timestamp: string,
+  forked: boolean,
+  peer: SyncHello | undefined,
+): void {
+  const databaseId = adapter.getLocal(DATABASE_ID_KEY);
+  const current = adapter.getLocal(INSTANCE_ID_KEY);
+  if (databaseId === undefined || current === undefined) {
+    throw new CromDBError("INVALID_DATABASE", "The storage holds something, but no database");
+  }
+  const { unicodeVersion, level } = checkExisting(adapter, databaseId, current, engineVersion);
+  const past = readPastIdentities(adapter);
+  const mismatch = (what: string, theirs: string, ours: string): CromDBError =>
+    new CromDBError("SYNC_MISMATCH", `The ticket is for a database with ${what} ${JSON.stringify(theirs)}, but this storage has ${JSON.stringify(ours)}`);
+  if (databaseId !== ticket.databaseId) {
+    throw mismatch("ID", ticket.databaseId, databaseId);
+  }
+  if ([current, ...past.map((identity) => identity.instanceId)].includes(ticket.instanceId)) {
+    throw new CromDBError("SYNC_MISMATCH", "This storage has joined with this ticket already; a ticket is used once");
+  }
+  if (level < PURGE_LEVEL || level !== ticket.level) {
+    throw new CromDBError("NOT_SUPPORTED", `Joining needs both at the same level, ${PURGE_LEVEL} or higher; the ticket is for level ${ticket.level}, and this storage is at level ${level}`);
+  }
+  const policy = checkConflictPolicy(adapter);
+  if (policy !== ticket.conflictPolicy) {
+    throw mismatch("conflict policy", ticket.conflictPolicy, policy);
+  }
+  if (unicodeVersion !== ticket.unicodeVersion) {
+    throw mismatch("Unicode version", ticket.unicodeVersion, unicodeVersion);
+  }
+  checkSessionKind(session, level);
+  const rules = rulesFor(level, unicodeVersion);
+  const acl = adapter.getDocument(aclDocId(databaseId));
+  const lists = readAclDoc(acl, level);
+  if (!grantFor(rules, session.principal, lists).admin || !rules.canAccess(session.principal, ticket.admins)) {
+    throw new CromDBError("ACCESS_DENIED", `${JSON.stringify(session.principal)} cannot join this storage to the other replicas; only an admin on both sides can`);
+  }
+  if (peer !== undefined && (peer.databaseId !== databaseId || peer.instanceId !== ticket.introducedBy)) {
+    throw new CromDBError("SYNC_MISMATCH", "peer must be the hello of the replica that made the ticket");
+  }
+
+  const blocks = readBlocks(adapter);
+  if (blocks.backup !== undefined) {
+    throw new CromDBError("NOT_SUPPORTED", "This storage is a backup, and can't join the other replicas; make a new replica from the ticket and recover from this one");
+  }
+  if (forked || blocks.rewound !== undefined || past.some((identity) => identity.forked)) {
+    throw new CromDBError(
+      "REWIND_DETECTED",
+      "This storage was written to after it went back, before that was noticed, so its change log can't be told from the one the others know. Make a new replica from the ticket and recover from this one",
+    );
+  }
+
+  const lastSeq = adapter.lastSeq();
+  const through = Math.min(readConfirmed(adapter), lastSeq);
+  const horizons = readLocalSeqMap(adapter, HORIZONS_KEY);
+  const knowledge = maxMerge(readLocalSeqMap(adapter, KNOWLEDGE_KEY), through > 0 ? { [current]: through } : {}, ticket.instanceId);
+  // What this storage purged must be deletions the others have, or joining
+  // would leave them stale: healthy replicas, for this one's sake.
+  const unknown = peer === undefined ? undefined : uncovered({ ...(peer.knowledge ?? {}) }, horizons, [peer.instanceId])[0];
+  if ((horizons[current] ?? 0) > through || unknown !== undefined) {
+    throw new CromDBError(
+      "STALE_REPLICA",
+      "This storage has purged deletions the other replicas may not have, so it was away longer than deletions are kept, and can't join them. Make a new replica from the ticket and recover from this one",
+    );
+  }
+  const missing = peer === undefined ? [] : uncovered(knowledge, peer.horizons ?? {}, [ticket.instanceId]);
+  if (missing.length > 0 && adapter.primaryDocuments().length > 0) {
+    throw pullerStale(ticket.introducedBy, missing);
+  }
+
+  for (const envelope of ticket.documents) {
+    const stored = adapter.getDocument(envelope.id);
+    const order = stored === undefined ? "after" : compare(envelope.vectorClock, stored.vectorClock);
+    if (envelope.id === aclDocId(databaseId)) {
+      if (acl !== undefined && !sameRow(envelope, acl)) {
+        adapter.putDocument(envelope);
+        adapter.appendChange(replicatedChange(envelope));
+      }
+      if (order !== "after") {
+        noteAccessDifference(adapter, "joined", current, timestamp, lists, readAclDoc(envelope, level));
+      }
+    } else if (order === "after") {
+      // Any other difference is settled by the first sync, as always.
+      adapter.putDocument(envelope);
+      adapter.appendChange(replicatedChange(envelope));
+    }
+  }
+  adapter.setLocal(PAST_IDENTITIES_KEY, JSON.stringify([...past, { instanceId: current, through, forked: false } satisfies PastIdentity]));
+  adapter.setLocal(INSTANCE_ID_KEY, ticket.instanceId);
+  adapter.setLocal(KNOWLEDGE_KEY, JSON.stringify(knowledge));
+  adapter.setLocal(CONFIRMED_KEY, "");
+  adapter.setLocal(RETIRED_KEY, "");
+  const stale = readStale(adapter);
+  if (stale !== undefined && uncovered(knowledge, stale.required, [ticket.instanceId]).length === 0) {
+    adapter.setLocal(STALE_KEY, "");
+  }
+  for (const { instanceId } of [...past, { instanceId: current }]) {
+    retireIdentity(adapter, databaseId, ticket.instanceId, instanceId, ticket.admins, timestamp);
+  }
+}
+
+function readAccessDifferences(adapter: StorageAdapter): readonly AccessDifference[] {
+  return readLocalJson<AccessDifference[]>(adapter, ACCESS_DIFFERENCES_KEY, "list of access differences") ?? [];
+}
+
+/** The lists sorted, to compare: their order says nothing. */
+function sortedLists(lists: AclDocContent): string {
+  return JSON.stringify(ACCESS_TYPES.map((type) => [...lists[type]].sort()));
+}
+
+/** Keeps lists for an admin to see, unless they are the ones in use or kept already. Returns whether it did. */
+function noteAccessDifference(adapter: StorageAdapter, why: AccessDifference["why"], from: string, at: string, lists: AclDocContent, inUse: AclDocContent): boolean {
+  const kept = readAccessDifferences(adapter);
+  const theirs = sortedLists(lists);
+  if (theirs === sortedLists(inUse) || kept.some((difference) => sortedLists(difference.lists) === theirs)) {
+    return false;
+  }
+  const { admins, creators, writers, readers, noAccess } = lists;
+  adapter.setLocal(ACCESS_DIFFERENCES_KEY, JSON.stringify([...kept, { why, from, at, lists: { admins, creators, writers, readers, noAccess } }]));
+  return true;
+}
+
+/** Once the lists here were saved again, or a later version came in, the two sides agree. */
+function settleSyncedAccess(adapter: StorageAdapter): void {
+  const kept = readAccessDifferences(adapter);
+  const left = kept.filter(({ why }) => why !== "synced");
+  if (left.length < kept.length) {
+    adapter.setLocal(ACCESS_DIFFERENCES_KEY, left.length === 0 ? "" : JSON.stringify(left));
+  }
 }
 
 function requireAdoptable(state: OpenedState): void {
@@ -968,6 +1149,7 @@ export class Database {
     replicaOf?: unknown,
     adopt?: unknown,
     bookmark?: unknown,
+    peer?: unknown,
   ): Database {
     if (replicaOf !== undefined && replicaName !== undefined) {
       throw new TypeError("replicaName and replicaOf can't be given together: a replica made from a ticket is named by registerReplica");
@@ -975,12 +1157,16 @@ export class Database {
     if (adopt !== undefined && typeof adopt !== "boolean") {
       throw new TypeError(`adopt must be a boolean, got ${typeof adopt}`);
     }
-    if (adopt === true && (replicaOf !== undefined || replicaName !== undefined)) {
-      throw new TypeError("adopt opens an existing backup; replicaName and replicaOf can't be given with it");
+    if (adopt === true && replicaName !== undefined) {
+      throw new TypeError("adopt keeps what a storage holds; replicaName can't be given with it");
     }
-    if (bookmark !== undefined && (replicaOf !== undefined || replicaName !== undefined)) {
-      throw new TypeError("bookmark is for opening a replica that was open before; replicaName and replicaOf can't be given with it");
+    if (bookmark !== undefined && (replicaName !== undefined || (replicaOf !== undefined && adopt !== true))) {
+      throw new TypeError("bookmark is for a storage that was open before; replicaName can't be given with it, and replicaOf only with adopt: true");
     }
+    if (peer !== undefined && (replicaOf === undefined || adopt !== true)) {
+      throw new TypeError("peer goes with replicaOf and adopt: true");
+    }
+    const giver = peer === undefined ? undefined : parseHello(peer);
     const expected = bookmark === undefined ? undefined : parseBookmark(bookmark);
     // Checked in full before anything is written.
     const ticket = replicaOf === undefined ? undefined : parseTicket(replicaOf, engineVersion);
@@ -993,7 +1179,10 @@ export class Database {
             "Open it with { adopt: true } and the bookmark to go on as a new replica, or make a new replica from a ticket and recover from this one",
         );
       }
-      if (ticket !== undefined) {
+      const joins = ticket !== undefined && adopt === true && !adapter.isEmpty();
+      if (joins) {
+        joinWithContent(session, adapter, ticket, engineVersion, now().toISOString(), mismatch?.forked === true, giver);
+      } else if (ticket !== undefined) {
         setUpFromTicket(session, adapter, ticket);
       }
       let opened = Database.#openOrInitialize(session, adapter, now, engineVersion, replicaName);
@@ -1008,7 +1197,7 @@ export class Database {
       if (!grant.visible) {
         throw noAccess(session.principal);
       }
-      if (adopt === true) {
+      if (adopt === true && ticket === undefined) {
         if (!grant.admin) {
           throw new CromDBError("ACCESS_DENIED", `${JSON.stringify(session.principal)} cannot adopt this storage; only admins can`);
         }
@@ -1596,9 +1785,54 @@ export class Database {
               knowledge: Object.freeze({ ...this.#knowledge() }),
               horizons: Object.freeze({ ...this.#horizons() }),
               ...this.#tips(),
+              registration: this.#adapter.getDocument(registrationDocId(this.databaseId, this.instanceId)),
             }
           : {}),
       });
+    });
+  }
+
+  /**
+   * Takes in the registration a hello carries, for a replica this one doesn't
+   * know: true if it did. Replicas learn of new ones through sync, from the
+   * replica that made the ticket or one that synced with it; when the only
+   * way to those is the new replica itself, nobody else can tell. The caller
+   * vouches for it, so call this only when something other than the peer says
+   * that it is one of this database's replicas. Admin only.
+   *
+   * Only a registration that another replica active here wrote, for a ticket:
+   * false for one a storage wrote for itself (an adopted backup, or a copy
+   * that went on after it went back), which stays unknown until it joins with
+   * a ticket. Also false when the replica is known already, retired or not,
+   * and for a hello without a registration, as engines before 0.9.0 send.
+   */
+  async introducePeer(hello: SyncHello): Promise<boolean> {
+    const peer = parseHello(hello);
+    const { registration } = hello;
+    return this.#adapter.transaction(() => {
+      this.#requireAdmin("introduce a replica");
+      this.#requireSyncable();
+      const id = registrationDocId(this.databaseId, peer.instanceId);
+      if (registration === undefined || peer.databaseId !== this.databaseId || this.#rules.level < PURGE_LEVEL || peer.level !== this.#rules.level || this.#adapter.getDocument(id) !== undefined) {
+        return false;
+      }
+      const envelope = validateEnvelope(registration, { databaseId: this.databaseId, unicodeVersion: this.#unicodeVersion, rules: this.#rules }, "hello");
+      const giver = envelope.content["introducedBy"];
+      if (
+        envelope.id !== id ||
+        envelope.kind !== "system" ||
+        envelope.content["status"] !== "active" ||
+        !isAuthorizedVersion(envelope, this.#rules) ||
+        typeof giver !== "string" ||
+        !Object.keys(envelope.vectorClock).some((key) => writerKeyIndex(giver, key) !== undefined) ||
+        this.#adapter.getDocument(registrationDocId(this.databaseId, giver))?.content["status"] !== "active"
+      ) {
+        return false;
+      }
+      this.#adapter.putDocument(envelope);
+      this.#adapter.appendChange(replicatedChange(envelope));
+      this.#noteLog();
+      return true;
     });
   }
 
@@ -1888,7 +2122,7 @@ export class Database {
         purged ? ordered.map((envelope) => envelope.conflictOf ?? envelope.id).filter((id) => this.#adapter.getDocument(id) === undefined) : [],
       );
       for (const incoming of ordered) {
-        if (this.#applyDocument(incoming, incoming.kind === "document" && absent.has(incoming.conflictOf ?? incoming.id))) {
+        if (this.#applyDocument(incoming, header.sourceInstanceId, incoming.kind === "document" && absent.has(incoming.conflictOf ?? incoming.id))) {
           applied++;
         } else {
           skipped++;
@@ -2382,6 +2616,27 @@ export class Database {
   }
 
   /**
+   * Access lists another copy of this database had that aren't in use here,
+   * oldest first (see AccessDifference). Local to this replica. Admin only.
+   */
+  async accessDifferences(): Promise<readonly AccessDifference[]> {
+    return this.#adapter.transaction(() => {
+      this.#requireAdmin("see which access lists differed");
+      return frozenJson(readAccessDifferences(this.#adapter));
+    });
+  }
+
+  /** Forgets what accessDifferences lists. Nothing else changes, here or on other replicas. Admin only. */
+  async dismissAccessDifferences(): Promise<void> {
+    this.#adapter.transaction(() => {
+      this.#requireAdmin("dismiss access lists that differed");
+      if (readAccessDifferences(this.#adapter).length > 0) {
+        this.#adapter.setLocal(ACCESS_DIFFERENCES_KEY, "");
+      }
+    });
+  }
+
+  /**
    * Retires the replica with this instance ID: every replica that learns of
    * it, through sync, refuses that replica's hello and batches from then on,
    * and the replica itself, once it pulls its own registration, takes no
@@ -2515,9 +2770,12 @@ export class Database {
    * back and was then written to holds such versions. Recovering again from
    * the same copy finds only versions it hasn't compared before, so nothing
    * discarded comes back; engines before 0.8.2 compared clocks alone, so a
-   * version they took for known is compared again. Admin only, both at level 4 or higher; old must hold
-   * this database, and not be a copy of this replica (SYNC_MISMATCH). The
-   * adapter needs the suspect methods (NOT_SUPPORTED otherwise).
+   * version they took for known is compared again. Suspects still waiting on
+   * old for someone to decide are compared like its other versions, so none
+   * is lost when a replica is replaced again before that. Admin only, both at
+   * level 4 or higher; old must hold this database, and not be a copy of this
+   * replica (SYNC_MISMATCH). The adapter needs the suspect methods
+   * (NOT_SUPPORTED otherwise).
    *
    * The usual order: make a new replica from a ticket, pull it up to date,
    * recover from the old copy, retire the old copy's instance ID, then go
@@ -2531,14 +2789,12 @@ export class Database {
       throw new CromDBError("SYNC_MISMATCH", "recover takes another copy of this database, not this replica's own storage");
     }
     const description = describeDatabase(old);
-    const rows = old.transaction(() => old.allDocuments());
+    const { rows, waiting } = old.transaction(() => ({ rows: old.allDocuments(), waiting: old.suspects?.("pending", undefined, Number.MAX_SAFE_INTEGER) ?? [] }));
     const recoveredAt = this.#now().toISOString();
     return this.#adapter.transaction(() => {
       this.#requireAdmin("recover from another copy");
       this.#requireNotBlocked();
-      const putSuspect = this.#adapter.putSuspect?.bind(this.#adapter);
-      const getSuspect = this.#adapter.getSuspect?.bind(this.#adapter);
-      if (putSuspect === undefined || getSuspect === undefined || this.#adapter.suspects === undefined) {
+      if (this.#adapter.putSuspect === undefined || this.#adapter.getSuspect === undefined || this.#adapter.suspects === undefined) {
         throw new CromDBError("NOT_SUPPORTED", "This storage adapter can't keep suspects (putSuspect, getSuspect and suspects), which recover needs");
       }
       if (this.#level < PURGE_LEVEL) {
@@ -2567,44 +2823,28 @@ export class Database {
         }
         byPrimary.set(primaryId, versions);
       }
+      /** For a version that waited on old, the copy it came from there. */
+      const from = new Map<DocumentEnvelope, string>();
+      for (const suspect of waiting) {
+        const versions = byPrimary.get(suspect.primaryId) ?? [];
+        const { version } = suspect;
+        if (version !== null && !versions.some((row) => compare(row.vectorClock, version.vectorClock) === "equal" && sameVersion(row, version))) {
+          byPrimary.set(suspect.primaryId, [...versions, version]);
+          from.set(version, suspect.from);
+        }
+      }
       let suspects = 0;
       let known = 0;
       let seen = 0;
       for (const primaryId of [...byPrimary.keys()].sort()) {
         const versions = byPrimary.get(primaryId) ?? [];
-        const primary = versions.find((row) => row.conflictOf === undefined);
+        const primary = versions.find((row) => row.conflictOf === undefined && !from.has(row));
         const parentId = primary?.parentId ?? versions[0]?.parentId ?? primaryId;
         for (const { version, reason, clash } of classify(versions, this.#versionsHere(primaryId))) {
-          let key = suspectKey(primaryId, version);
-          let compared = false;
-          for (let nth = 2; ; nth++) {
-            const stored = getSuspect(key);
-            // A known version's content isn't kept. If this one differs from
-            // what is here under its clock, it isn't the one that was known
-            // (or an engine before 0.8.2 went by the clock alone).
-            if (stored === undefined || (stored.version === null && clash)) {
-              break;
-            }
-            if (stored.version === null || sameVersion(stored.version as DocumentEnvelope, version)) {
-              compared = true;
-              break;
-            }
-            key = suspectKey(primaryId, version, nth);
-          }
-          if (compared) {
+          if (this.#keepSuspect(primaryId, parentId, version, reason, from.get(version) ?? description.instanceId, recoveredAt, { clash, spread: false }) === "seen") {
             seen++;
             continue;
           }
-          const { conflictOf: _conflictOf, ...rest } = version;
-          putSuspect({
-            key,
-            primaryId,
-            state: reason === "known" ? "known" : "pending",
-            reason,
-            from: description.instanceId,
-            recoveredAt,
-            version: reason === "known" ? null : { ...rest, id: primaryId, parentId },
-          });
           if (reason === "known") {
             known++;
           } else {
@@ -2703,8 +2943,43 @@ export class Database {
     this.#adapter.transaction(() => {
       this.#requireAdmin("discard a suspect");
       const stored = this.#suspectRecord(key);
+      if (stored.clash === true) {
+        this.#keepOurs(stored);
+      }
       this.#adapter.putSuspect?.({ ...stored, state: "discarded" });
     });
+  }
+
+  /**
+   * Settles a clash for the version this replica holds: writes it once more,
+   * after the suspect, so it replaces the suspect wherever that is the
+   * current version. The document's other versions stay as they are.
+   */
+  #keepOurs(stored: StoredSuspect): void {
+    const { primaryId } = stored;
+    const suspect = stored.version as DocumentEnvelope;
+    const versions = this.#versionsHere(primaryId);
+    const mine = versions.find((row) => compare(row.vectorClock, suspect.vectorClock) === "equal") ?? versions[0];
+    if (mine === undefined) {
+      return;
+    }
+    this.#requireWritable();
+    this.#checkCanWrite(versions[0] ?? mine, this.#requireVisible().grant);
+    const clock = writerClock(this.instanceId, merge(mine.vectorClock, suspect.vectorClock), versions.map((row) => row.vectorClock));
+    const { conflictOf: _conflictOf, ...row } = mine;
+    const timestamp = this.#now().toISOString();
+    const parentId = versions[0]?.parentId ?? mine.parentId;
+    this.#arrange(primaryId, parentId, {
+      ...row,
+      id: primaryId,
+      parentId,
+      vectorClock: withSettled(clock, this.instanceId, primaryId, [suspect, mine]),
+      updatedAt: timestamp,
+      updatedBy: this.session.principal,
+      updatedOn: this.instanceId,
+      ...(mine.deleted ? { deletedAt: timestamp } : {}),
+    });
+    this.#noteLog();
   }
 
   #acceptSuspect(key: string, options: { ifVersion?: string; content?: Record<string, unknown>; readers?: unknown; writers?: unknown }): WriteResult {
@@ -2774,6 +3049,9 @@ export class Database {
           fieldTypes: content.fieldTypes,
         };
       }
+      // Every version this settles, so the other replicas close theirs.
+      const clashes = this.#pendingClashes(primaryId).map((suspect) => suspect.version as DocumentEnvelope);
+      const settled = [...clashes, ...here.filter((row) => clashes.some((clash) => compare(clash.vectorClock, row.vectorClock) === "equal"))];
       const clocks = here.map((row) => row.vectorClock);
       const base = clocks.reduce<VectorClock>((clock, next) => merge(clock, next), version.vectorClock);
       writeDocument(
@@ -2784,7 +3062,7 @@ export class Database {
         primary ?? { ...version, createdAt: version.createdAt, createdBy: version.createdBy },
         body,
         body.deleted ? "delete" : "put",
-        here.length === 0 ? freshWriterClock(this.instanceId, base, newWriterNumber()) : writerClock(this.instanceId, base, clocks),
+        withSettled(here.length === 0 ? freshWriterClock(this.instanceId, base, newWriterNumber()) : writerClock(this.instanceId, base, clocks), this.instanceId, primaryId, settled),
       );
       this.#arrange(primaryId, body.parentId);
       this.#noteLog();
@@ -2885,7 +3163,7 @@ export class Database {
    * the document may have been purged here (see applyChanges), so its
    * versions can carry counters of this replica's that it no longer has.
    */
-  #applyDocument(incoming: DocumentEnvelope, forgotten: boolean): boolean {
+  #applyDocument(incoming: DocumentEnvelope, source: string, forgotten: boolean): boolean {
     const what = `Document ${JSON.stringify(incoming.id)}`;
     const primaryId = incoming.conflictOf ?? incoming.id;
     const stored = this.#adapter.getDocument(primaryId);
@@ -2905,7 +3183,7 @@ export class Database {
       }
     }
     if (incoming.kind === "system") {
-      return this.#applySystemDocument(incoming, stored, what);
+      return this.#applySystemDocument(incoming, source, stored, what);
     }
 
     if (stored === undefined) {
@@ -2928,7 +3206,128 @@ export class Database {
     if (!forgotten) {
       this.#checkRewind(what, incoming, versions);
     }
-    return this.#arrange(primaryId, stored?.parentId ?? incoming.parentId, incoming);
+    this.#keepClash(primaryId, incoming, source, versions);
+    const changed = this.#arrange(primaryId, stored?.parentId ?? incoming.parentId, incoming);
+    this.#settleClashes(primaryId, incoming, source, versions);
+    return changed;
+  }
+
+  /**
+   * incoming has the clock of a version here but says something else: this
+   * replica keeps the version it has, and incoming as a suspect. The first
+   * time, that version gets a new change entry, so it reaches the replicas
+   * that hold the other one, and they keep both too.
+   */
+  #keepClash(primaryId: string, incoming: DocumentEnvelope, source: string, versions: readonly DocumentEnvelope[]): void {
+    if (this.#level < PURGE_LEVEL || this.#adapter.putSuspect === undefined || this.#adapter.getSuspect === undefined) {
+      return;
+    }
+    const mine = versions.find((version) => compare(version.vectorClock, incoming.vectorClock) === "equal" && !sameVersion(version, incoming));
+    if (mine !== undefined && this.#keepSuspect(primaryId, versions[0]?.parentId ?? primaryId, incoming, "concurrent", source, this.#now().toISOString(), { clash: true, spread: true }) === "new") {
+      this.#adapter.appendChange(replicatedChange(mine));
+    }
+  }
+
+  /**
+   * After incoming took its place among a document's versions: closes the
+   * suspects with a clash that its writer had seen, or that it equals. A
+   * version it replaced here that was in a clash, and that its writer had not
+   * seen, was replaced only because the clocks can't tell: it becomes a
+   * suspect itself.
+   */
+  #settleClashes(primaryId: string, incoming: DocumentEnvelope, source: string, before: readonly DocumentEnvelope[]): void {
+    const pending = this.#pendingClashes(primaryId);
+    if (pending.length === 0) {
+      return;
+    }
+    const here = this.#versionsHere(primaryId);
+    const seen = (version: DocumentEnvelope) => settles(incoming.vectorClock, settleNumber(primaryId, version));
+    for (const row of before) {
+      const replaced = !here.some((version) => compare(version.vectorClock, row.vectorClock) === "equal");
+      const clashed = pending.some(({ version }) => version !== null && compare(version.vectorClock, row.vectorClock) === "equal");
+      if (replaced && clashed && !seen(row) && !sameVersion(row, incoming)) {
+        this.#keepSuspect(primaryId, row.conflictOf === undefined ? row.parentId : (before[0]?.parentId ?? primaryId), row, "concurrent", source, this.#now().toISOString(), { clash: true, spread: true });
+      }
+    }
+    for (const suspect of pending) {
+      const version = suspect.version as DocumentEnvelope;
+      if (seen(version) || here.some((row) => compare(row.vectorClock, version.vectorClock) !== "before" && sameVersion(row, version))) {
+        this.#adapter.putSuspect?.({ ...suspect, state: "superseded" });
+      }
+    }
+  }
+
+  /** The pending suspects of a document that have the clock of a version some replica holds. */
+  #pendingClashes(primaryId: string): StoredSuspect[] {
+    const list = this.#adapter.suspects?.bind(this.#adapter);
+    if (list === undefined || this.#adapter.getLocal(CLASHES_KEY) !== "1") {
+      return [];
+    }
+    return this.#pendingOf(primaryId, list).filter((suspect) => suspect.clash === true);
+  }
+
+  #pendingOf(primaryId: string, list: NonNullable<StorageAdapter["suspects"]>): StoredSuspect[] {
+    const found: StoredSuspect[] = [];
+    let after = `${primaryId}|`;
+    for (;;) {
+      const page = list("pending", after, 20);
+      for (const suspect of page) {
+        if (suspect.primaryId !== primaryId) {
+          return found;
+        }
+        found.push(suspect);
+      }
+      const last = page.at(-1);
+      if (last === undefined || page.length < 20) {
+        return found;
+      }
+      after = last.key;
+    }
+  }
+
+  /** clock, for a write that replaces these stored versions, saying which of them were in a clash its writer now has settled or built on. */
+  #clockSeeing(clock: VectorClock, primaryId: string, replaced: readonly DocumentEnvelope[]): VectorClock {
+    const clashes = this.#pendingClashes(primaryId);
+    const seen = replaced.filter((row) => clashes.some(({ version }) => version !== null && compare(version.vectorClock, row.vectorClock) === "equal"));
+    return withSettled(clock, this.instanceId, primaryId, seen);
+  }
+
+  /**
+   * Keeps a version as a suspect (or as known), under the first key for its
+   * clock that no other version has, unless it was compared before. clash: a
+   * version here has its clock but says something else. spread: other
+   * replicas may hold it as the current version, so it is settled for them too.
+   */
+  #keepSuspect(primaryId: string, parentId: string, version: DocumentEnvelope, reason: StoredSuspect["reason"], from: string, at: string, { clash, spread }: { clash: boolean; spread: boolean }): "new" | "seen" {
+    let key = suspectKey(primaryId, version);
+    for (let nth = 2; ; nth++) {
+      const stored = this.#adapter.getSuspect?.(key);
+      // A known version's content isn't kept. If this one differs from what
+      // is here under its clock, it isn't the one that was known (or an
+      // engine before 0.8.2 went by the clock alone).
+      if (stored === undefined || (stored.version === null && clash)) {
+        break;
+      }
+      if (stored.version === null || sameVersion(stored.version, version)) {
+        return "seen";
+      }
+      key = suspectKey(primaryId, version, nth);
+    }
+    const { conflictOf: _conflictOf, ...rest } = version;
+    this.#adapter.putSuspect?.({
+      key,
+      primaryId,
+      state: reason === "known" ? "known" : "pending",
+      reason,
+      from,
+      recoveredAt: at,
+      version: reason === "known" ? null : { ...rest, id: primaryId, parentId },
+      ...(spread ? { clash: true as const } : {}),
+    });
+    if (spread) {
+      this.#adapter.setLocal(CLASHES_KEY, "1");
+    }
+    return "new";
   }
 
   /**
@@ -2942,7 +3341,7 @@ export class Database {
    * sender's differs, this row gets a new change entry so it goes back. So
    * rows travel until every replica holds the same row, and then stop.
    */
-  #applySystemDocument(incoming: DocumentEnvelope, stored: DocumentEnvelope | undefined, what: string): boolean {
+  #applySystemDocument(incoming: DocumentEnvelope, source: string, stored: DocumentEnvelope | undefined, what: string): boolean {
     this.#checkRewind(what, incoming, stored === undefined ? [] : [stored]);
     let version = incoming;
     if (stored !== undefined) {
@@ -2953,6 +3352,15 @@ export class Database {
       if (order === "equal") {
         const content = this.#mergeRule(incoming);
         if (content === undefined || !isAuthorizedVersion(incoming, this.#rules)) {
+          // Two access lists with one clock: neither replaces the other. An
+          // admin sees both, here and, by the new entry, on the other side.
+          if (
+            this.#rules.level >= PURGE_LEVEL &&
+            incoming.id === aclDocId(this.databaseId) &&
+            noteAccessDifference(this.#adapter, "synced", source, this.#now().toISOString(), readAclDoc(incoming, this.#rules.level), readAclDoc(stored, this.#rules.level))
+          ) {
+            this.#adapter.appendChange(replicatedChange(stored));
+          }
           return false;
         }
         // The same result whichever row is stored: when the merge's stamps
@@ -2991,6 +3399,9 @@ export class Database {
       );
     }
     this.#putRow(version);
+    if (version.id === aclDocId(this.databaseId)) {
+      settleSyncedAccess(this.#adapter);
+    }
     return true;
   }
 
@@ -3195,7 +3606,7 @@ export class Database {
         primary,
         body,
         body.deleted ? "delete" : "put",
-        writerClock(this.instanceId, baseClock, current.map((version) => version.vectorClock)),
+        this.#clockSeeing(writerClock(this.instanceId, baseClock, current.map((version) => version.vectorClock)), primaryId, versions),
       );
       this.#arrange(primaryId, primary.parentId);
       this.#noteLog();
@@ -3282,6 +3693,7 @@ export class Database {
         },
         "put",
       );
+      settleSyncedAccess(this.#adapter);
       this.#noteLog();
       return { envelope, acl: valid };
     });
@@ -3364,7 +3776,7 @@ export class Database {
    * this replica wrote but the writer never read.
    */
   #clockForWrite(stored: DocumentEnvelope): VectorClock {
-    return writerClock(this.instanceId, stored.vectorClock, this.#storedClocks(stored.id));
+    return this.#clockSeeing(writerClock(this.instanceId, stored.vectorClock, this.#storedClocks(stored.id)), stored.id, [stored]);
   }
 
   /** What a save, delete or resolve reports, read after the write is arranged. */

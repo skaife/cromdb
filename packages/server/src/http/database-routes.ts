@@ -578,7 +578,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       200: json("The access lists; ETag is their new version.", Acl, { etag: true }),
       403: error("ACCESS_DENIED: you aren't an admin of this database, or you would lock yourself out."),
       404: notFound,
-      409: error("NOT_HOME: this server isn't the database's home, where its access lists are changed (details.home, homeName, homeUrl). READ_ONLY: this server's copy takes no changes now. NOT_ALLOWED: an old file of the database was put back here and other servers hold it, so nothing would take the new lists: get a new copy first."),
+      409: error("NOT_HOME: this server isn't the database's home, where its access lists are changed (details.home, homeName, homeUrl). READ_ONLY: this server's copy takes no changes now. NOT_ALLOWED: an old file of the database was put back here and other servers hold it, so nothing would take the new lists: bring it up to date on its page first."),
     },
     handler: async (context) => {
       const db = database(context);
@@ -589,7 +589,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       requireHome(context, db.record.databaseId, "its access lists");
       const old = context.services.databases.oldFile(db.record.databaseId);
       if (old !== undefined && old.newCopyAt === null && context.services.peers.otherHolders(db.record.databaseId).length > 0) {
-        throw new ApiError("NOT_ALLOWED", "An old file of this database was put back on this server, and the other servers that hold it don't take changes from it: get a new copy first, then change the access lists");
+        throw new ApiError("NOT_ALLOWED", "An old file of this database was put back on this server, and the other servers that hold it don't take changes from it: bring it up to date on its page first, then change the access lists");
       }
       const problem = aclProblem(lists);
       if (problem !== undefined) {

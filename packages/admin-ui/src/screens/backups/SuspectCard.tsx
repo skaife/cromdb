@@ -35,6 +35,15 @@ export const REASONS: Readonly<Record<Suspect["reason"], { badge: string; text: 
   },
 };
 
+/** The words for one a sync brought, or an old copy: two versions that look the same to a sync. */
+export function sameClockWords(suspect: Pick<Suspect, "fromName">): { there: string; text: string } {
+  const other = suspect.fromName ?? "Another copy";
+  return {
+    there: suspect.fromName === undefined ? "In the other copy" : `On ${suspect.fromName}`,
+    text: `${other} has another version of this document that looks the same to a sync, so each keeps its own until someone chooses. Choose here, and it is settled on every server.`,
+  };
+}
+
 type Asking = "accept" | "discard" | undefined;
 
 /** Whether an error means the suspect was decided meanwhile, or the document changed. */
@@ -62,7 +71,9 @@ export function SuspectCard({ databaseId, suspect, onDecided, onStale }: { datab
     ...(suspect.currentDocument === undefined ? [] : [{ document: suspect.currentDocument, isPrimary: true, authorized: true, deleted: false }]),
     { document: suspect.document, isPrimary: suspect.currentDocument === undefined, authorized: true, deleted: deletion },
   ];
-  const labels = [...(suspect.currentDocument === undefined ? [] : ["Here now"]), "In the old copy"];
+  const clash = suspect.sameClock ? sameClockWords(suspect) : undefined;
+  const there = clash?.there ?? "In the old copy";
+  const labels = [...(suspect.currentDocument === undefined ? [] : ["Here now"]), there];
   const rows = conflictRows(versions);
   const ifVersion = suspect.current === null ? {} : { ifVersion: suspect.current };
 
@@ -107,16 +118,16 @@ export function SuspectCard({ databaseId, suspect, onDecided, onStale }: { datab
   return (
     <article className="card suspect" aria-label={`Suspect: document ${suspect.documentId}`}>
       <header className="suspect-head">
-        <span className={suspect.reason === "concurrent" ? "badge amber" : "badge red"}>{reason.badge}</span>
+        <span className={clash !== undefined || suspect.reason === "concurrent" ? "badge amber" : "badge red"}>{clash === undefined ? reason.badge : "Two versions"}</span>
         <span className="mono small" title={suspect.documentId}>
           {suspect.documentId}
         </span>
-        <span className="muted small">Recovered {formatDateTime(suspect.recoveredAt)}</span>
+        <span className="muted small">{clash === undefined ? "Recovered" : "Found"} {formatDateTime(suspect.recoveredAt)}</span>
       </header>
-      <p className="small">{reason.text}</p>
-      <div className="table-box conflict-table" tabIndex={0} role="region" aria-label={`Document ${suspect.documentId}: here and in the old copy, scrollable`}>
+      <p className="small">{clash?.text ?? reason.text}</p>
+      <div className="table-box conflict-table" tabIndex={0} role="region" aria-label={`Document ${suspect.documentId}: here and in the ${clash === undefined ? "old" : "other"} copy, scrollable`}>
         <table>
-          <caption className="visually-hidden">The document here now and in the old copy</caption>
+          <caption className="visually-hidden">The document here now and in the {clash === undefined ? "old" : "other"} copy</caption>
           <thead>
             <tr>
               <th scope="col">Field</th>
@@ -142,7 +153,7 @@ export function SuspectCard({ databaseId, suspect, onDecided, onStale }: { datab
                   Deleted <span className="badge amber">differs</span>
                 </th>
                 {versions.map((version, index) => (
-                  <td key={labels[index]}>{version.deleted ? "The old copy deleted the document" : "no"}</td>
+                  <td key={labels[index]}>{version.deleted ? `The ${clash === undefined ? "old" : "other"} copy deleted the document` : "no"}</td>
                 ))}
               </tr>
             ) : null}
@@ -175,20 +186,20 @@ export function SuspectCard({ databaseId, suspect, onDecided, onStale }: { datab
       {draft === undefined ? (
         <div className="actions">
           <button type="button" className="button primary" disabled={busy || readOnly !== undefined} title={readOnly} onClick={() => setAsking("accept")}>
-            {deletion ? "Accept: delete the document" : "Accept"}
+            {deletion ? "Accept: delete the document" : clash === undefined ? "Accept" : "Use the other version"}
           </button>
           {deletion ? null : (
             <button type="button" className="button" disabled={busy || readOnly !== undefined} title={readOnly} onClick={startEdits}>
-              Accept with my edits…
+              {clash === undefined ? "Accept with my edits…" : "Use it with my edits…"}
             </button>
           )}
           <button type="button" className="button" disabled={busy} onClick={() => setAsking("discard")}>
-            Discard
+            {clash === undefined ? "Discard" : "Keep the one here"}
           </button>
         </div>
       ) : (
         <div className="conflict-editor">
-          <h3 className="section-label">The old copy&apos;s version, with your edits</h3>
+          <h3 className="section-label">The {clash === undefined ? "old" : "other"} copy&apos;s version, with your edits</h3>
           <FieldRows rows={draft} problems={problems} readOnly={false} focusKey={focusKey} onChange={setDraft} />
           <div className="actions">
             <button
@@ -221,7 +232,7 @@ export function SuspectCard({ databaseId, suspect, onDecided, onStale }: { datab
 
       {asking === "accept" ? (
         <ConfirmDialog
-          title={deletion ? "Delete the document?" : "Accept the old copy's version?"}
+          title={deletion ? "Delete the document?" : `Accept the ${clash === undefined ? "old" : "other"} copy's version?`}
           confirmLabel={busy ? "Accepting…" : deletion ? "Delete it" : "Accept"}
           danger={deletion || suspect.reason === "absent"}
           busy={busy}
@@ -230,15 +241,25 @@ export function SuspectCard({ databaseId, suspect, onDecided, onStale }: { datab
         >
           <p>
             {deletion
-              ? "The document is deleted, as the old copy had it, on every replica when they sync."
+              ? `The document is deleted, as the ${clash === undefined ? "old" : "other"} copy had it, on every replica when they sync.`
               : suspect.reason === "absent"
                 ? "The document comes back as the old copy had it, on every replica when they sync. If someone deleted it on purpose, it comes back anyway."
                 : "It becomes the document, replacing what is here now, on every replica when they sync."}
           </p>
         </ConfirmDialog>
       ) : asking === "discard" ? (
-        <ConfirmDialog title="Discard this suspect?" confirmLabel={busy ? "Discarding…" : "Discard"} busy={busy} onConfirm={() => void decide("discard")} onCancel={() => setAsking(undefined)}>
-          <p>Nothing is written: the document stays as it is here. Recovering from the same copy again won&apos;t offer this version.</p>
+        <ConfirmDialog
+          title={clash === undefined ? "Discard this suspect?" : "Keep the version here?"}
+          confirmLabel={clash === undefined ? (busy ? "Discarding…" : "Discard") : busy ? "Keeping it…" : "Keep the one here"}
+          busy={busy}
+          onConfirm={() => void decide("discard")}
+          onCancel={() => setAsking(undefined)}
+        >
+          <p>
+            {clash === undefined
+              ? "Nothing is written: the document stays as it is here. Recovering from the same copy again won't offer this version."
+              : "The document stays as it is here, and becomes so on every server when they sync. The other version is dropped."}
+          </p>
         </ConfirmDialog>
       ) : null}
     </article>

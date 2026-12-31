@@ -18,6 +18,8 @@ export interface StoredSuspect {
   readonly recoveredAt: string;
   /** The old copy's version, as a primary row; null for a known version. */
   readonly version: DocumentEnvelope | null;
+  /** A sync brought it, with the clock of a version this replica held but other content (see Suspect.sameClock). */
+  readonly clash?: true;
 }
 
 // Synchronous on purpose: better-sqlite3 is synchronous and its transactions

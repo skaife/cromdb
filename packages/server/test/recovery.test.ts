@@ -21,8 +21,9 @@ let h: LoginHarness;
 beforeAll(async () => {
   h = await fakeHarness();
 });
-/** What only a database with an old file put back answers: old-files.test.ts checks those. */
-const ELSEWHERE = (route: Route, status: number) => route.operationId === "oldFileDone" && [204, 403, 404, 409].includes(status);
+/** What only a database with an old file put back answers, or one with a version a sync can't settle: old-files.test.ts and join-again.test.ts check those. */
+const ELSEWHERE = (route: Route, status: number) =>
+  (route.operationId === "oldFileDone" && [204, 403, 404, 409].includes(status)) || (route.operationId === "discardSuspect" && status === 409);
 
 afterAll(async () => {
   await h.close();
@@ -122,6 +123,7 @@ describe("a database's backups", () => {
       replaced: [],
       suspects: 0,
       suspectsCapped: false,
+      sameClock: 0,
     });
 
     const { replaced } = await writeThenRestore(notes);
@@ -424,6 +426,19 @@ describe("what every route here refuses", () => {
   });
 });
 
+describe("access lists other than the ones in force", () => {
+  it("are none usually, and for the database's admins only", async () => {
+    const { admin, ivy, sam, databaseId } = await withNotes();
+    const found = await admin.api("GET", `${base(databaseId)}/access-differences`);
+    expect([found.status, found.body]).toEqual([200, { differences: [] }]);
+    expect((await admin.api("POST", `${base(databaseId)}/access-differences/dismiss`)).status).toBe(204);
+    for (const [method, path] of [["GET", "access-differences"], ["POST", "access-differences/dismiss"]] as const) {
+      expect((await ivy.api(method, `${base(databaseId)}/${path}`)).status, path).toBe(403);
+      expect((await sam.api(method, `${base(databaseId)}/${path}`)).status, path).toBe(404);
+    }
+  });
+});
+
 describe("while a restore holds the database", () => {
   it("every route here answers 503 DATABASE_RESTORING", async () => {
     const { admin, databaseId, set } = await withNotes();
@@ -440,6 +455,8 @@ describe("while a restore holds the database", () => {
         ["POST", `${base(databaseId)}/suspects/k/discard`],
         ["POST", `${base(databaseId)}/adopt`],
         ["POST", `${base(databaseId)}/old-file/done`],
+        ["GET", `${base(databaseId)}/access-differences`],
+        ["POST", `${base(databaseId)}/access-differences/dismiss`],
       ] as [string, string, unknown?][]) {
         const response = await admin.api(method, path, body);
         expect([response.status, response.body.error?.code], `${method} ${path}`).toEqual([503, "DATABASE_RESTORING"]);

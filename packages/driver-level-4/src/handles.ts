@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DriverError, type Inspected, type Opened, type Principal, type Storage } from "@cromdb/driver";
-import { Session, describeDatabase, inspectDatabase, type Bookmark, type Database, type DatabaseDescription, type ReplicaTicket, type SqliteAdapter } from "cromdb";
+import { Session, describeDatabase, inspectDatabase, type Bookmark, type Database, type DatabaseDescription, type ReplicaTicket, type SqliteAdapter, type SyncHello } from "cromdb";
 import { openExisting, openForCreate, storageKey } from "./storage.js";
 
 /** The one database level this driver serves. */
@@ -45,7 +45,7 @@ export class Handles {
     this.#now = now;
   }
 
-  #openAs(principal: Principal, adapter: SqliteAdapter, options: { replicaName?: string; replicaOf?: ReplicaTicket; adopt?: boolean; bookmark?: Bookmark } = {}): Promise<Database> {
+  #openAs(principal: Principal, adapter: SqliteAdapter, options: { replicaName?: string; replicaOf?: ReplicaTicket; adopt?: boolean; bookmark?: Bookmark; peer?: SyncHello } = {}): Promise<Database> {
     return Session.withId(principal.id).openDatabase(adapter, { ...options, now: this.#now });
   }
 
@@ -177,6 +177,22 @@ export class Handles {
       const db = await this.#openAs(principal, adapter, { adopt: true, ...(bookmark === undefined ? {} : { bookmark }) });
       const opened = this.#register(adapter, this.#keyOf(storage), { databaseId: db.databaseId, instanceId: db.instanceId, level: db.level }, { principal, db });
       return { ...opened, retired: described.instanceId };
+    });
+  }
+
+  /**
+   * Opens storage that holds the ticket's database as the ticket's new
+   * replica, with all it holds. The engine does it in one transaction, so a
+   * refusal leaves the storage as it was: it is closed, never removed.
+   */
+  async join(storage: Storage, principal: Principal, ticket: ReplicaTicket, peer?: SyncHello): Promise<Opened> {
+    Session.withId(principal.id);
+    return this.#openExisting(storage, async (adapter, described) => {
+      if (described.level !== LEVEL) {
+        throw refuseLevel(described.level);
+      }
+      const db = await this.#openAs(principal, adapter, { adopt: true, replicaOf: ticket, ...(peer === undefined ? {} : { peer }) });
+      return this.#register(adapter, this.#keyOf(storage), { databaseId: db.databaseId, instanceId: db.instanceId, level: db.level }, { principal, db });
     });
   }
 

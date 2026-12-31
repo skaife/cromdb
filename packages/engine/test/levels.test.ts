@@ -504,13 +504,15 @@ describe("syncHello", () => {
       tip: { seq: aAdapter.lastSeq(), entry: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) as string },
       // a hasn't checked a hello of b's yet, so it has no tip of b's to tell.
       tips: {},
+      // For a replica that hasn't heard of a (see introducePeer).
+      registration: expect.objectContaining({ kind: "system" }) as unknown,
     });
     expect(JSON.parse(JSON.stringify(hello))).toEqual(hello);
     expect(Object.isFrozen(hello) && Object.isFrozen(hello.levels)).toBe(true);
     // Below level 4 there is no purge state to tell.
     const { a: three } = await pair(3);
     const old = await three.syncHello();
-    expect(["lastSeq", "knowledge", "horizons", "tip", "tips"].filter((key) => Object.hasOwn(old, key))).toEqual([]);
+    expect(["lastSeq", "knowledge", "horizons", "tip", "tips", "registration"].filter((key) => Object.hasOwn(old, key))).toEqual([]);
   });
 
   it("is admin only", async () => {

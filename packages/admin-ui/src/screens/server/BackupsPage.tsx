@@ -383,7 +383,9 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
       setOutcome({
         ok: true,
         text:
-          data.delivery === "now"
+          data.joined
+            ? `"${database.name}" here has joined ${data.fromName} again with all it holds. Now ${recover}`
+            : data.delivery === "now"
             ? `A new copy of "${database.name}" from ${data.fromName} is in place. Now ${recover}`
             : `A new copy of "${database.name}" was asked of ${data.fromName}: it comes in that server's next sync with this one. Then ${recover}`,
         recoverAt: `/databases/${encodeURIComponent(database.databaseId)}/backups`,

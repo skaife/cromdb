@@ -385,6 +385,30 @@ const MUTANTS: readonly { readonly fault: string; readonly caughtBy: string; rea
     },
   },
   {
+    fault: "opens an old file to join instead of joining",
+    caughtBy: "database.join gives an old file the ticket's identity, keeps what it holds, and syncs both ways",
+    around: (op, input, next) => (op === "database.join" ? next("database.open", { storage: record(input)["storage"] }) : next(op, input)),
+  },
+  {
+    fault: "drops the access lists a joined file had",
+    caughtBy: "database.join gives an old file the ticket's identity, keeps what it holds, and syncs both ways",
+    around: async (op, input, next) => (op === "acl.differences" ? { differences: [], ...(await next(op, input), {}) } : next(op, input)),
+  },
+  {
+    fault: "says it introduced a replica and doesn't",
+    caughtBy: "sync.introduce lets in a replica a ticket made, and not one that made its own identity",
+    around: (op, input, next) => (op === "sync.introduce" ? Promise.resolve({ introduced: true }) : next(op, input)),
+  },
+  {
+    fault: "makes an empty replica where the storage to join is missing",
+    caughtBy: "database.join refuses a used ticket, another database and missing storage, and leaves the storage as it was",
+    around: async (op, input, next) => {
+      if (op !== "database.join") return next(op, input);
+      const { peer: _peer, ...rest } = record(input);
+      return next(op, input).catch((error: { code?: string }) => (error.code === "NO_DATABASE" ? next("database.createFromTicket", rest) : Promise.reject(error)));
+    },
+  },
+  {
     fault: "database.close leaves the handle open",
     caughtBy: "database.close ends the handle",
     around: (op, input, next) => (op === "database.close" ? Promise.resolve({}) : next(op, input)),

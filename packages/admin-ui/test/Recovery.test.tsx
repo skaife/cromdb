@@ -39,6 +39,7 @@ const BACKUPS = {
   replaced: [{ name: "f.cromdb.2026-11-28T09-00-00Z", keptAt: "2026-11-28T09:00:00.000Z", bytes: 98_304 }],
   suspects: 2,
   suspectsCapped: false,
+  sameClock: 0,
 };
 
 const SUSPECTS = {
@@ -80,6 +81,27 @@ function start(path: string, routes: Record<string, Answer | ((sent: Sent) => An
 const posts = (sent: readonly Sent[], suffix: string) => sent.filter((s) => s.method === "POST" && s.url.split("?")[0]?.endsWith(suffix));
 
 afterEach(() => window.localStorage.clear());
+
+describe("two versions that look the same to a sync", () => {
+  const clash = { ...SUSPECTS.suspects[0], key: "doc-1|k/2", sameClock: true, fromName: "office-2" };
+
+  it("names the server that has the other one, and keeps the one here when asked", async () => {
+    const server = start("/databases/d-1/backups", {
+      [`GET ${BASE}/suspects`]: { body: { suspects: [clash], next: null } },
+      [`DELETE ${BASE}/suspects/${encodeURIComponent(clash.key)}`]: { status: 204 },
+      [`POST ${BASE}/suspects/${encodeURIComponent(clash.key)}/discard`]: { status: 204 },
+    });
+    const card = await screen.findByRole("article", { name: "Suspect: document doc-1" });
+    expect(card.textContent).toContain("office-2 has another version of this document that looks the same to a sync");
+    expect(within(card).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Field", "Here now", "On office-2"]);
+    expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Use the other version", "Use it with my edits…", "Keep the one here"]);
+    const user = userEvent.setup();
+    await user.click(within(card).getByRole("button", { name: "Keep the one here" }));
+    await user.click(within(await screen.findByRole("alertdialog", { name: "Keep the version here?" })).getByRole("button", { name: "Keep the one here" }));
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Suspect: document doc-1" })).toBeNull());
+    expect(server.sent.filter((s) => s.method !== "GET" && s.url.includes("/suspects/"))).toHaveLength(1);
+  });
+});
 
 describe("the Backups tab", () => {
   it("is for the database's admins, with the count of suspects waiting", async () => {

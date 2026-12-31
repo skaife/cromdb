@@ -33,7 +33,7 @@ import { DriverError, type Driver, type JsonObject } from "@cromdb/driver";
 import type { Fetch } from "../auth/oidc.js";
 import type { Sessions } from "../auth/sessions.js";
 import type { Bookmarks } from "../bookmarks.js";
-import type { Databases, OpenDatabase } from "../databases.js";
+import type { Databases, OpenDatabase, TicketTaken } from "../databases.js";
 import { Deployment, DeploymentError, newLinkId } from "../directory/deployment.js";
 import { SERVER_PRINCIPAL, type Directory } from "../directory/directory.js";
 import { DIRECTORY_HOME, type CatalogRecord, type ServerRecord } from "../directory/servers.js";
@@ -214,6 +214,12 @@ interface CopyWanted {
   readonly from: string;
   readonly requestedAt: string;
   readonly by: string;
+  /** The copy that joined with a ticket that came without its giver's hello: whether it was too old shows in the first sync. Until then the wait goes on. */
+  readonly joined?: string;
+  /** It was: an empty copy is wanted now, without asking anyone again. */
+  readonly empty?: true;
+  /** The server asked has seen it: if it comes round again without having delivered, it can't, and another is asked. */
+  readonly offered?: true;
 }
 
 /** How a new copy came: made now, or waiting for the giving server's next round with this one. */
@@ -221,8 +227,22 @@ export interface NewCopy {
   readonly from: string;
   readonly fromName: string;
   readonly delivery: "now" | "waiting";
-  /** Where the old file is kept, for Recover, when the copy was made now. */
+  /** Made now: whether this server's copy joined the others with what it holds. If not, it was too old for that, or can't be told apart: an empty copy took its place. */
+  readonly joined: boolean;
+  /** Where the old file is kept, for Recover, when an empty copy took its place now. */
   readonly replaced: string | null;
+}
+
+/** A ticket, with the hello of the server that gives it. */
+interface TicketGiven {
+  readonly ticket: JsonObject;
+  readonly hello: JsonObject;
+}
+
+/** The same as it arrives: servers up to 0.7.1 send no hello. */
+interface TicketTakenFrom {
+  readonly ticket: JsonObject;
+  readonly hello?: JsonObject | undefined;
 }
 
 export interface PeersOptions {
@@ -503,6 +523,7 @@ export class Peers {
 
   async hello(caller: PeerCaller, databaseId: string, hello: JsonObject): Promise<JsonObject> {
     const handle = this.#syncable(databaseId);
+    await this.#introduce(databaseId, handle, caller.serverId, hello);
     try {
       await this.#driver.call("sync.checkPeer", { handle, principal: SERVER_PRINCIPAL, hello });
     } catch (error) {
@@ -519,6 +540,24 @@ export class Peers {
     this.#servedCall(caller, 0, true);
     await this.#greeted(databaseId, caller.serverId);
     return ours.hello;
+  }
+
+  /**
+   * A server's copy that got a new identity from a third server is one this
+   * server's copy hasn't heard of, and never would if that server is its only
+   * link. The directory, which every server shares, says whose copy it is:
+   * then its registration is taken in, if another replica active here wrote
+   * it. Not for a server that was removed, or an identity that was removed
+   * from one: that server may not have heard of it yet. What goes wrong shows
+   * in the check of the hello that follows.
+   */
+  async #introduce(databaseId: string, handle: string, serverId: string, hello: JsonObject): Promise<void> {
+    const instanceId = Object.hasOwn(hello, "instanceId") ? hello["instanceId"] : undefined;
+    const server = this.#deployment.server(serverId);
+    if (typeof instanceId !== "string" || server === undefined || server.removed !== null || server.holds[databaseId] !== instanceId) return;
+    if (Object.hasOwn(this.#deployment.catalogEntry(databaseId)?.retired ?? {}, instanceId)) return;
+    const { introduced } = await this.#driver.call("sync.introduce", { handle, principal: SERVER_PRINCIPAL, hello }).catch(() => ({ introduced: false }));
+    if (introduced) this.#log(`Database ${databaseId}: ${this.#deployment.server(serverId)?.name ?? serverId}'s copy has a new identity, ${instanceId}, which the deployment's directory confirms`);
   }
 
   /** Before anything of a database leaves for another server. What goes wrong is logged, and shown on the Status page; the sync goes on. */
@@ -898,7 +937,10 @@ export class Peers {
     return {
       hello: async (hello) => {
         await this.#keepBookmark(databaseId);
-        return (await call<{ hello: JsonObject }>("hello", { hello })).hello;
+        const theirs = (await call<{ hello: JsonObject }>("hello", { hello })).hello;
+        const state = this.#options.databases.get(databaseId);
+        if (state?.status === "open") await this.#introduce(databaseId, state.handle, link.peer, theirs);
+        return theirs;
       },
       greeted: () => this.#greeted(databaseId, link.peer),
       exportSince: async (since, limit) => (await call<{ batch: JsonObject }>("export", { since, limit })).batch,
@@ -1091,6 +1133,8 @@ export class Peers {
     if (error instanceof PeerCallError) {
       if (error.failure === "unreachable") return new PeerError("PEER_UNREACHABLE", error.message);
       if (error.code === "LINK_EXISTS") return new PeerError("LINK_EXISTS", `${name} runs a link to this server already: one link per pair of servers`, error.details);
+      // Its own words: they say what to do first.
+      if (error.details?.["oldFile"] === true) return new PeerError("NOT_ALLOWED", error.message, { oldFile: true });
       return new PeerError("PEER_FAILED", `${name} refused: ${error.message}`, { ...(error.code === undefined ? {} : { code: error.code }), failure: error.failure });
     }
     return error instanceof PeerError ? error : new PeerError("PEER_FAILED", errorText(error));
@@ -1138,6 +1182,7 @@ export class Peers {
     const before = this.#seen.get(databaseId);
     const written = before !== undefined && now - before.written < SEEN_WRITE_MS ? before.written : now;
     this.#seen.set(databaseId, { at: now, written });
+    await this.#options.databases.syncedIn(databaseId);
     if (written === now) await this.#serverDb.putRecord("syncSeen", { databaseId, lastInAt: new Date(now).toISOString() }, { "/lastInAt": "datetime" });
   }
 
@@ -1607,13 +1652,14 @@ export class Peers {
   }
 
   /** As the server called: takes a ticket another server delivers. */
-  async receiveTicket(caller: PeerCaller, databaseId: string, ticket: JsonObject, replaces?: string): Promise<void> {
+  async receiveTicket(caller: PeerCaller, databaseId: string, ticket: JsonObject, replaces?: string, hello?: JsonObject): Promise<void> {
     if (replaces !== undefined) {
       const wanted = this.#serverDb.record("copyWanted", databaseId) as unknown as CopyWanted | undefined;
-      if (wanted === undefined || wanted.replaces !== replaces || wanted.from !== caller.serverId) {
+      if (wanted === undefined || wanted.joined !== undefined || wanted.replaces !== replaces || wanted.from !== caller.serverId) {
         throw new PeerError("NOT_ALLOWED", "This server didn't ask that server for a new copy of that database");
       }
-      await this.#takeNewCopy(databaseId, ticket, caller.serverId, wanted.by);
+      const taken = await this.#takeNewCopy(databaseId, { ticket, hello }, caller.serverId, wanted.by, wanted.empty === true);
+      if (taken.replaced === null && hello === undefined) await this.#serverDb.putRecord("copyWanted", { ...wanted, joined: await this.#instanceOf(taken.state) }, { "/requestedAt": "datetime" });
       return;
     }
     if (this.#options.databases.get(databaseId) !== undefined) throw new PeerError("ALREADY_HELD", "This server holds that database already");
@@ -1635,40 +1681,97 @@ export class Peers {
     return mine.map((entry) => ({ databaseId: entry.databaseId, ticket: entry.ticket }));
   }
 
-  /** As the server called: the new copies this server wants from the caller, which runs the link. */
-  copiesWantedFrom(caller: PeerCaller): { databaseId: string; replaces: string }[] {
-    return (this.#serverDb.records("copyWanted") as unknown as CopyWanted[]).filter((entry) => entry.from === caller.serverId).map((entry) => ({ databaseId: entry.databaseId, replaces: entry.replaces }));
+  /**
+   * As the server called: the new copies this server wants from the caller,
+   * which runs the link. The caller asks at the start of each of its rounds,
+   * so this is also where a copy that joined without its giver's hello is
+   * looked at: synced, it is done; found too old, it is asked for again, for
+   * an empty copy this time.
+   */
+  async copiesWantedFrom(caller: PeerCaller): Promise<{ databaseId: string; replaces: string; hello: boolean }[]> {
+    const wanted: { databaseId: string; replaces: string; hello: boolean }[] = [];
+    for (const entry of (this.#serverDb.records("copyWanted") as unknown as CopyWanted[]).filter((one) => one.from === caller.serverId)) {
+      const { databaseId, joined } = entry;
+      const state = this.#options.databases.get(databaseId);
+      if (state?.status !== "open" || (await this.#instanceOf(state)) !== (joined ?? entry.replaces)) {
+        // It got another copy meanwhile, or the server stopped just after it got this one.
+        await this.#serverDb.deleteRecord("copyWanted", databaseId);
+        continue;
+      }
+      if (joined === undefined) {
+        const next = entry.offered === true ? this.#runnerAfter(databaseId, entry.from) : entry.from;
+        const { offered: _offered, ...rest } = entry;
+        await this.#serverDb.putRecord("copyWanted", { ...rest, from: next, ...(next === caller.serverId ? { offered: true } : {}) }, { "/requestedAt": "datetime" });
+        if (next === caller.serverId) wanted.push({ databaseId, replaces: entry.replaces, hello: true });
+      } else if (await this.#isStale(state)) {
+        const { joined: _joined, ...rest } = entry;
+        await this.#serverDb.putRecord("copyWanted", { ...rest, replaces: joined, empty: true, offered: true }, { "/requestedAt": "datetime" });
+        this.#log(`Database ${JSON.stringify(state.record.name)} was too old to join the others: an empty copy is asked of ${this.#deployment.server(entry.from)?.name ?? entry.from}`);
+        wanted.push({ databaseId, replaces: joined, hello: true });
+      } else if (this.#options.databases.oldFile(databaseId)?.joinedAt == null) {
+        await this.#serverDb.deleteRecord("copyWanted", databaseId);
+      }
+    }
+    return wanted;
+  }
+
+  /** The servers that hold a database and run a link to this one, which can bring it a ticket in their rounds. */
+  #runners(databaseId: string): ServerRecord[] {
+    return this.#deployment
+      .holders(databaseId)
+      .filter((server) => server.serverId !== this.serverId && this.#deployment.links().some((link) => link.runner === server.serverId && link.peer === this.serverId && link.status === "active"));
+  }
+
+  /** The one to ask after serverId, in turn; the same if there is no other. */
+  #runnerAfter(databaseId: string, serverId: string): string {
+    const runners = this.#runners(databaseId).map((server) => server.serverId);
+    return runners[(runners.indexOf(serverId) + 1) % Math.max(1, runners.length)] ?? serverId;
+  }
+
+  async #instanceOf(state: OpenDatabase): Promise<string> {
+    return (await this.#driver.call("database.info", { handle: state.handle })).instanceId;
+  }
+
+  async #isStale(state: OpenDatabase): Promise<boolean> {
+    return (await this.#driver.call("sync.state", { handle: state.handle, principal: SERVER_PRINCIPAL })).stale;
   }
 
   /**
-   * As the server called: a ticket for the caller, for a database held here.
-   * With replaces, a new copy in place of the caller's copy: that copy is
-   * retired here first, so its changes are refused from then on.
+   * As the server called: a ticket for the caller, for a database held here,
+   * with this server's hello. With replaces, for the caller's copy to join
+   * again or be replaced: the identity it has is retired here first, so its
+   * changes under it are refused from then on. anyway: even though this
+   * server's own copy is from an old file (see #giveNewCopy).
    */
-  async requestTicket(caller: PeerCaller, databaseId: string, replaces?: string): Promise<JsonObject> {
+  async requestTicket(caller: PeerCaller, databaseId: string, replaces?: string, anyway = false): Promise<TicketGiven> {
     const state = this.#heldHere(databaseId);
     const target = this.#deployment.server(caller.serverId);
     if (target === undefined) throw new PeerError("NOT_FOUND", "This server doesn't know the asking server yet");
-    if (replaces !== undefined) return (await this.#giveNewCopy(state, target, replaces)).ticket;
+    if (replaces !== undefined) return this.#giveNewCopy(state, target, replaces, anyway);
     if (Object.hasOwn(target.holds, databaseId)) throw new PeerError("ALREADY_HELD", `${target.name} holds this database already`);
     const { ticket } = await this.#register(state, target);
     this.#log(`Gave ${target.name} a ticket for database ${JSON.stringify(state.record.name)}`);
-    return ticket;
+    return { ticket, hello: await this.#helloOf(state) };
+  }
+
+  async #helloOf(state: OpenDatabase): Promise<JsonObject> {
+    return (await this.#driver.call("sync.hello", { handle: state.handle, principal: SERVER_PRINCIPAL })).hello;
   }
 
   /** In a round this server runs: collects the tickets the peer kept for it, and makes those replicas. */
   async #collectTickets(link: RunLink): Promise<void> {
-    const answer = await callPeer<{ tickets: { databaseId: string; ticket: JsonObject }[]; wanted?: { databaseId: string; replaces: string }[] }>(this.#options.fetch, link.peerUrl, "/tickets", {
+    const answer = await callPeer<{ tickets: { databaseId: string; ticket: JsonObject }[]; wanted?: { databaseId: string; replaces: string; hello?: boolean }[] }>(this.#options.fetch, link.peerUrl, "/tickets", {
       token: link.token,
     });
     const { tickets } = answer;
-    for (const { databaseId, replaces } of answer.wanted ?? []) {
+    for (const { databaseId, replaces, hello: takesHello } of answer.wanted ?? []) {
       const target = this.#deployment.server(link.peer);
       const state = this.#options.databases.get(databaseId);
       if (target === undefined || state?.status !== "open") continue;
       try {
-        const { ticket } = await this.#giveNewCopy(state, target, replaces);
-        await callPeer(this.#options.fetch, link.peerUrl, "/tickets/deliver", { body: { databaseId, ticket, replaces }, token: link.token });
+        const { ticket, hello } = await this.#giveNewCopy(state, target, replaces);
+        // Servers up to 0.7.1 refuse a body with anything they don't know.
+        await callPeer(this.#options.fetch, link.peerUrl, "/tickets/deliver", { body: { databaseId, ticket, replaces, ...(takesHello === true ? { hello } : {}) }, token: link.token });
       } catch (error) {
         this.#log(`Giving ${target.name} a new copy of database ${JSON.stringify(state.record.name)} failed: ${errorText(error)}`);
       }
@@ -1692,39 +1795,83 @@ export class Peers {
   // A new copy in place of this server's
 
   /**
-   * Gets a new copy of a database held here from another server that holds
-   * it: for a copy that is stale, went back, or is otherwise bad. The giving
-   * server retires this server's copy and makes a ticket; the old file is
-   * kept in databases/replaced, for Recover. Over a link this server runs it
-   * is done at once; when the other server runs the link, it is done in that
-   * server's next round. LINK_NEEDED when neither runs a link to the other.
+   * Brings this server's replica of a database up to date with a ticket from
+   * another server that holds it: for a file that went back, one that is
+   * stale, or any other bad file. If it can, the copy joins the others with all it
+   * holds: its changes go out and what it missed comes in. If not, an empty
+   * copy takes its place and the old file is kept for Recover (see
+   * Databases.takeTicket). Either way the server that gives the ticket
+   * retires the identity the copy had.
+   *
+   * Over a link this server runs it is done at once, with the first of those
+   * servers that can; when only others run links to this one, in the next
+   * round of one of them. LINK_NEEDED when there is no link at all.
    */
   async newCopy(databaseId: string, by: string): Promise<NewCopy> {
     const state = this.#heldHere(databaseId);
     const holders = this.#deployment.holders(databaseId).filter((server) => server.serverId !== this.serverId);
     if (holders.length === 0) throw new PeerError("NOT_ALLOWED", "No other server holds this database: restore it from a backup instead");
-    const { instanceId: replaces } = await this.#driver.call("database.info", { handle: state.handle });
-    const run = this.runLinks().find((link) => holders.some((server) => server.serverId === link.peer));
-    if (run !== undefined) {
-      const fromName = this.#deployment.server(run.peer)?.name ?? run.peer;
-      let answer: { ticket: JsonObject };
-      try {
-        answer = await callPeer(this.#options.fetch, run.peerUrl, "/tickets/request", { body: { databaseId, replaces }, token: run.token });
-      } catch (error) {
-        throw this.#asPeerError(error, fromName);
-      }
-      const replaced = await this.#takeNewCopy(databaseId, answer.ticket, run.peer, by);
+    const runs = this.runLinks().filter((link) => holders.some((server) => server.serverId === link.peer));
+    if (runs.length > 0) {
+      const { run, given } = await this.#askForTicket(state, runs, holders.length);
+      const from = { from: run.peer, fromName: this.#deployment.server(run.peer)?.name ?? run.peer };
+      let taken = await this.#takeNewCopy(databaseId, given, run.peer, by, false);
       await this.runRound(run.linkId);
-      return { from: run.peer, fromName, delivery: "now", replaced };
+      if (taken.replaced === null && (await this.#isStale(taken.state))) {
+        // Too old after all, which only that sync could show: the giving
+        // server sent no hello, or purged in between.
+        this.#log(`Database ${JSON.stringify(state.record.name)} was too old to join the others: it gets an empty copy`);
+        const again = await this.#ask(run, databaseId, await this.#instanceOf(taken.state), false);
+        taken = await this.#takeNewCopy(databaseId, again, run.peer, by, true);
+        await this.runRound(run.linkId);
+      }
+      return { ...from, delivery: "now", joined: taken.replaced === null, replaced: taken.replaced };
     }
-    const runner = holders.find((server) => this.#deployment.links().some((link) => link.runner === server.serverId && link.peer === this.serverId && link.status === "active"));
+    const [runner] = this.#runners(databaseId);
     if (runner === undefined) {
       throw new PeerError("LINK_NEEDED", "There is no link between this server and another that holds this database: link to one first", { serverId: holders[0]?.serverId ?? null });
     }
-    const wanted: CopyWanted = { databaseId, replaces, from: runner.serverId, requestedAt: this.#now().toISOString(), by };
+    const wanted: CopyWanted = { databaseId, replaces: await this.#instanceOf(state), from: runner.serverId, requestedAt: this.#now().toISOString(), by };
     await this.#serverDb.putRecord("copyWanted", { ...wanted }, { "/requestedAt": "datetime" });
     this.#log(`A new copy of database ${JSON.stringify(state.record.name)} asked of ${runner.name} by ${by}: it comes in that server's next round with this one`);
-    return { from: runner.serverId, fromName: runner.name, delivery: "waiting", replaced: null };
+    return { from: runner.serverId, fromName: runner.name, delivery: "waiting", joined: false, replaced: null };
+  }
+
+  /**
+   * A ticket from the first server that gives one. One whose own copy is from
+   * an old file says no while others hold the database, as they may have
+   * changes it lost. If every one of them says so there is no better copy,
+   * and the first is asked again.
+   */
+  async #askForTicket(state: OpenDatabase, runs: readonly RunLink[], holders: number): Promise<{ run: RunLink; given: TicketTakenFrom }> {
+    const { databaseId } = state.record;
+    const replaces = await this.#instanceOf(state);
+    const refusals: PeerError[] = [];
+    for (const run of runs) {
+      // The directory first: that server may not have heard yet of the
+      // identity this copy has, if it got it at a start just now.
+      await this.runRound(run.linkId).catch(() => undefined);
+      try {
+        return { run, given: await this.#ask(run, databaseId, replaces, false) };
+      } catch (error) {
+        if (!(error instanceof PeerError)) throw error;
+        refusals.push(error);
+      }
+    }
+    const [first] = runs;
+    if (first !== undefined && refusals.length === holders && refusals.every((error) => error.details?.["oldFile"] === true)) {
+      return { run: first, given: await this.#ask(first, databaseId, replaces, true) };
+    }
+    // What a server said matters more than one that can't be reached.
+    throw refusals.find((error) => error.details?.["oldFile"] === true) ?? refusals.find((error) => error.code !== "PEER_UNREACHABLE") ?? refusals[0] ?? new PeerError("PEER_FAILED", "No server gave a ticket");
+  }
+
+  async #ask(run: RunLink, databaseId: string, replaces: string, anyway: boolean): Promise<TicketTakenFrom> {
+    try {
+      return await callPeer(this.#options.fetch, run.peerUrl, "/tickets/request", { body: { databaseId, replaces, ...(anyway ? { anyway } : {}) }, token: run.token });
+    } catch (error) {
+      throw this.#asPeerError(error, this.#deployment.server(run.peer)?.name ?? run.peer);
+    }
   }
 
   /** The new copies this server waits for, by database ID: who from, and since when. */
@@ -1733,29 +1880,49 @@ export class Peers {
     return new Map(wanted.map((entry) => [entry.databaseId, { from: entry.from, fromName: this.#deployment.server(entry.from)?.name ?? entry.from, requestedAt: entry.requestedAt }]));
   }
 
-  /** As the giving server: retires the asking server's copy here and makes a ticket for a new one. */
-  async #giveNewCopy(state: OpenDatabase, target: ServerRecord, replaces: string): Promise<{ ticket: JsonObject }> {
+  /**
+   * As the giving server: retires the asking server's copy here and makes a
+   * ticket for it to join again or be replaced. Not while this server's own
+   * copy is from an old file and a third server holds the database too, whose
+   * copy may have what this one lost, unless asked anyway.
+   */
+  async #giveNewCopy(state: OpenDatabase, target: ServerRecord, replaces: string, anyway = false): Promise<TicketGiven> {
     const { databaseId } = state.record;
     if (target.holds[databaseId] !== replaces) throw new PeerError("NOT_ALLOWED", `That isn't ${target.name}'s copy of this database`);
+    const others = this.otherHolders(databaseId).filter((server) => server.serverId !== target.serverId);
+    const old = this.#options.databases.oldFile(databaseId);
+    if (!anyway && others.length > 0 && old !== undefined && old.newCopyAt === null && old.joinedAt === null) {
+      const name = this.#deployment.self?.name ?? "This server";
+      throw new PeerError("NOT_ALLOWED", `${name} is using an old file of this database itself: bring that up to date first, on ${name}, or link this server to ${others.map((server) => server.name).join(" or ")}`, { oldFile: true });
+    }
     try {
       await this.#driver.call("replicas.retire", { handle: state.handle, principal: SERVER_PRINCIPAL, instanceId: replaces });
     } catch (error) {
-      // Not known here yet: it never synced with this copy, so it has nothing to refuse.
-      if (!(error instanceof DriverError && error.code === "NOT_FOUND")) throw error;
+      // NOT_FOUND: not known here yet; it never synced with this copy, so it has nothing to refuse.
+      if (!(error instanceof DriverError && error.code === "NOT_FOUND")) throw this.#cantGive(error);
     }
-    const answer = await this.#register(state, target);
-    this.#log(`Gave ${target.name} a new copy of database ${JSON.stringify(state.record.name)}; its old copy is retired`);
-    return answer;
+    try {
+      const { ticket } = await this.#register(state, target);
+      const hello = await this.#helloOf(state);
+      this.#log(`Gave ${target.name} a ticket for its copy of database ${JSON.stringify(state.record.name)}; the identity that copy had is retired`);
+      return { ticket, hello };
+    } catch (error) {
+      throw this.#cantGive(error);
+    }
   }
 
-  /** Puts the new copy in place: the old file kept for Recover. Returns where it is kept. */
-  async #takeNewCopy(databaseId: string, ticket: JsonObject, from: string, by: string): Promise<string> {
+  #cantGive(error: unknown): unknown {
+    return error instanceof DriverError ? new PeerError("NOT_ALLOWED", `${this.#deployment.self?.name ?? "This server"}'s own copy can't give a new one: ${error.message}`, { code: error.code }) : error;
+  }
+
+  /** Joins with what the copy here holds, or puts an empty copy in its place. */
+  async #takeNewCopy(databaseId: string, { ticket, hello }: TicketTakenFrom, from: string, by: string, empty: boolean): Promise<TicketTaken> {
     const fromName = this.#deployment.server(from)?.name ?? from;
-    const { replaced } = await this.#options.databases.replaceFromTicket({ ticket, databaseId, from: fromName, by, now: this.#now() });
+    const taken = await this.#options.databases.takeTicket({ ticket, peer: hello, databaseId, from: fromName, by, now: this.#now(), empty });
     await this.#serverDb.deleteRecord("copyWanted", databaseId).catch(() => undefined);
     this.#held.delete(databaseId);
     await this.#reconcileDatabases();
-    return replaced;
+    return taken;
   }
 
   /**

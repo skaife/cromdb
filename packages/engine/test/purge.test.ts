@@ -488,7 +488,8 @@ describe("raiseLevel", () => {
 describe("hellos and batches at level 4", () => {
   it("need knowledge, horizons and lastSeq in a hello", async () => {
     const [a] = (await replicas(1)) as [Replica];
-    const hello = { ...(await a.db.syncHello()) } as Record<string, unknown>;
+    // The registration is for introducePeer alone: a check doesn't read it.
+    const { registration: _registration, ...hello } = { ...(await a.db.syncHello()) } as Record<string, unknown>;
     expect(parseHello(hello)).toEqual(hello);
     for (const key of ["lastSeq", "knowledge", "horizons"]) {
       const { [key]: _gone, ...rest } = hello;

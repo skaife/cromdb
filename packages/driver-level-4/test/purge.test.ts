@@ -162,3 +162,29 @@ describe("compact through the driver", () => {
     // 400 writes, each waiting for the disk.
   }, 60_000);
 });
+
+describe("joining storage that holds the database", () => {
+  it("is refused when it lacks what the others purged, with nothing written and the ticket still good", async () => {
+    const { driver, advanceDays } = clockedDriver();
+    const path = dir.path();
+    const a = side(await driver.call("database.create", { storage: { kind: "memory" }, principal: ALICE }));
+    const { ticket: first } = await driver.call("replicas.register", a.on);
+    const b = side(await driver.call("database.createFromTicket", { storage: { kind: "sqlite", path }, principal: ALICE, ticket: first }));
+    const { document } = await driver.call("documents.create", { ...a.on, content: { n: 1 } });
+    await pull(driver, a, b);
+    await driver.call("documents.delete", { ...a.on, id: document.id, ifVersion: document.version });
+    advanceDays(100);
+    expect((await driver.call("database.purge", a.on)).tombstones).toBe(1);
+    const { ticket } = await driver.call("replicas.register", a.on);
+    const { hello: peer } = await driver.call("sync.hello", a.on);
+    await driver.call("database.close", { handle: b.handle });
+    expect((await refusal(driver.call("database.join", { storage: { kind: "sqlite", path }, principal: ALICE, ticket, peer }))).code).toBe("STALE_REPLICA");
+    const again = side(await driver.call("database.open", { storage: { kind: "sqlite", path } }));
+    expect(again.instanceId).toBe(b.instanceId);
+    expect((await driver.call("documents.get", { ...again.on, id: document.id })).document?.content).toEqual({ n: 1 });
+    const fresh = side(await driver.call("database.createFromTicket", { storage: { kind: "memory" }, principal: ALICE, ticket }));
+    await pull(driver, a, fresh);
+    expect((await driver.call("documents.find", { ...fresh.on, limit: 10 })).documents).toEqual([]);
+    await driver.shutdown();
+  });
+});

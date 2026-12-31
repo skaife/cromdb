@@ -4,6 +4,7 @@ export { Session, type SessionKind } from "./session.js";
 export {
   describeDatabase,
   inspectDatabase,
+  type AccessDifference,
   type Database,
   type DatabaseAccess,
   type DatabaseDescription,

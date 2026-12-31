@@ -52,6 +52,8 @@ export interface ModelFaults {
   skipRewindCheck?: boolean;
   /** Recover leaves out versions of documents this replica doesn't have. */
   recoverSkipsAbsent?: boolean;
+  /** Recover leaves behind the versions still waiting on the old copy for a decision. */
+  recoverSkipsWaiting?: boolean;
   /** Recover takes versions this replica already has, or has superseded, as suspects too. */
   recoverTakesKnown?: boolean;
   /** Recover goes by the clock alone, as engines before 0.8.2: a version with the clock of one here is known, whatever it says. */
@@ -802,21 +804,29 @@ export class Model {
     return [...(primary === undefined ? [] : [primary]), ...this.#conflictRows(replica, primaryId)];
   }
 
-  /** As Database.recover: every version only old has becomes a pending suspect here, once. Returns how many were new. */
+  /** As Database.recover: every version only old has, those still waiting there for a decision included, becomes a pending suspect here, once. Returns how many were new. */
   recover(replica: ModelReplica, old: ModelReplica): number | "refused" {
     if (replica.blocked || old.id === replica.id) {
       return "refused";
     }
     let added = 0;
-    const primaries = [...old.rows.values()]
-      .filter((row) => row.kind === "document" && row.conflictOf === undefined)
-      .sort((a, b) => (a.id < b.id ? -1 : 1));
-    for (const primary of primaries) {
+    const waiting = this.faults.recoverSkipsWaiting ? [] : this.pending(old);
+    const primaries = new Map(waiting.map(({ primaryId, version }) => [primaryId, { id: primaryId, parentId: version.parentId }]));
+    for (const row of old.rows.values()) {
+      if (row.kind === "document" && row.conflictOf === undefined) primaries.set(row.id, row);
+    }
+    for (const primary of [...primaries.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
       const here = this.#versions(replica, primary.id);
       if (here.length === 0 && this.faults.recoverSkipsAbsent) {
         continue;
       }
-      for (const version of this.#versions(old, primary.id)) {
+      const versions = this.#versions(old, primary.id);
+      for (const { primaryId, version } of waiting) {
+        if (primaryId === primary.id && !versions.some((row) => compare(row.vectorClock, version.vectorClock) === "equal" && says(row) === says(version))) {
+          versions.push(version);
+        }
+      }
+      for (const version of versions) {
         const same = (row: DocumentEnvelope) => says(row) === says(version) || this.faults.recoverTrustsClock === true;
         const equal = here.filter((row) => compare(version.vectorClock, row.vectorClock) === "equal");
         const before = here.some((row) => compare(version.vectorClock, row.vectorClock) === "before");

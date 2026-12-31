@@ -5,12 +5,13 @@
 // (bookmarks.ts). An old file someone put back goes on under a new identity,
 // so what is saved in it can't be mistaken for what it once held: nothing is
 // refused, and nothing is lost. Other servers that hold the database don't
-// take its changes until it gets a new copy; the server's pages say so.
+// take its changes until it joins them again with a ticket from one of them
+// (takeTicket); the server's pages say so.
 
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { Driver, JsonObject } from "@cromdb/driver";
+import { DriverError, type Driver, type JsonObject } from "@cromdb/driver";
 import { adopt, checkSet, copyInto, RestoreError } from "./backups/restore.js";
 import type { Bookmarks, Verdict } from "./bookmarks.js";
 import { restrict, type DataPaths } from "./data-dir.js";
@@ -28,6 +29,29 @@ export type OpenDatabase = Extract<DatabaseState, { status: "open" }>;
 /** How long a database file replaced by a restore is kept, in its databases/replaced folder. */
 export const REPLACED_KEEP_DAYS = 30;
 const REPLACED_NAME = /^(.+\.cromdb)\.(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)$/;
+
+/** What the engine refuses a join with, having written nothing: then an empty copy takes the file's place. */
+const CANT_JOIN: ReadonlySet<string> = new Set(["STALE_REPLICA", "REWIND_DETECTED", "NOT_SUPPORTED", "SYNC_MISMATCH", "ACCESS_DENIED"]);
+
+/** A ticket for a database this server holds, from another server that holds it. */
+export interface TakeTicket {
+  readonly ticket: JsonObject;
+  /** The hello of the server that gave it, taken with it; servers up to 0.7.1 send none. */
+  readonly peer?: JsonObject | undefined;
+  readonly databaseId: string;
+  /** Who gave it and who asked for it, for the log. */
+  readonly from: string;
+  readonly by: string;
+  readonly now: Date;
+  /** Don't join with what the file holds: an empty copy, the file kept for Recover. */
+  readonly empty?: boolean;
+}
+
+export interface TicketTaken {
+  readonly state: OpenDatabase;
+  /** null: the file joined the others with all it holds. Else it was replaced, and is kept there, relative to the data directory. */
+  readonly replaced: string | null;
+}
 
 /** What restoring one database did. */
 export interface DatabaseRestore {
@@ -179,7 +203,7 @@ export class Databases {
         finished = (await this.#driver.call("sync.state", { handle, principal: SERVER_PRINCIPAL })).backupOf === undefined;
         await this.#driver.call("database.close", { handle });
         const notice = this.oldFile(record.databaseId);
-        if (finished && notice !== undefined) await keepOldFile(this.#serverDb, { ...notice, instanceId, newCopyAt: this.#now().toISOString(), replaced: basename(aside) });
+        if (finished && notice !== undefined) await keepOldFile(this.#serverDb, { ...notice, instanceId, newCopyAt: this.#now().toISOString(), replaced: basename(aside), joinedAt: null });
       } catch {
         finished = false;
       }
@@ -202,7 +226,7 @@ export class Databases {
     const notice: OldFile =
       pending !== undefined && pending.instanceId === null && pending.was === old.instanceId
         ? pending
-        : { databaseId, was: old.instanceId, instanceId: null, noticedAt: this.#now().toISOString(), found: old.by, fileChangeAt: old.fileChangeAt, lastKnownAt: old.lastKnownAt, newCopyAt: null, replaced: null };
+        : { databaseId, was: old.instanceId, instanceId: null, noticedAt: this.#now().toISOString(), found: old.by, fileChangeAt: old.fileChangeAt, lastKnownAt: old.lastKnownAt, newCopyAt: null, replaced: null, joinedAt: null };
     await keepOldFile(this.#serverDb, notice);
     let { bookmark } = old;
     const { levels } = await this.#driver.call("driver.info", {});
@@ -578,26 +602,82 @@ export class Databases {
   }
 
   /**
-   * Puts a new copy, made from another server's ticket, in place of this
-   * server's copy of a database: the live file is closed and kept aside in
-   * databases/replaced (for REPLACED_KEEP_DAYS), where Recover finds it, and
-   * the new replica takes its place under the same file name. The registry
-   * record stays as it is. If making the new copy fails, the old file is put
-   * back and opened again. Waits while a backup or a create runs; requests
-   * meanwhile are DATABASE_RESTORING.
+   * This server's copy of a database joins the others with a ticket another
+   * server gave: it takes the ticket's identity and keeps what it holds, so
+   * its own changes go out with the next syncs as the others' come in. The
+   * same file stays in place, and it happened or it didn't: the engine does
+   * it in one step.
+   *
+   * A copy that can't join (it lacks what the others purged; it was written
+   * to after it went back, before that was noticed; it is a backup) is
+   * replaced: an empty copy from the same ticket takes its place, and the old
+   * file is kept in databases/replaced for REPLACED_KEEP_DAYS, where Recover
+   * finds it. If making that fails, the old file is put back and opened
+   * again. empty asks for this at once.
+   *
+   * peer is the hello of the server that gave the ticket; servers up to 0.7.1
+   * send none, and then only the first sync shows whether the file was too
+   * old. The registry record stays as it is. Waits while a backup or a create
+   * runs; requests meanwhile are DATABASE_RESTORING.
    */
-  replaceFromTicket(options: { readonly ticket: JsonObject; readonly databaseId: string; readonly from: string; readonly by: string; readonly now: Date }): Promise<{ state: OpenDatabase; replaced: string }> {
+  takeTicket(options: TakeTicket): Promise<TicketTaken> {
     return this.#inTurn(async () => {
       this.#restoring.add(options.databaseId);
       try {
-        return await this.#replaceFromTicket(options);
+        const joined = options.empty === true ? "asked for an empty one" : await this.#join(options);
+        if (typeof joined !== "string") return joined;
+        const { state, replaced } = await this.#replaceFromTicket(options, joined);
+        return { state, replaced };
       } finally {
         this.#restoring.delete(options.databaseId);
       }
     });
   }
 
-  async #replaceFromTicket(options: { readonly ticket: JsonObject; readonly databaseId: string; readonly from: string; readonly by: string; readonly now: Date }): Promise<{ state: OpenDatabase; replaced: string }> {
+  /** The database's file joins the others as it is; or why it can't, with the file closed and as it was. */
+  async #join({ ticket, peer, databaseId, from, by, now }: TakeTicket): Promise<TicketTaken | string> {
+    const before = this.#byId.get(databaseId);
+    if (before === undefined) throw new Error(`Database ${databaseId} isn't on this server`);
+    if (before.status !== "open") return before.reason;
+    const path = join(this.#paths.databases, before.record.file);
+    await this.#bookmarks?.replacing(databaseId, before.handle, null);
+    await this.#driver.call("database.close", { handle: before.handle });
+    let opened: { handle: string; instanceId: string };
+    try {
+      opened = await this.#driver.call("database.join", { storage: serverFile(path), principal: SERVER_PRINCIPAL, ticket, ...(peer === undefined ? {} : { peer }) });
+    } catch (error) {
+      this.#byId.set(databaseId, await this.#openOne(before.record, this.#serverDb.identity.directoryDatabaseId));
+      if (error instanceof DriverError && CANT_JOIN.has(error.code)) return error.message;
+      throw error;
+    }
+    const state: OpenDatabase = { record: before.record, status: "open", handle: opened.handle };
+    this.#byId.set(databaseId, state);
+    const notice = this.oldFile(databaseId);
+    if (notice !== undefined) {
+      if (peer === undefined) await keepOldFile(this.#serverDb, { ...notice, instanceId: opened.instanceId, joinedAt: now.toISOString() });
+      else await this.#serverDb.deleteRecord("oldFile", databaseId);
+    }
+    await this.#settle(databaseId, opened.handle);
+    this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) joined the other servers' copies with a ticket from ${from}, by ${by}: it keeps what it holds, as instance ${opened.instanceId}`);
+    return { state, replaced: null };
+  }
+
+  /**
+   * A sync brought in what another server holds. A file that joined without
+   * its giver's hello wasn't too old, then, and there is nothing left to do
+   * about it; an empty copy that took its place now knows the identity the
+   * file had before it went back, and retires it.
+   */
+  async syncedIn(databaseId: string): Promise<void> {
+    const notice = this.oldFile(databaseId);
+    const state = this.#byId.get(databaseId);
+    if (notice === undefined || state?.status !== "open") return;
+    if (notice.joinedAt !== null) await this.#serverDb.deleteRecord("oldFile", databaseId);
+    else if (notice.newCopyAt !== null) await this.#retireWas(state.handle, notice.was);
+  }
+
+  /** An empty copy from the ticket in place of the file here, which is kept aside: why it didn't join is logged. */
+  async #replaceFromTicket(options: TakeTicket, why: string): Promise<{ state: OpenDatabase; replaced: string }> {
     const { databaseId } = options;
     const before = this.#byId.get(databaseId);
     if (before === undefined) throw new Error(`Database ${databaseId} isn't on this server`);
@@ -620,11 +700,11 @@ export class Databases {
       if (notice !== undefined) {
         // What is left of it: recovering from the file kept.
         const { instanceId } = await this.#driver.call("database.info", { handle: opened.handle });
-        await keepOldFile(this.#serverDb, { ...notice, instanceId, newCopyAt: options.now.toISOString(), replaced: basename(kept) });
+        await keepOldFile(this.#serverDb, { ...notice, instanceId, newCopyAt: options.now.toISOString(), replaced: basename(kept), joinedAt: null });
       }
       await this.#settle(databaseId, opened.handle);
       const replaced = `databases/replaced/${basename(kept)}`;
-      this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) has a new copy from ${options.from}, by ${options.by}; the old file is kept as ${replaced}`);
+      this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) has a new copy from ${options.from}, by ${options.by}; the old file is kept as ${replaced}. It couldn't join the others: ${why}`);
       return { state, replaced };
     } catch (error) {
       if (opened !== undefined) await this.#driver.call("database.close", { handle: opened.handle }).catch(() => undefined);
@@ -633,6 +713,20 @@ export class Databases {
       if (notice !== undefined) await keepOldFile(this.#serverDb, notice);
       this.#byId.set(databaseId, await this.#openOne(before.record, this.#serverDb.identity.directoryDatabaseId));
       throw error;
+    }
+  }
+
+  /**
+   * Retires the identity a replaced file had before it went back: this
+   * server's own, which nothing has any more. (A file that joins does this
+   * itself.) Left alone, the others would count on it for as long as
+   * deletions are kept.
+   */
+  async #retireWas(handle: string, was: string): Promise<void> {
+    try {
+      await this.#driver.call("replicas.retire", { handle, principal: SERVER_PRINCIPAL, instanceId: was });
+    } catch (error) {
+      if (!(error instanceof DriverError && error.code === "NOT_FOUND")) this.#log(`Retiring the old identity ${was} failed: ${errorText(error)}`);
     }
   }
 

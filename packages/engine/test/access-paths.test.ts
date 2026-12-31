@@ -211,6 +211,7 @@ const CALLS: Record<string, Calls> = {
   "Database.registerReplica": (w) => w.db.registerReplica(),
   "Database.replicas": (w) => w.db.replicas(),
   "Database.syncHello": (w) => w.db.syncHello(),
+  "Database.introducePeer": async (w) => w.db.introducePeer(await w.b.syncHello()),
   "Database.checkPeer": async (w) => w.db.checkPeer(await w.b.syncHello()),
   "Database.exportChanges": (w) => w.db.exportChanges(),
   "Database.applyChanges": async (w) => w.db.applyChanges(await w.b.exportChanges({ since: await w.a.syncPosition(w.b.instanceId) })),
@@ -225,6 +226,11 @@ const CALLS: Record<string, Calls> = {
   "Database.raiseLevel": (w) => w.db.raiseLevel(),
   "Database.bookmark": (w) => w.db.bookmark(),
   "Database.syncState": (w) => w.db.syncState(),
+  "Database.accessDifferences": (w) => w.db.accessDifferences(),
+  "Database.dismissAccessDifferences": async (w) => {
+    await w.db.dismissAccessDifferences();
+    return true;
+  },
   "Database.retireReplica": async (w) => {
     await w.db.retireReplica(w.b.instanceId);
     return true;
@@ -284,6 +290,7 @@ const TABLE: Record<string, readonly string[]> = {
   "Database.registerReplica":           ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
   "Database.replicas":                  ["+",     "+",     "+",     "+",     "+",     "+",     "x",     "x",     "x"],
   "Database.syncHello":                 ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
+  "Database.introducePeer":             ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
   "Database.checkPeer":                 ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
   "Database.exportChanges":             ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
   "Database.applyChanges":              ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
@@ -295,6 +302,8 @@ const TABLE: Record<string, readonly string[]> = {
   "Database.raiseLevel":                ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
   "Database.bookmark":                  ["+",     "+",     "+",     "+",     "+",     "+",     "x",     "x",     "x"],
   "Database.syncState":                 ["+",     "+",     "+",     "+",     "+",     "+",     "x",     "x",     "x"],
+  "Database.accessDifferences":         ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
+  "Database.dismissAccessDifferences":  ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
   "Database.retireReplica":             ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
   "Database.backup":                    ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],
   "Database.recover":                   ["+",     "+",     "x",     "x",     "x",     "x",     "x",     "x",     "x"],

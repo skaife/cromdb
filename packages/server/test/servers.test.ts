@@ -1196,7 +1196,7 @@ describe("after a start", () => {
 });
 
 describe("a new copy in place of this server's", () => {
-  it("comes at once over a link this server runs: the old copy retired, its file kept to recover from", async () => {
+  it("comes at once over a link this server runs: its copy joins the others again with what it holds, under a new identity", async () => {
     const { a, b, adminA, adminB } = await pair();
     const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
     const id = await newDatabase(adminA, "Ledger");
@@ -1204,26 +1204,22 @@ describe("a new copy in place of this server's", () => {
     await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
     const synced = await writeDocument(adminB, id, "Synced");
     await syncNow(adminB, ids.a);
-    // Written on b, never synced: only the old file has it.
-    const lost = await writeDocument(adminB, id, "Only on b");
+    // Written on b, never synced: only b's file has it.
+    const unsent = await writeDocument(adminB, id, "Only on b");
     const old = (await catalogOf(adminA, id)).holders.find((holder: { serverId: string }) => holder.serverId === ids.b).instanceId;
     const made = await adminB.api("POST", `/api/v0/server/databases/${id}/new-copy`);
     expect(made.status, JSON.stringify(made.body)).toBe(200);
-    expect(made.body).toEqual({ from: ids.a, fromName: "Alpha", delivery: "now", replaced: expect.stringMatching(/^databases\/replaced\/.+\.cromdb\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$/) });
-    expect(a.logs).toContain('Gave Beta a new copy of database "Ledger"; its old copy is retired');
-    expect(b.logs).toContainEqual(expect.stringMatching(/^Database .+ \("Ledger"\) has a new copy from Alpha, by .+; the old file is kept as databases\/replaced\//));
-    // The new copy has what a had, and not what only b's old copy had.
+    expect(made.body).toEqual({ from: ids.a, fromName: "Alpha", delivery: "now", joined: true, replaced: null });
+    expect(a.logs).toContain('Gave Beta a ticket for its copy of database "Ledger"; the identity that copy had is retired');
+    expect(b.logs).toContainEqual(expect.stringMatching(/^Database .+ \("Ledger"\) joined the other servers' copies with a ticket from Alpha, by .+: it keeps what it holds, as instance /));
     expect(await titleOf(adminB, id, synced)).toBe("Synced");
-    expect(await titleOf(adminB, id, lost)).toBeUndefined();
+    expect(await titleOf(adminB, id, unsent)).toBe("Only on b");
+    expect(await titleOf(adminA, id, unsent)).toBe("Only on b");
     const replicas = (await adminA.api("GET", `/api/v0/databases/${id}/replicas`)).body.replicas;
     expect(replicas.find((replica: { instanceId: string }) => replica.instanceId === old).status).toBe("retired");
     await syncNow(adminB, ids.a);
     expect((await catalogOf(adminA, id)).holders.find((holder: { serverId: string }) => holder.serverId === ids.b).instanceId).not.toBe(old);
-    // Recover from the old file finds what only it had.
-    const kept = (await adminB.api("GET", `/api/v0/databases/${id}/backups`)).body.replaced;
-    expect(kept).toHaveLength(1);
-    const found = await adminB.api("POST", `/api/v0/databases/${id}/recover`, { replaced: kept[0].name });
-    expect(found.body.suspects).toBe(1);
+    expect((await adminB.api("GET", `/api/v0/databases/${id}/backups`)).body).toMatchObject({ replaced: [], suspects: 0 });
     // It syncs both ways again.
     const after = await writeDocument(adminB, id, "After");
     await syncNow(adminB, ids.a);
@@ -1237,18 +1233,18 @@ describe("a new copy in place of this server's", () => {
     await syncNow(adminB, ids.a);
     await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
     const asked = await adminA.api("POST", `/api/v0/server/databases/${id}/new-copy`);
-    expect(asked.body).toEqual({ from: ids.b, fromName: "Beta", delivery: "waiting", replaced: null });
+    expect(asked.body).toEqual({ from: ids.b, fromName: "Beta", delivery: "waiting", joined: false, replaced: null });
     expect((await adminA.api("GET", `/api/v0/databases/${id}`)).body.newCopy).toEqual({ from: ids.b, fromName: "Beta", requestedAt: expect.any(String) });
     const handle = () => (a.server.databases.get(id) as { handle?: string } | undefined)?.handle;
     const before = handle();
     await syncNow(adminB, ids.a);
     expect(handle()).not.toBe(before);
     expect((await adminA.api("GET", `/api/v0/databases/${id}`)).body.newCopy).toBeNull();
-    expect(b.logs).toContain('Gave Alpha a new copy of database "Ledger"; its old copy is retired');
-    expect(a.logs).toContainEqual(expect.stringMatching(/^Database .+ \("Ledger"\) has a new copy from Beta, by /));
+    expect(b.logs).toContain('Gave Alpha a ticket for its copy of database "Ledger"; the identity that copy had is retired');
+    expect(a.logs).toContainEqual(expect.stringMatching(/^Database .+ \("Ledger"\) joined the other servers' copies with a ticket from Beta, by /));
     // Asked once, given once: the next round gives nothing more.
     await syncNow(adminB, ids.a);
-    expect(b.logs.filter((line) => line.startsWith("Gave Alpha a new copy"))).toHaveLength(1);
+    expect(b.logs.filter((line) => line.startsWith("Gave Alpha a ticket for its copy"))).toHaveLength(1);
   });
 
   it("needs another server that holds the database, and a link to it", async () => {
@@ -1269,7 +1265,7 @@ describe("a new copy in place of this server's", () => {
     expect(b.server.databases.get(id)?.status).toBe("open");
   });
 
-  it("then recover, finds what was written to a copy put back from an old file, whatever its versions are called", async () => {
+  it("puts what was written to a copy put back from an old file beside what it had there, whatever its versions are called", async () => {
     const { a, b, adminA, adminB } = await pair();
     const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
     const id = await newDatabase(adminA, "Ledger");
@@ -1300,18 +1296,13 @@ describe("a new copy in place of this server's", () => {
     // It goes on as a copy Alpha doesn't know, which it refuses.
     expect((await syncNow(admin, ids.a)).body.databases).toEqual([expect.objectContaining({ databaseId: id, error: expect.objectContaining({ failure: "refused" }) })]);
 
-    // The way back the page offers: a new copy, then recover from the old file.
-    expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`)).status).toBe(200);
-    expect(await titleOf(admin, id, doc)).toBe("Seen by Alpha");
-    const kept = (await admin.api("GET", `/api/v0/databases/${id}/backups`)).body.replaced;
-    const found = await admin.api("POST", `/api/v0/databases/${id}/recover`, { replaced: kept[0].name });
-    expect(found.body).toEqual({ suspects: 1, known: 0, seen: 0 });
-    const [suspect] = (await admin.api("GET", `/api/v0/databases/${id}/suspects`)).body.suspects;
-    expect(suspect).toMatchObject({ documentId: doc, reason: "concurrent", document: { content: { title: "Only on the old copy" } }, currentDocument: { content: { title: "Seen by Alpha" } } });
-    const accepted = await admin.api("POST", `/api/v0/databases/${id}/suspects/${encodeURIComponent(suspect.key)}/accept`, { ifVersion: suspect.current });
-    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
-    await syncNow(admin, ids.a);
-    expect(await titleOf(adminA, id, doc)).toBe("Only on the old copy");
+    // The way back the page offers: one button, and both are a conflict, everywhere.
+    expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`)).body).toMatchObject({ joined: true });
+    for (const one of [admin, adminA]) {
+      const conflict = (await one.api("GET", `/api/v0/databases/${id}/documents/${doc}/conflict`)).body;
+      expect(conflict.versions.map((version: { document: { content: { title: string } } }) => version.document.content.title).sort()).toEqual(["Only on the old copy", "Seen by Alpha"]);
+      expect((await one.api("GET", `/api/v0/databases/${id}/suspects`)).body.suspects).toEqual([]);
+    }
   });
 
   it("is what restoring a database other servers hold means: putting the backup back in place is refused", async () => {

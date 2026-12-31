@@ -1,7 +1,7 @@
 // The model as a System for programs.ts.
 
 import { randomUUID } from "node:crypto";
-import { onlyOn, suspectKeys, type Flags, type Outcome, type RecoverySystem } from "./programs.js";
+import { onlyOn, suspectKeys, withWaiting, type Flags, type Outcome, type RecoverySystem } from "./programs.js";
 import { DAY, Model, documentState, type ModelFaults, type ModelReplica } from "./sync-model.js";
 
 export class ModelSystem implements RecoverySystem {
@@ -154,7 +154,7 @@ export class ModelSystem implements RecoverySystem {
       return "skipped";
     }
     const pulled = this.model.pull(fresh, introducer, now);
-    const expected = onlyOn([...old.rows.values()], [...fresh.rows.values()]);
+    const expected = onlyOn(withWaiting([...old.rows.values()], this.model.pending(old).map(({ version }) => version)), [...fresh.rows.values()]);
     this.model.recover(fresh, old);
     const found = suspectKeys([...fresh.suspects.values()].map((suspect) => `${suspect.key} ${suspect.reason} ${suspect.state}`));
     if (JSON.stringify(found) !== JSON.stringify(expected)) {

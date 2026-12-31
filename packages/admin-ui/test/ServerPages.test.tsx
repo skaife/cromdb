@@ -647,7 +647,7 @@ describe("When a server is lost", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Get a new copy: Sales tickets" }));
     const dialog = screen.getByRole("alertdialog", { name: 'Get a new copy of "Sales tickets"?' });
-    expect(dialog.textContent).toContain("office-2 retires this server's copy and gives it a new one");
+    expect(dialog.textContent).toContain("If this server's copy can join office-2 again, it does, and keeps all it holds.");
     await user.click(within(dialog).getByRole("button", { name: "Get a new copy" }));
     expect(await screen.findByText(/^A new copy of "Sales tickets" from office-2 is in place\. The old file is kept for 30 days/)).toBeTruthy();
     expect(fake.sent.filter((sent) => sent.method === "POST").map((sent) => sent.url)).toEqual(["/api/v0/server/databases/d-1/new-copy"]);

@@ -33,7 +33,8 @@ const NEW = "new";
 type Document = Schemas["Document"];
 type Page = { readonly kind: "loading" } | { readonly kind: "failed"; readonly message: string } | { readonly kind: "loaded"; readonly documents: readonly Document[]; readonly next: string | null };
 
-export function DocumentsScreen({ database }: { database: Schemas["Database"] }) {
+/** changes: goes up when the documents may have changed for a reason of the page's own; the list is read again, and an open document with its edits stays. */
+export function DocumentsScreen({ database, changes = 0 }: { database: Schemas["Database"]; changes?: number }) {
   usePageTitle(`${database.name}: Documents`);
   const me = useMe();
   const readOnly = useReadOnly();
@@ -82,7 +83,7 @@ export function DocumentsScreen({ database }: { database: Schemas["Database"] })
     return () => {
       live = false;
     };
-  }, [database.databaseId, filter, cursor, reloads]);
+  }, [database.databaseId, filter, cursor, reloads, changes]);
 
   // Unsaved edits in the panel: any move that would replace them asks first.
   const [dirty, setDirty] = useState(false);

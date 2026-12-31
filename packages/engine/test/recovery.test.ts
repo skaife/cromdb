@@ -206,7 +206,7 @@ describe("rewinds caught at hello", () => {
     for (const bad of [{ tip: 3 }, { tip: { seq: -1, entry: "x".repeat(43) } }, { tips: { [b.instanceId]: { seq: 1 } } }, { tips: { notAnId: { seq: 1, entry: "x".repeat(43) } } }]) {
       await expectCode(Promise.resolve().then(() => parseHello({ ...hello, ...bad })), "INVALID_HANDSHAKE");
     }
-    const { tip: _tip, tips: _tips, ...older } = hello;
+    const { tip: _tip, tips: _tips, registration: _registration, ...older } = hello;
     expect(parseHello(older)).toEqual(older);
   });
 
@@ -585,6 +585,29 @@ describe("recover and suspects", () => {
     nAdapter.putSuspect = undefined;
     await expectCode(n.recover(bAdapter), "NOT_SUPPORTED");
     void b;
+  });
+
+  it("takes over what still waits for a decision when a replica is replaced again, and leaves what was decided", async () => {
+    const { a, aAdapter } = await pair();
+    const [kept, dropped] = [await a.create({ n: 1 }), await a.create({ n: 2 })];
+    const second = await fromTicket(a);
+    await second.db.pullFrom(a);
+    for (const doc of [kept, dropped]) {
+      const mine = (await second.db.get<{ n: number }>(doc.id)) as NonNullable<Awaited<ReturnType<Database["get"]>>> & { content: { n: number } };
+      mine.content = { n: mine.content.n + 10 };
+      await mine.save();
+    }
+    const third = await fromTicket(a);
+    await third.db.pullFrom(a);
+    expect(await third.db.recover(second.adapter)).toMatchObject({ suspects: 2 });
+    await (await third.db.suspects()).find((one) => one.documentId === dropped.id)?.discard();
+    const fourth = await fromTicket(a);
+    await fourth.db.pullFrom(a);
+    expect(await fourth.db.recover(third.adapter)).toMatchObject({ suspects: 1 });
+    const [left, ...more] = await fourth.db.suspects<{ n: number }>();
+    expect([left?.documentId, left?.document.content.n, left?.from, more.length]).toEqual([kept.id, 11, second.db.instanceId, 0]);
+    expect(await fourth.db.recover(third.adapter)).toMatchObject({ suspects: 0 });
+    expect(aAdapter.suspects?.("pending", undefined, 10) ?? []).toEqual([]);
   });
 
   it("lets a stuck replica be replaced: recover, then retire the old ID, which everyone then refuses", async () => {

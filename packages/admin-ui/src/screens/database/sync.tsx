@@ -30,6 +30,16 @@ export function SyncBanner({ database, onChanged }: { database: Database; onChan
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
 
+  if (database.newCopy !== null && database.oldFile !== null && database.oldFile.newCopyAt === null && database.state === "ok") {
+    return (
+      <div className="banner warning" role="status">
+        <p>
+          <strong>The old file of this database is being brought up to date.</strong> {database.newCopy.fromName} was asked {formatMoment(database.newCopy.requestedAt)}, and does it at its
+          next sync with this server. There is nothing more to do; people can go on reading and saving.
+        </p>
+      </div>
+    );
+  }
   if (database.newCopy !== null) {
     return (
       <div className="banner warning" role="status">
@@ -83,8 +93,8 @@ export function SyncBanner({ database, onChanged }: { database: Database; onChan
           onCancel={() => setAsking(false)}
         >
           <p>
-            If an old file of this database was put back, the other servers will refuse this copy, and what is saved here from now on has to be brought over by hand: get a new
-            copy, then recover.
+            If an old file of this database was put back, the other servers will refuse this copy, and what is saved here from now on may have to be brought over by hand: get a
+            new copy, then recover.
           </p>
           <p>Take changes now if you know nobody put an old file back. This is logged with your name.</p>
         </ConfirmDialog>
@@ -109,7 +119,9 @@ export function NewCopyButton({ database, onDone }: { database: Database; onDone
       const { data } = await api("getNewCopy", { params: { catalogId: database.databaseId } });
       setAsking(false);
       onDone(
-        data.delivery === "now"
+        data.joined
+          ? `This copy has joined ${data.fromName} again with all it holds. Nothing is left to do.`
+          : data.delivery === "now"
           ? `A new copy from ${data.fromName} is in place. The old file is kept for 30 days: recover from it on the Backups tab to bring forward what only it had.`
           : `A new copy was asked of ${data.fromName}: it comes in that server's next sync with this one.`,
       );
@@ -140,10 +152,10 @@ export function NewCopyButton({ database, onDone }: { database: Database; onDone
           onCancel={() => setAsking(false)}
         >
           <p>
-            {source === "another server" ? "The other server" : source} retires this server&apos;s copy and gives it a new one, made from its own. Changes only this copy has stay
-            in its file, which is kept aside for 30 days.
+            If this copy can join {source === "another server" ? "the other server" : source} again, it does, and keeps all it holds. If it can&apos;t, a new copy made from{" "}
+            {source === "another server" ? "the other server" : source}&apos;s takes its place, and its file is kept aside for 30 days.
           </p>
-          <p>Then recover from that file on the Backups tab, to accept or discard what only it had.</p>
+          <p>In that case, recover from that file on the Backups tab afterwards, to accept or discard what only it had.</p>
         </ConfirmDialog>
       ) : null}
     </>

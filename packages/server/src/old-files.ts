@@ -21,6 +21,8 @@ export interface OldFile {
   /** Since a new copy took its place: when, and the name the old file is kept under in databases/replaced. */
   readonly newCopyAt: string | null;
   readonly replaced: string | null;
+  /** Since the file joined the other servers' copies, with a ticket from one that couldn't tell whether it was too old: until the first sync shows it isn't. */
+  readonly joinedAt: string | null;
 }
 
 const text = (value: unknown): value is string => typeof value === "string";
@@ -28,7 +30,7 @@ const orNull = (value: unknown, is: (value: unknown) => boolean) => value === nu
 
 function read(content: JsonObject): OldFile | undefined {
   const field = (key: string): unknown => (Object.hasOwn(content, key) ? content[key] : undefined);
-  const [databaseId, was, instanceId, noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced] = [
+  const [databaseId, was, instanceId, noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced, joinedAt] = [
     field("databaseId"),
     field("was"),
     field("instanceId"),
@@ -38,6 +40,7 @@ function read(content: JsonObject): OldFile | undefined {
     field("lastKnownAt"),
     field("newCopyAt"),
     field("replaced"),
+    field("joinedAt") ?? null,
   ];
   return text(databaseId) &&
     text(was) &&
@@ -47,8 +50,9 @@ function read(content: JsonObject): OldFile | undefined {
     orNull(fileChangeAt, isIsoTime) &&
     isIsoTime(lastKnownAt) &&
     orNull(newCopyAt, isIsoTime) &&
-    orNull(replaced, text)
-    ? ({ databaseId, was, instanceId, noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced } as OldFile)
+    orNull(replaced, text) &&
+    orNull(joinedAt, isIsoTime)
+    ? ({ databaseId, was, instanceId, noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced, joinedAt } as OldFile)
     : undefined;
 }
 
