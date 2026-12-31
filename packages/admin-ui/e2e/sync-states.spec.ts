@@ -1,7 +1,7 @@
 // How a server stands with the others: days left for the database the two
 // dev servers share, a database other servers hold in a backup set (a new
-// copy, then recover, instead of Restore), changes waiting for a first sync,
-// rounds that keep failing, and a stale copy that gets a new copy. The dev
+// replica, then recover, instead of Restore), changes waiting for a first sync,
+// rounds that keep failing, and a stale replica that gets a new replica. The dev
 // servers can't be made to wait, fail or go stale on demand, so for those
 // the replies are written here (page.route) and nothing is confirmed; the
 // rest is real. Runs after servers.spec.ts, which shares "Shared notes".
@@ -42,7 +42,7 @@ test("the second server shows the days left for the database the two share", asy
   await second.context().close();
 });
 
-test("a database other servers hold gets a new copy, then is recovered, instead of being restored", async ({ page }, info) => {
+test("a database other servers hold gets a new replica, then is recovered, instead of being restored", async ({ page }, info) => {
   const watched = await watch(page);
   await logIn(page, "ada");
   await (await openMenu(page)).getByRole("link", { name: "Backups" }).click();
@@ -53,8 +53,8 @@ test("a database other servers hold gets a new copy, then is recovered, instead 
   const panel = page.getByRole("region", { name: /^Restore from / });
   const row = panel.getByRole("row").filter({ hasText: SHARED });
   await expect(row.getByRole("button", { name: `Restore ${SHARED}` })).toHaveCount(0);
-  await row.getByRole("button", { name: `Get a new copy, then recover: ${SHARED}` }).click();
-  const dialog = page.getByRole("alertdialog", { name: new RegExp(`^Get a new copy of "${SHARED}", then recover from `) });
+  await row.getByRole("button", { name: `Get a new replica, then recover: ${SHARED}` }).click();
+  const dialog = page.getByRole("alertdialog", { name: new RegExp(`^Get a new replica of "${SHARED}", then recover from `) });
   await expect(dialog).toContainText(`dev-server-2 holds "${SHARED}" too.`);
   await checkScreen(page, info, "backups-new-copy", watched);
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -100,7 +100,7 @@ test("the Servers page says what waits for a first sync, and when a failing serv
   await second.context().close();
 });
 
-test("a database the server can't check takes no changes until a sync, and a stale copy offers a new copy", async ({ browser }, info) => {
+test("a database the server can't check takes no changes until a sync, and a stale replica offers a new replica", async ({ browser }, info) => {
   const second = await secondPage(browser);
   const watched = await watch(second);
   await logInSecond(second);
@@ -113,10 +113,10 @@ test("a database the server can't check takes no changes until a sync, and a sta
 
   change = (database) => ({ ...database, state: "stale" });
   await second.reload();
-  await expect(second.getByText("This copy is stale.")).toBeVisible();
-  await second.getByRole("button", { name: "Get a new copy from dev-server…" }).click();
-  const dialog = second.getByRole("alertdialog", { name: "Get a new copy from dev-server?" });
-  await expect(dialog).toContainText("If this copy can join dev-server again, it does, and keeps all it holds.");
+  await expect(second.getByText("This replica is stale.")).toBeVisible();
+  await second.getByRole("button", { name: "Get a new replica from dev-server…" }).click();
+  const dialog = second.getByRole("alertdialog", { name: "Get a new replica from dev-server?" });
+  await expect(dialog).toContainText("If this replica can join dev-server again, it does, and keeps all it holds.");
   await checkScreen(second, info, "database-stale-new-copy", watched);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await second.context().close();
@@ -168,7 +168,7 @@ test("an old file put back shows on the database's page and on Server status, wi
   await checkScreen(second, info, "status-old-files", watched);
   refused = true;
   await second.reload();
-  await expect(second.getByRole("region", { name: "Needs attention" })).toContainText("whole data folder was put back from an old copy");
+  await expect(second.getByRole("region", { name: "Needs attention" })).toContainText("whole data folder was put back as it was earlier");
   await checkScreen(second, info, "status-data-folder-back", watched);
   await second.context().close();
 });
@@ -199,7 +199,7 @@ test("what a sync can't settle is told: two versions of a document, and other ac
   await second.context().close();
 });
 
-test("When a server is lost shows the databases at risk, the copies here, and what losing each server would mean", async ({ browser }, info) => {
+test("When a server is lost shows the databases at risk, the replicas here, and what losing each server would mean", async ({ browser }, info) => {
   const second = await secondPage(browser);
   const watched = await watch(second);
   await logInSecond(second);
@@ -212,9 +212,9 @@ test("When a server is lost shows the databases at risk, the copies here, and wh
   await expect(losing.getByRole("row").filter({ hasText: "dev-server" })).toBeVisible();
   await checkScreen(second, info, "servers-lost", watched);
 
-  await here.getByRole("button", { name: `Get a new copy: ${SHARED}` }).click();
-  const dialog = second.getByRole("alertdialog", { name: `Get a new copy of "${SHARED}"?` });
-  await expect(dialog).toContainText("If this server's copy can join dev-server again, it does, and keeps all it holds.");
+  await here.getByRole("button", { name: `Get a new replica: ${SHARED}` }).click();
+  const dialog = second.getByRole("alertdialog", { name: `Get a new replica of "${SHARED}"?` });
+  await expect(dialog).toContainText("If this server's replica can join dev-server again, it does, and keeps all it holds.");
   await checkScreen(second, info, "servers-lost-new-copy", watched);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await second.context().close();

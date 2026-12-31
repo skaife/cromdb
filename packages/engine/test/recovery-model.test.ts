@@ -62,7 +62,7 @@ describe("planted faults in the recovery model", () => {
 
   it.each([
     ["recover leaving out absent documents", { recoverSkipsAbsent: true }],
-    ["recover leaving behind what still waited on the old copy", { recoverSkipsWaiting: true }],
+    ["recover leaving behind what still waited on the old file", { recoverSkipsWaiting: true }],
     ["recover taking known versions", { recoverTakesKnown: true }],
   ] as const)("%s", async (_name, faults) => {
     expect(await caught(faults)).toBe(true);
@@ -83,7 +83,7 @@ describe("planted faults in the recovery model", () => {
     return a.status(fresh.id);
   }
 
-  // A copy restored from an old file that writes past where it was before
+  // A replica restored from an old file that writes past where it was before
   // it pulls: only the tip its peer saw shows it went back. The document
   // check alone can't, since its own later writes are after the ones it lost.
   async function restoredWritesPast(faults: ModelFaults): Promise<{ outcome: string; rewound: boolean }> {
@@ -102,7 +102,7 @@ describe("planted faults in the recovery model", () => {
     return { outcome, rewound: restored.rewound };
   }
 
-  it("catches a restored copy that wrote past where it was", async () => {
+  it("catches a restored replica that wrote past where it was", async () => {
     expect(await restoredWritesPast({})).toEqual({ outcome: "rewound", rewound: true });
   });
 
@@ -178,7 +178,7 @@ describe("planted faults in the recovery model", () => {
     expect(await acceptAfterPurge({ lateSuspectReusesKey: true })).toBe("same clock");
   });
 
-  // A copy that went back and wrote a document once more, where it had
+  // A replica that went back and wrote a document once more, where it had
   // written it once since: both versions have one clock. Random programs
   // that reach this are among the ones recoveryRuns leaves out.
   async function recoverClash(faults: ModelFaults): Promise<number | "refused"> {

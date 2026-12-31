@@ -144,7 +144,7 @@ export interface Route {
   readonly auth: Auth;
   /** If-Match is required (428 without it). */
   readonly ifMatch?: boolean;
-  /** Works on a copy that takes no changes (a search, say): never refused as READ_ONLY. */
+  /** Works on a replica that takes no changes (a search, say): never refused as READ_ONLY. */
   readonly worksReadOnly?: boolean;
   /** Query parameters, all optional. */
   readonly query?: Readonly<Record<string, Schema>>;
@@ -214,7 +214,7 @@ export function allResponses(route: Route): Readonly<Record<number, ResponseDoc>
     add(503, error("JOINING: this server is waiting to join a deployment; until then only its waiting screen works."));
   }
   if (route.path.includes("{databaseId}") && !peer && changes && route.worksReadOnly !== true) {
-    add(409, error("READ_ONLY: this server's copy of the database takes no changes now (see its state)."));
+    add(409, error("READ_ONLY: this server's replica of the database takes no changes now (see its state)."));
   }
   if (route.path.includes("{databaseId}") && !peer) {
     add(503, error("DATABASE_RESTORING: a restore holds the database; try again after Retry-After seconds."));
@@ -223,7 +223,7 @@ export function allResponses(route: Route): Readonly<Record<number, ResponseDoc>
     add(
       503,
       error(
-        "SYNC_PENDING: for people and invitations after a start, and for a database whose copy the server can't tell is the latest: changes wait until this server has synced with another server that holds it; try again after Retry-After seconds, or a server admin takes writes at once on the Servers page.",
+        "SYNC_PENDING: for people and invitations after a start, and for a database whose replica the server can't tell is the latest: changes wait until this server has synced with another server that holds it; try again after Retry-After seconds, or a server admin takes writes at once on the Servers page.",
       ),
     );
   }

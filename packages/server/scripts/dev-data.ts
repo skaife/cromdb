@@ -12,12 +12,12 @@
 //   "Field notes"     restored from the first backup after changes made
 //                     since, then recovered from the file it replaced: three
 //                     suspects wait on its Backups tab (makeRecoveryData)
-//   "Put back"        recovered from a copy that went back and was then
+//   "Put back"        recovered from a replica that went back and was then
 //                     written to: one suspect, whose version has the same
 //                     clock as the one here (makeRecoveryData)
-//   "Retired copy"    this server's copy retired from another replica, so it
+//   "Retired replica"    this server's replica retired from another replica, so it
 //                     is read-only for good, with the banner that says so
-//   "Spare copies"    one other replica per browser test project, named for
+//   "Spare replicas"    one other replica per browser test project, named for
 //                     it, for each to retire its own (and "hub", which
 //                     introduced "leaf")
 //
@@ -200,7 +200,7 @@ export async function makeDevData(server: RunningServer, personId: string, now: 
   await make(driver, notesAs, { title: "Spare keys", where: "drawer" });
 
   // Retired from another replica, as a peer would retire it, and synced back here.
-  const retired = await server.databases.create({ name: "Retired copy", personId, now });
+  const retired = await server.databases.create({ name: "Retired replica", personId, now });
   const retiredAs = { handle: retired.handle, principal: { id: personId } };
   await make(driver, retiredAs, { title: "Still readable" });
   const here = { handle: retired.handle, principal: { id: SERVER } };
@@ -212,7 +212,7 @@ export async function makeDevData(server: RunningServer, personId: string, now: 
   await pull(driver, there, other.instanceId, here);
   await driver.call("database.close", { handle: other.handle });
 
-  const spare = await server.databases.create({ name: "Spare copies", personId, now });
+  const spare = await server.databases.create({ name: "Spare replicas", personId, now });
   await make(driver, { handle: spare.handle, principal: { id: personId } }, { title: "Copies elsewhere" });
   const spareHere = { handle: spare.handle, principal: { id: SERVER } };
   const spareInstance = (await driver.call("database.info", { handle: spare.handle })).instanceId;
@@ -225,7 +225,7 @@ export async function makeDevData(server: RunningServer, personId: string, now: 
     const madeAt = { handle: made.handle, principal: { id: SERVER } };
     await pull(driver, spareHere, spareInstance, madeAt);
     if (name === "hub") {
-      // The hub introduces one more, which this copy learns of from it.
+      // The hub introduces one more, which this replica learns of from it.
       const leaf = await driver.call("database.createFromTicket", {
         storage: { kind: "memory" },
         principal: { id: SERVER },
@@ -241,8 +241,8 @@ export async function makeDevData(server: RunningServer, personId: string, now: 
 
 /**
  * "Put back": another replica's file is copied, the replica changes a note
- * and syncs it here, and the copy, opened in its place, changes the same
- * note otherwise. Recovering from the copy, as Ada, leaves that change as a
+ * and syncs it here, and the replica, opened in its place, changes the same
+ * note otherwise. Recovering from the replica, as Ada, leaves that change as a
  * suspect.
  */
 async function makePutBack(server: RunningServer, personId: string, now: Date): Promise<void> {

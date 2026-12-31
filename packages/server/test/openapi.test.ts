@@ -46,6 +46,19 @@ describe("openapi.json", () => {
     expect(refs.length).toBeGreaterThan(10);
   });
 
+  // A copy is a different database (see the README, "Words"). Names of
+  // fields, routes and operations aren't texts, and keep what they had.
+  it("calls no replica, backup or old file a copy in its texts", () => {
+    const texts: string[] = [];
+    const walk = (value: unknown, key = ""): void => {
+      if (typeof value === "string" && (key === "summary" || key === "description")) texts.push(value);
+      else if (typeof value === "object" && value !== null) for (const [name, item] of Object.entries(value)) walk(item, name);
+    };
+    walk(document);
+    expect(texts.length).toBeGreaterThan(100);
+    expect(texts.filter((text) => /\bcop(y|ies)\b/i.test(text))).toEqual([]);
+  });
+
   it("documents every route's responses, sorted, with a body or a header where the route gives one", () => {
     const paths = document["paths"] as Record<string, Record<string, { responses: Record<string, unknown> }>>;
     for (const route of ROUTES) {

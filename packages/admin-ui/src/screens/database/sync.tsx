@@ -1,7 +1,7 @@
-// A database other servers hold, as this server's copy stands with them:
-// changes waiting for a sync because the server can't tell whether its copy
-// is the latest (with the server admin's "Take changes now"), a new copy asked for and on its way,
-// and "Get a new copy", which the state banner offers for a bad copy.
+// A database other servers hold, as this server's replica stands with them:
+// changes waiting for a sync because the server can't tell whether its replica
+// is the latest (with the server admin's "Take changes now"), a new replica asked for and on its way,
+// and "Get a new replica", which the state banner offers for a bad one.
 
 import { useState } from "react";
 import { api } from "../../api/client.ts";
@@ -14,16 +14,16 @@ type Database = Schemas["Database"];
 
 /** Why changes are refused while they wait for a sync, for disabled buttons; undefined when they don't wait. */
 export function syncPendingReason(database: Database): string | undefined {
-  return database.syncPending ? "This server can't tell whether its copy is the latest: changes wait until it has synced with another server that holds it" : undefined;
+  return database.syncPending ? "This server can't tell whether its replica is the latest: changes wait until it has synced with another server that holds it" : undefined;
 }
 
-/** Who a new copy would come from, in words: the one other holder, or "another server". */
+/** Who a new replica would come from, in words: the one other holder, or "another server". */
 export function newCopySource(database: Database): string {
   const [only, ...more] = database.otherHolders;
   return only !== undefined && more.length === 0 ? only.name : "another server";
 }
 
-/** The banner while changes wait for a sync, or while a new copy is on its way. */
+/** The banner while changes wait for a sync, or while a new replica is on its way. */
 export function SyncBanner({ database, onChanged }: { database: Database; onChanged: () => void }) {
   const me = useMe();
   const [asking, setAsking] = useState(false);
@@ -44,8 +44,8 @@ export function SyncBanner({ database, onChanged }: { database: Database; onChan
     return (
       <div className="banner warning" role="status">
         <p>
-          <strong>A new copy is on its way.</strong> It was asked of {database.newCopy.fromName} {formatMoment(database.newCopy.requestedAt)}, and comes in that server&apos;s next
-          sync with this one. Until then this copy stays as it is.
+          <strong>A new replica is on its way.</strong> It was asked of {database.newCopy.fromName} {formatMoment(database.newCopy.requestedAt)}, and comes in that server&apos;s next
+          sync with this one. Until then this replica stays as it is.
         </p>
       </div>
     );
@@ -70,7 +70,7 @@ export function SyncBanner({ database, onChanged }: { database: Database; onChan
   return (
     <div className="banner warning" role="status">
       <p>
-        <strong>Waiting for a sync.</strong> The server&apos;s record of how far this database had come is missing or damaged, so it can&apos;t tell whether its copy is the
+        <strong>Waiting for a sync.</strong> The server&apos;s record of how far this database had come is missing or damaged, so it can&apos;t tell whether its replica is the
         latest. Changes wait until it has synced with another server that holds the database. Reading works.
       </p>
       {me.serverAdmin ? (
@@ -93,8 +93,8 @@ export function SyncBanner({ database, onChanged }: { database: Database; onChan
           onCancel={() => setAsking(false)}
         >
           <p>
-            If an old file of this database was put back, the other servers will refuse this copy, and what is saved here from now on may have to be brought over by hand: get a
-            new copy, then recover.
+            If an old file of this database was put back, the other servers will refuse this replica, and what is saved here from now on may have to be brought over by hand: get a
+            new replica, then recover.
           </p>
           <p>Take changes now if you know nobody put an old file back. This is logged with your name.</p>
         </ConfirmDialog>
@@ -103,7 +103,7 @@ export function SyncBanner({ database, onChanged }: { database: Database; onChan
   );
 }
 
-/** "Get a new copy from ...", for server admins, on a copy other servers hold. */
+/** "Get a new replica from ...", for server admins, for a database other servers hold. */
 export function NewCopyButton({ database, onDone }: { database: Database; onDone: (text: string) => void }) {
   const me = useMe();
   const [asking, setAsking] = useState(false);
@@ -120,10 +120,10 @@ export function NewCopyButton({ database, onDone }: { database: Database; onDone
       setAsking(false);
       onDone(
         data.joined
-          ? `This copy has joined ${data.fromName} again with all it holds. Nothing is left to do.`
+          ? `This replica has joined ${data.fromName} again with all it holds. Nothing is left to do.`
           : data.delivery === "now"
-          ? `A new copy from ${data.fromName} is in place. The old file is kept for 30 days: recover from it on the Backups tab to bring forward what only it had.`
-          : `A new copy was asked of ${data.fromName}: it comes in that server's next sync with this one.`,
+          ? `A new replica from ${data.fromName} is in place. The old file is kept for 30 days: recover from it on the Backups tab to bring forward what only it had.`
+          : `A new replica was asked of ${data.fromName}: it comes in that server's next sync with this one.`,
       );
     } catch (error) {
       setAsking(false);
@@ -136,7 +136,7 @@ export function NewCopyButton({ database, onDone }: { database: Database; onDone
   return (
     <>
       <button type="button" className="button small-button" disabled={busy} onClick={() => setAsking(true)}>
-        Get a new copy from {source}…
+        Get a new replica from {source}…
       </button>
       {problem === undefined ? null : (
         <p role="alert" className="error">
@@ -145,14 +145,14 @@ export function NewCopyButton({ database, onDone }: { database: Database; onDone
       )}
       {asking ? (
         <ConfirmDialog
-          title={`Get a new copy from ${source}?`}
-          confirmLabel={busy ? "Getting a new copy…" : "Get a new copy"}
+          title={`Get a new replica from ${source}?`}
+          confirmLabel={busy ? "Getting a new replica…" : "Get a new replica"}
           busy={busy}
           onConfirm={() => void get()}
           onCancel={() => setAsking(false)}
         >
           <p>
-            If this copy can join {source === "another server" ? "the other server" : source} again, it does, and keeps all it holds. If it can&apos;t, a new copy made from{" "}
+            If this replica can join {source === "another server" ? "the other server" : source} again, it does, and keeps all it holds. If it can&apos;t, a new replica made from{" "}
             {source === "another server" ? "the other server" : source}&apos;s takes its place, and its file is kept aside for 30 days.
           </p>
           <p>In that case, recover from that file on the Backups tab afterwards, to accept or discard what only it had.</p>

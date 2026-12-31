@@ -129,7 +129,7 @@ function StatusBody({ status }: { status: Status }) {
             {!backups.enabled ? "Backups are off" : backups.last === null ? "None yet" : backups.last.ok ? formatMoment(backups.last.at) : "Failed"}
           </p>
           {backups.last === null ? null : <p className="muted small">{lastRunText(backups.last)}</p>}
-          {status.bookmarks.inBackups ? null : <p className="muted small">With no backups folder, an old copy of the whole data folder put back isn&apos;t noticed at a start.</p>}
+          {status.bookmarks.inBackups ? null : <p className="muted small">With no backups folder, an old data folder put back whole isn&apos;t noticed at a start.</p>}
           <p className="muted small">
             <Link to="/server/backups">Backups</Link>
           </p>

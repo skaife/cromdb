@@ -1,9 +1,9 @@
 // Versions a person must decide about: which are suspects, and the Suspect
 // object a person decides with. They come from Database.recover (versions only
-// an old copy of a replica had) and from sync (a version with the clock of one
+// an old file of a replica had) and from sync (a version with the clock of one
 // here but other content). Database does the storage and access parts.
 //
-// Two versions with one clock come from a copy that went back and was written
+// Two versions with one clock come from a replica that went back and was written
 // to: it used a count again. Every other rule takes equal clocks for the same
 // version, so each replica keeps the one it has, and the other as a suspect.
 // Settling them must reach the other replicas, whose clocks can't tell which
@@ -25,9 +25,9 @@ import { canonicalString, compare, countFor, type VectorClock } from "./vector-c
  *                 bring back a document others deleted
  *   "concurrent"  the document is here, and this version isn't superseded by
  *                 anything here. That includes one with the clock of a
- *                 version here but other content, which a copy that went back
+ *                 version here but other content, which a replica that went back
  *                 and was then written to can hold
- *   "deleted"     the old copy deleted the document, which is live here
+ *   "deleted"     the old file deleted the document, which is live here
  */
 export type SuspectReason = "absent" | "concurrent" | "deleted";
 
@@ -79,14 +79,14 @@ export function withSettled(clock: VectorClock, instanceId: string, primaryId: s
 }
 
 /**
- * @internal For each version of one document on the old copy (its primary
+ * @internal For each version of one document on the old file (its primary
  * row and conflict rows), whether this replica already has it or something
  * after it, and otherwise why it is a suspect.
  *
- * An equal clock alone doesn't make it known: a copy that went back writes
+ * An equal clock alone doesn't make it known: a replica that went back writes
  * under clocks others hold for the versions it lost. clash says that is why
  * the version is a suspect. A version whose clock is before one here is
- * known, even if it came from such a copy: what this replica had under that
+ * known, even if it came from such a replica: what this replica had under that
  * clock is gone, so there is nothing to compare it with.
  */
 export function classify(
@@ -108,7 +108,7 @@ export function classify(
 
 /** What Database.recover found. */
 export interface RecoverResult {
-  /** New suspects: versions only the old copy had, not found by an earlier recover. */
+  /** New suspects: versions only the old file had, not found by an earlier recover. */
   readonly suspects: number;
   /** Versions this replica already had, or had something after. */
   readonly known: number;
@@ -124,7 +124,7 @@ export interface SuspectHost {
 
 /**
  * A version kept aside on this replica, never replicated, until a person
- * accepts or discards it: one only an old copy had, found by
+ * accepts or discards it: one only an old file had, found by
  * Database.recover, or one a sync brought that has the clock of a version
  * here but other content (sameClock). A snapshot: read it again with
  * Database.suspects to see later changes.
@@ -135,17 +135,17 @@ export class Suspect<T extends Record<string, unknown> = Record<string, unknown>
   readonly key: string;
   readonly documentId: string;
   readonly reason: SuspectReason;
-  /** The instance ID of the copy it was recovered from, or of the replica whose sync brought it. */
+  /** The instance ID of the replica it was recovered from, or of the replica whose sync brought it. */
   readonly from: string;
   /**
    * A sync brought it: it has the same clock as a version here but other
-   * content, so nothing could tell the two apart. A copy that went back was
+   * content, so nothing could tell the two apart. A replica that went back was
    * written to. The other replicas can hold either as the current one, and
    * accepting or discarding settles it on all of them.
    */
   readonly sameClock: boolean;
   readonly recoveredAt: Date;
-  /** The old copy's version, read-only. For a deletion, deleted is true and its content is empty. */
+  /** The old file's version, read-only. For a deletion, deleted is true and its content is empty. */
   readonly document: Document<T>;
   /**
    * Everything this replica holds of the document now, as one version string,

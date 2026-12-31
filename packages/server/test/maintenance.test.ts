@@ -113,7 +113,7 @@ interface Stub {
   readonly space: Map<string, { totalBytes: number; freeBytes: number }>;
   /** A purge waits for this, when set. */
   gate: Promise<void> | undefined;
-  /** What sync.state reports, by handle; an ordinary copy otherwise. */
+  /** What sync.state reports, by handle; an ordinary replica otherwise. */
   readonly states: Map<string, Partial<{ stale: boolean; rewound: boolean; retired: boolean; backupOf: string }>>;
 }
 
@@ -219,7 +219,7 @@ describe("the maintenance runner", () => {
     expect(stub.calls.filter((call) => call.op === "database.compact").map((call) => call.handle)).toEqual(["h-b"]);
   });
 
-  it("leaves a copy that takes no changes alone, saying why, and keeps what it recorded before", async () => {
+  it("leaves a replica that takes no changes alone, saying why, and keeps what it recorded before", async () => {
     const stub = stubDriver();
     const serverDb = stubServerDb({
       lastRunAt: "2026-06-01T03:00:00.000Z",

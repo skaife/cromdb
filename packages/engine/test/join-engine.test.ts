@@ -1,11 +1,11 @@
 // Joining, and one clock with two contents, on the engine with random
 // programs: replicas that sync, purge, crash and restart; old files put back,
-// noticed by their bookmark or not (then the copy is written on under its old
-// identity); and copies that went on joining the others again. What every
+// noticed by their bookmark or not (then the replica is written on under its old
+// identity); and replicas that went on joining the others again. What every
 // version was really made from is written down here as the programs run, on
-// its own, since a copy written on unnoticed makes clocks that say otherwise.
+// its own, since a replica written on unnoticed makes clocks that say otherwise.
 //
-//   c. every edit made on a copy that went on after it went back is, on every
+//   c. every edit made on a replica that went on after it went back is, on every
 //      replica, in the document, in a conflict, or built on by a later version;
 //      or it waits as a suspect for a person
 //   d. replicas that have synced hold the same, or each shows the difference
@@ -76,7 +76,7 @@ class World {
   readonly counts = { joined: 0, tooOld: 0, forkedJoin: 0, unnoticed: 0, introduced: 0, clashes: 0, c: 0, f: 0 };
   /** What each version was made from, itself left out. */
   readonly #from = new Map<string, Set<string>>();
-  /** The versions written on a copy that went on: c is about these. */
+  /** The versions written on a replica that went on: c is about these. */
   readonly #afterwards = new Map<string, string>();
   /** Identities that two storages wrote under. */
   readonly #forked = new Set<string>();
@@ -358,7 +358,7 @@ class World {
     return Object.entries(read(giver.storage, "horizons")).every(([id, seq]) => id === other.db.instanceId || (knowledge[id] ?? 0) >= seq);
   }
 
-  /** The way for a copy that can't join: a new replica from the ticket, and the old one recovered from. */
+  /** The way for a replica that can't join: a new replica from the ticket, and the old one recovered from. */
   async replace(replica: Replica, giver: Replica, ticket: Awaited<ReturnType<Database["registerReplica"]>>): Promise<void> {
     const old = replica.storage;
     this.#purged.delete(replica);
@@ -484,7 +484,7 @@ async function problems([count, program]: [number, Command[]], faults: Faults, t
   }
 }
 
-describe("copies that went back and join again, with random programs", () => {
+describe("replicas that went back and join again, with random programs", () => {
   it("every edit made after going back is kept or shown, replicas hold the same or show the difference, and no healthy one goes stale", async () => {
     const totals = { joined: 0, tooOld: 0, forkedJoin: 0, unnoticed: 0, introduced: 0, clashes: 0, c: 0, f: 0 };
     await fc.assert(

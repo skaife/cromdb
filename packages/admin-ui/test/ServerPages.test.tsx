@@ -83,7 +83,7 @@ const BACKUPS = {
   sets: [{ ...SET, name: "2026-11-21T09-00-00Z", trigger: "manual", skipped: [{ databaseId: "d-old", name: "Old inventory", reason: "It is unavailable" }], databases: 3 }, SET],
   skippedDatabases: [] as { databaseId: string; name: string; cause: string; state: string | null; reason: string; kept: number; sets: string[] }[],
 };
-const PAGING = { databaseId: "d-paging", name: "Paging", cause: "read-only", state: "rewound", reason: "This copy went back.", kept: 7, sets: [SET.name] };
+const PAGING = { databaseId: "d-paging", name: "Paging", cause: "read-only", state: "rewound", reason: "This replica went back.", kept: 7, sets: [SET.name] };
 const OLD = { databaseId: "d-old", name: "Old inventory", cause: "unavailable", state: null, reason: "level 2 database; this server opens level 4 only", kept: 1, sets: [SET.name] };
 
 function start(path: string, routes: Record<string, Answer | ((sent: Sent) => Answer)> = {}) {
@@ -370,7 +370,7 @@ describe("Status and Servers", () => {
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
   });
 
-  it("shows old files put back, copies another server refused, and bookmarks it can't keep, with what to do", async () => {
+  it("shows old files put back, replicas another server refused, and bookmarks it can't keep, with what to do", async () => {
     const old = { noticedAt: "2026-12-30T14:02:00.000Z", found: "backups", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newCopyAt: null, replaced: null };
     const databases = {
       ...STATUS.databases,
@@ -385,14 +385,14 @@ describe("Status and Servers", () => {
     start("/server/status", { "GET /api/v0/server/status": { body: { ...STATUS, databases, bookmarks } } });
     const region = await screen.findByRole("region", { name: "Needs attention" });
     expect([...region.querySelectorAll(".attention-list > li")].map((item) => item.querySelector("strong")?.textContent)).toEqual([
-      "This server's whole data folder was probably put back from an old copy.",
+      "This server's whole data folder was probably put back as it was earlier.",
       "Sales tickets: an old file of this database was put back.",
       "Notes: an old file of this database was put back.",
       "Done nearly: one step left after an old file was put back.",
-      "Ledger: another server found that this copy went back.",
+      "Ledger: another server found that this replica went back.",
       "Plans: couldn't be checked at the last start.",
       "An old database file put back may not be noticed.",
-      "An old copy of the whole data folder put back may not be noticed.",
+      "An old data folder put back whole may not be noticed.",
     ]);
     expect(region.textContent).toContain("in the backups folder: it is read only.");
   });
@@ -403,7 +403,7 @@ describe("Status and Servers", () => {
     const region = await screen.findByRole("region", { name: "Needs attention" });
     expect(within(region).getAllByRole("listitem").length).toBe(4);
     expect(region.textContent).toContain("Set this server up anew and join it to the deployment again");
-    expect(screen.getByRole("region", { name: "Last backup" }).textContent).toContain("With no backups folder, an old copy of the whole data folder put back isn't noticed at a start.");
+    expect(screen.getByRole("region", { name: "Last backup" }).textContent).toContain("With no backups folder, an old data folder put back whole isn't noticed at a start.");
   });
 
   it("shows the last backup and the free space where the data and the backups are", async () => {
@@ -418,7 +418,7 @@ describe("Status and Servers", () => {
     start("/server/status", { "GET /api/v0/server/status": { body: { ...STATUS, backups: { ...STATUS.backups, skippedDatabases: [PAGING, OLD] } } } });
     const warnings = await screen.findByRole("region", { name: "Warnings" });
     expect(within(warnings).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      'Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until a backup includes it again, once it is restored or gets a new copy.',
+      'Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until a backup includes it again, once it is restored or gets a new replica.',
       'Warning - Skipped: "Old inventory" couldn\'t be opened (level 2 database; this server opens level 4 only). Its last backup is kept until it is fixed.',
     ]);
   });
@@ -566,7 +566,7 @@ describe("Servers", () => {
     const confirm = screen.getByRole("alertdialog", { name: "Remove office-2 for good?" });
     expect(within(confirm).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       "Its links are revoked on every server, as the removal reaches each.",
-      "Its copy of the directory is retired: anything it writes from now on is refused everywhere.",
+      "Its replica of the directory is retired: anything it writes from now on is refused everywhere.",
       "It can never join again. A machine set up anew joins as a new server.",
       "Whatever only it holds is lost, unless a backup of it survives.",
       "It is the directory's home: you can make this server the home next.",
@@ -615,7 +615,7 @@ describe("When a server is lost", () => {
     ],
   };
 
-  it("shows the databases at risk, the copies here, and what losing each server would mean", async () => {
+  it("shows the databases at risk, the replicas here, and what losing each server would mean", async () => {
     start("/server/servers/lost", { "GET /api/v0/server/servers": { body: SERVERS }, "GET /api/v0/server/databases": { body: CATALOG } });
     expect(await screen.findByRole("heading", { level: 1, name: "When a server is lost" })).toBeTruthy();
     const risky = await screen.findByRole("table", { name: "Databases on one server only" });
@@ -623,7 +623,7 @@ describe("When a server is lost", () => {
     expect(within(risky).getByRole("link", { name: "Notes" }).getAttribute("href")).toBe("/databases/d-2/replicas");
     const here = screen.getByRole("table", { name: "The databases this server holds, and the other servers that hold them" });
     const rows = within(here).getAllByRole("row").slice(1) as HTMLElement[];
-    expect(rows.map((row) => row.textContent)).toEqual(["Sales ticketsoffice-2This serverGet a new copy…", "NotesOnly hereThis server"]);
+    expect(rows.map((row) => row.textContent)).toEqual(["Sales ticketsoffice-2This serverGet a new replica…", "NotesOnly hereThis server"]);
     expect(within(rows[1] as HTMLElement).queryByRole("button")).toBeNull();
     const losing = screen.getByRole("table", { name: "What losing each other server would mean" });
     expect(within(losing).getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual([
@@ -638,18 +638,18 @@ describe("When a server is lost", () => {
     expect(screen.queryByRole("table", { name: "Databases on one server only" })).toBeNull();
   });
 
-  it("gets a new copy of a copy here, after saying what that does", async () => {
+  it("gets a new replica in place of the one here, after saying what that does", async () => {
     const fake = start("/server/servers/lost", {
       "GET /api/v0/server/servers": { body: SERVERS },
       "GET /api/v0/server/databases": { body: CATALOG },
       "POST /api/v0/server/databases/d-1/new-copy": { body: { delivery: "now", from: "b", fromName: "office-2" } },
     });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Get a new copy: Sales tickets" }));
-    const dialog = screen.getByRole("alertdialog", { name: 'Get a new copy of "Sales tickets"?' });
-    expect(dialog.textContent).toContain("If this server's copy can join office-2 again, it does, and keeps all it holds.");
-    await user.click(within(dialog).getByRole("button", { name: "Get a new copy" }));
-    expect(await screen.findByText(/^A new copy of "Sales tickets" from office-2 is in place\. The old file is kept for 30 days/)).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Get a new replica: Sales tickets" }));
+    const dialog = screen.getByRole("alertdialog", { name: 'Get a new replica of "Sales tickets"?' });
+    expect(dialog.textContent).toContain("If this server's replica can join office-2 again, it does, and keeps all it holds.");
+    await user.click(within(dialog).getByRole("button", { name: "Get a new replica" }));
+    expect(await screen.findByText(/^A new replica of "Sales tickets" from office-2 is in place\. The old file is kept for 30 days/)).toBeTruthy();
     expect(fake.sent.filter((sent) => sent.method === "POST").map((sent) => sent.url)).toEqual(["/api/v0/server/databases/d-1/new-copy"]);
   });
 
@@ -709,7 +709,7 @@ describe("Backups", () => {
     expect((rows[1] as HTMLElement).textContent).not.toContain("Kept:");
     expect((rows[2] as HTMLElement).textContent).toContain('Kept: holds the last backups of "Paging", which is read-only');
     const skipped = screen.getByRole("region", { name: "Skipped databases" });
-    expect(within(skipped).getByRole("listitem").textContent).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until a backup includes it again, once it is restored or gets a new copy.');
+    expect(within(skipped).getByRole("listitem").textContent).toBe('Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until a backup includes it again, once it is restored or gets a new replica.');
   });
 
   it("starts a backup, follows it while it runs, then says what it made and lists it", async () => {
@@ -785,7 +785,7 @@ describe("Backups", () => {
     expect(await screen.findByText("Backed up: 2026-11-22T03-00-00Z, 5.0 MB.", undefined, { timeout: 4000 })).toBeTruthy();
   });
 
-  it("gets a new copy, then sends to Recover, for a database other servers hold", async () => {
+  it("gets a new replica, then sends to Recover, for a database other servers hold", async () => {
     const detail = { ...SET, contents: [{ databaseId: "d-1", name: "Sales tickets", bytes: 1_200_000, onServer: true, otherHolders: [{ serverId: "s-2", name: "office-2" }] }] };
     const server = start("/server/backups", {
       "GET /api/v0/server/backups": { body: BACKUPS },
@@ -796,13 +796,13 @@ describe("Backups", () => {
     await user.click(await screen.findByRole("button", { name: `Restore from ${SET.name}` }));
     const panel = await screen.findByRole("region", { name: `Restore from ${SET.name}` });
     expect(within(panel).queryByRole("button", { name: "Restore Sales tickets" })).toBeNull();
-    await user.click(await within(panel).findByRole("button", { name: "Get a new copy, then recover: Sales tickets" }));
-    const dialog = await screen.findByRole("alertdialog", { name: `Get a new copy of "Sales tickets", then recover from ${SET.name}?` });
-    expect(dialog.textContent).toContain('office-2 holds "Sales tickets" too. Put back in place, this backup would be a copy that went back, which they refuse.');
-    await user.click(within(dialog).getByRole("button", { name: "Get a new copy" }));
+    await user.click(await within(panel).findByRole("button", { name: "Get a new replica, then recover: Sales tickets" }));
+    const dialog = await screen.findByRole("alertdialog", { name: `Get a new replica of "Sales tickets", then recover from ${SET.name}?` });
+    expect(dialog.textContent).toContain('office-2 holds "Sales tickets" too. Put back in place, this backup would be a replica that went back, which they refuse.');
+    await user.click(within(dialog).getByRole("button", { name: "Get a new replica" }));
     const status = await within(panel).findByRole("status");
     expect(status.textContent).toBe(
-      `A new copy of "Sales tickets" from office-2 is in place. Now recover "Sales tickets" from ${SET.name} on its Backups tab, to accept or discard what only the backup has. Go to its Backups tab`,
+      `A new replica of "Sales tickets" from office-2 is in place. Now recover "Sales tickets" from ${SET.name} on its Backups tab, to accept or discard what only the backup has. Go to its Backups tab`,
     );
     expect(within(status).getByRole("link", { name: "Go to its Backups tab" }).getAttribute("href")).toBe("/databases/d-1/backups");
     expect(server.sent.filter((s) => s.method === "POST").map((s) => s.url)).toEqual(["/api/v0/server/databases/d-1/new-copy"]);
@@ -851,13 +851,13 @@ describe("Backups", () => {
     start("/server/backups", {
       "GET /api/v0/server/backups": { body: BACKUPS },
       [`GET /api/v0/server/backups/${SET.name}`]: { body: { ...SET, contents: [{ databaseId: "d-1", name: "Sales tickets", bytes: 1, onServer: true, otherHolders: [] }] } },
-      [`POST /api/v0/server/backups/${SET.name}/restore`]: { status: 409, body: { error: { code: "RESTORE_REFUSED", message: "The copy was changed since the backup" } } },
+      [`POST /api/v0/server/backups/${SET.name}/restore`]: { status: 409, body: { error: { code: "RESTORE_REFUSED", message: "The backup was changed since it was made" } } },
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: `Restore from ${SET.name}` }));
     await user.click(await screen.findByRole("button", { name: "Restore Sales tickets" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Restore" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("The copy was changed since the backup (RESTORE_REFUSED)");
+    expect((await screen.findByRole("alert")).textContent).toBe("The backup was changed since it was made (RESTORE_REFUSED)");
   });
 
   it("says backups are off, and how to turn them on", async () => {

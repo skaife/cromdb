@@ -12,11 +12,11 @@ export interface StoredSuspect {
   /** "known" for a version this replica already had: kept so recovering again never offers it. */
   readonly state: "pending" | "accepted" | "discarded" | "superseded" | "known";
   readonly reason: "absent" | "concurrent" | "deleted" | "known";
-  /** The old copy's instance ID. */
+  /** The old file's instance ID. */
   readonly from: string;
   /** ISO time. */
   readonly recoveredAt: string;
-  /** The old copy's version, as a primary row; null for a known version. */
+  /** The old file's version, as a primary row; null for a known version. */
   readonly version: DocumentEnvelope | null;
   /** A sync brought it, with the clock of a version this replica held but other content (see Suspect.sameClock). */
   readonly clash?: true;
@@ -125,7 +125,7 @@ export interface StorageAdapter {
    * Runs fn all-or-nothing and rethrows its error. Calls may nest. When the
    * outermost call returns, what fn wrote should be safe from a power cut:
    * other replicas may pull it right after, and a replica that then loses it
-   * is a copy that went back.
+   * is a replica that went back.
    */
   transaction<T>(fn: () => T): T;
   close(): void;

@@ -899,7 +899,7 @@ describe("database settings", () => {
 });
 
 describe("replicas", () => {
-  it("are listed, this copy marked, with how far this copy holds each other one's changes", async () => {
+  it("are listed, this replica marked, with how far this replica holds each other one's changes", async () => {
     const one = await ok(admin.api("GET", `${base(db)}/replicas`));
     expect(one.body).toEqual({ replicas: [{ instanceId: expect.any(String), createdAt: expect.any(String), thisCopy: true, status: "active", heldBy: { serverId: expect.any(String), name: "Test <Server>" } }], stale: false, purgedThrough: 0 });
     await conflictOn(doc);
@@ -913,7 +913,7 @@ describe("replicas", () => {
     expect((await ok(ivy.api("GET", `${base(db)}/replicas`))).body).toEqual(two.body);
   });
 
-  it("are retired by the database's admins, for good, but never this copy", async () => {
+  it("are retired by the database's admins, for good, but never this replica", async () => {
     await conflictOn(doc);
     const listed = (await ok(admin.api("GET", `${base(db)}/replicas`))).body.replicas as { instanceId: string; thisCopy: boolean }[];
     const here = listed.find((r) => r.thisCopy)?.instanceId ?? "";
@@ -937,7 +937,7 @@ describe("replicas", () => {
 });
 
 describe("a database's state", () => {
-  it("is read-only for good once this copy's own replica is retired, as the list and the database say", async () => {
+  it("is read-only for good once this server's replica is retired, as the list and the database say", async () => {
     await conflictOn(doc);
     const found = await admin.api("GET", `${base(db)}/documents/${doc}/conflict`);
     const version = etag(await admin.api("GET", `${base(db)}/documents/${doc}`));
@@ -945,7 +945,7 @@ describe("a database's state", () => {
     const acl = await ok(admin.api("GET", `${base(db)}/acl`));
     const { driver } = t.server.databases;
     const handle = (t.server.databases.get(db) as { handle: string }).handle;
-    // Retired from another replica, as a peer would: here, the registration written on this copy itself.
+    // Retired from another replica, as a peer would: here, the registration written on this replica itself.
     const { ticket } = await driver.call("replicas.register", { handle, principal: { id: SERVER } });
     const other = await driver.call("database.createFromTicket", { storage: { kind: "memory" }, principal: { id: SERVER }, ticket });
     const { instanceId } = await driver.call("database.info", { handle });

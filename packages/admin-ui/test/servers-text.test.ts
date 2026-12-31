@@ -40,12 +40,12 @@ describe("what the Servers page says", () => {
     expect(retryText(entry(), NOW)).toBeUndefined();
   });
 
-  it("of the days left before a shared copy may go stale, urgent under 7", () => {
+  it("of the days left before a shared replica may go stale, urgent under 7", () => {
     expect(daysLeftText(entry())).toBeUndefined();
     expect(daysLeftText(entry({ daysLeft: { days: 60, databaseId: "d", name: "Ledger" } }))).toEqual({
       text: "60 days left",
       urgent: false,
-      detail: '"Ledger": the days before this server\'s copy may go stale unless it takes another server\'s changes of it again.',
+      detail: '"Ledger": the days before this server\'s replica may go stale unless it takes another server\'s changes of it again.',
     });
     expect(daysLeftText(entry({ daysLeft: { days: 1, databaseId: "d", name: "Ledger" } }))).toMatchObject({ text: "1 day left", urgent: true });
     expect(daysLeftText(entry({ daysLeft: { days: -2, databaseId: "d", name: "Ledger" } }))).toMatchObject({ text: "May be stale now", urgent: true });

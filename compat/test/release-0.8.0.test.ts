@@ -243,7 +243,7 @@ describe("0.8.0 and the current build", () => {
 
   it("each catches the other restored from an old file, from its hello", async () => {
     const { a, b } = await mixed();
-    // A 0.8.0 replica put back from a copy, caught by the current build.
+    // A 0.8.0 replica put back from a replica, caught by the current build.
     const path080 = join(dir, "080.cromdb");
     const file080 = release080.SqliteAdapter.open(path080);
     const old080 = await alice080.openDatabase(file080, { replicaOf: json(await a.registerReplica()) as unknown as Ticket080 });
@@ -257,7 +257,7 @@ describe("0.8.0 and the current build", () => {
     const restored080 = await alice080.openDatabase(release080.SqliteAdapter.open(join(dir, "080-copy.cromdb")));
     await assert.rejects(pull(a, restored080), { code: "REWIND_DETECTED" });
 
-    // A current-build replica put back from a copy, caught by 0.8.0.
+    // A current-build replica put back from a replica, caught by 0.8.0.
     const path = join(dir, "current.cromdb");
     const file = current.SqliteAdapter.open(path);
     const old = await alice.openDatabase(file, { replicaOf: json(await b.registerReplica()) as unknown as TicketCurrent });

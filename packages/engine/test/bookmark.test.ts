@@ -94,8 +94,8 @@ describe("a bookmark", () => {
     expect(readFileSync(join(directory, "old.cromdb")).equals(bytes)).toBe(true);
   });
 
-  // Two lines of one log: a copy goes back unseen within what no bookmark
-  // names, is written on past the other line's end, and then a copy from the
+  // Two lines of one log: a replica goes back unseen within what no bookmark
+  // names, is written on past the other line's end, and then a file from the
   // other line is put back.
   async function otherLine(): Promise<{ other: TestAdapter; bookmark: Bookmark }> {
     const adapter = memory();
@@ -109,7 +109,7 @@ describe("a bookmark", () => {
     return { other: adapter, bookmark: await forked.bookmark() };
   }
 
-  it("refuses a copy that is further on but went another way, by the entry", async () => {
+  it("refuses a replica that is further on but went another way, by the entry", async () => {
     const { other, bookmark } = await otherLine();
     expect(other.lastSeq()).toBeGreaterThan(bookmark.seq);
     await expectCode(opened(other, bookmark), "REWIND_DETECTED");
@@ -185,7 +185,7 @@ describe("a bookmark", () => {
     expect(await bob.bookmark()).toEqual(await db.bookmark());
   });
 
-  // Why the bookmark has to be kept before others see the changes: a copy
+  // Why the bookmark has to be kept before others see the changes: a replica
   // put back from after the bookmark passes, and is written on.
   async function backWithinTheBookmark(savedBeforeSync: boolean): Promise<{ refused: boolean; same: boolean }> {
     const adapter = memory();
@@ -227,8 +227,8 @@ async function both(x: Database, y: Database): Promise<void> {
 
 const past = (adapter: TestAdapter): unknown => JSON.parse(adapter.getLocal("pastIdentities") ?? "[]");
 
-describe("an old copy opened as a new replica", () => {
-  /** a and b in sync; a copy of a; then a edits on, b pulls it, and the copy takes a's place. */
+describe("an old file opened as a new replica", () => {
+  /** a and b in sync; a copy of a; then a edits on, b pulls it, and the old file takes a's place. */
   async function wentBack(options: { purgeable?: boolean } = {}) {
     const live = memory();
     const a = await opened(live);
@@ -269,13 +269,13 @@ describe("an old copy opened as a new replica", () => {
     const db = await adopted(copy, bookmark);
     const again = await opened(copyOf(copy), bookmark);
     expect(again.instanceId).toBe(db.instanceId);
-    // Its own older copies are caught by its own bookmark.
+    // Its own older files are caught by its own bookmark.
     const older = copyOf(copy);
     await db.create({ n: 5 });
     await expectCode(opened(older, await db.bookmark()), "REWIND_DETECTED");
   });
 
-  it("is all or nothing: a stop inside leaves the old copy as it was", async () => {
+  it("is all or nothing: a stop inside leaves the old file as it was", async () => {
     const { a, copy, bookmark } = await wentBack();
     const before = JSON.stringify([copy.allDocuments(), copy.lastSeq()]);
     for (const fail of ["failAppendChange", "failSetLocal"] as const) {
@@ -382,7 +382,7 @@ describe("a suspect accepted after its document was purged here", () => {
     time += 91 * DAY_MS;
     expect((await a.purge()).tombstones).toBe(1);
 
-    // The old copy is recovered into a new replica that never had the document.
+    // The old file is recovered into a new replica that never had the document.
     const fresh = memory();
     const b = await alice.openDatabase(fresh, { now, replicaOf: await a.registerReplica() });
     await b.pullFrom(a);

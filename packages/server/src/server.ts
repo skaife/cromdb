@@ -183,7 +183,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const adminUi = loadAdminUi(options.adminUiDir ?? adminUiDist(), log);
     const openapi = openApiDocument(ROUTES, { version: PACKAGE.version, sessionCookie: cookies.session });
 
-    // justJoined: the directory copy was made from a ticket moments ago, so it
+    // justJoined: the directory's replica was made from a ticket moments ago, so it
     // can't have gone back, and its writes aren't held.
     const open = async (identity: Identity, justJoined = false): Promise<Parts> => {
       let flushTimer: NodeJS.Timeout | undefined;

@@ -82,25 +82,25 @@ export class Session {
    * file (see Database.registerReplica).
    *
    * adopt: true opens a backup (from Database.backup) as a new replica, for
-   * when the backup is the only copy of the database left: it gets a new
+   * when the backup is the only replica of the database left: it gets a new
    * instance ID, registers itself, retires the replica it is a backup of,
    * and then takes writes. Only for a backup (NOT_SUPPORTED otherwise), by
    * an admin of it (ACCESS_DENIED), at level 4 or higher. Replicas that are
    * still in use don't know the new replica, so they refuse it: while any
-   * other copy is in use, make a new replica from a ticket and recover from
+   * other replica is in use, make a new replica from a ticket and recover from
    * the backup instead.
    *
    * bookmark, from Database.bookmark when the replica was last open, checks
    * that the storage is still where it was, or further on: REWIND_DETECTED if
-   * an old copy was put in its place, if it holds another replica, or if it
-   * is empty, and nothing is written. Writing on in an old copy would give
+   * an old file was put in its place, if it holds another replica, or if it
+   * is empty, and nothing is written. Writing on in an old file would give
    * changes positions and clocks others may already know for the changes that
    * were lost. Without a bookmark nothing is checked, and only a later sync may
    * show it. After replacing the storage on purpose (a restore, an adopted
-   * backup, a new copy), open it once without the old bookmark. Not with
+   * backup, a new replica), open it once without the old bookmark. Not with
    * replicaName, and with replicaOf only to join (TypeError).
    *
-   * To go on with an old copy, open it with that bookmark and adopt: true, as
+   * To go on with an old file, open it with that bookmark and adopt: true, as
    * an admin, at level 4 or higher: it keeps its content, gets a new instance
    * ID, registers itself and retires its old one, and takes writes at once.
    * Replicas still in use refuse it, as they refuse an adopted backup, so
@@ -113,8 +113,8 @@ export class Session {
    * in one transaction. The next syncs bring in what it lacks and take out
    * what only it had, and documents changed on both sides become ordinary
    * conflicts. An empty storage is the simple case of the same thing. It is
-   * for an old copy that went on as above, or a retired replica's storage;
-   * not for a copy of a storage that is still in use, since the identities it
+   * for an old file that went on as above, or a retired replica's storage;
+   * not for a copied file of a storage that is still in use, since the identities it
    * had are retired everywhere. The database's access lists are the ticket's:
    * see Database.accessDifferences for what this storage's had. Refused, with
    * nothing written, for another database (SYNC_MISMATCH), another level or a

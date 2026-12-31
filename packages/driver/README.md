@@ -90,12 +90,12 @@ exactly, with `details.known` set to false, never renamed.
   backup opens and reads, but takes no writes (`READ_ONLY`) and doesn't sync
   (`SYNC_MISMATCH`); `sync.state` gives `backupOf`. Memory is refused
   (`NOT_SUPPORTED`), since the backup would be lost at once. `database.adopt`
-  opens a backup as a new replica, for when it is the only copy left: a new
+  opens a backup as a new replica, for when it is all that is left of the database: a new
   instance ID, the replica it was a backup of retired (`retired` names it),
   and writable. Replicas still in use don't know the new replica and refuse
   it.
 - **recover**: `database.recover` compares every document version in `from`,
-  another copy of the database that the driver opens and closes again, with
+  an old file or a backup of the database that the driver opens and closes again, with
   this replica, and keeps each version only `from` has as a suspect (admins
   only). It writes no document. `suspects.list` and `suspects.get` read the
   pending suspects, each with a `reason` (`absent`, `concurrent` or

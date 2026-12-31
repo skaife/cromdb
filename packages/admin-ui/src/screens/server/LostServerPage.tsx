@@ -1,8 +1,8 @@
 // "When a server is lost", under Servers, for server admins: the databases
 // only one server holds (lost with it, unless a backup of it survives), the
-// copies on this server and who else holds each (with Get a new copy, for a
-// copy that went back), what losing each other server would mean, and the
-// steps for a server gone for good and for a copy here that went back.
+// replicas on this server and who else holds each (with Get a new replica, for a
+// replica that went back), what losing each other server would mean, and the
+// steps for a server gone for good and for a replica here that went back.
 // Removing a server and taking over its homes stay on the Servers page,
 // where Remove offers the takeover at once; this page says when and links
 // there.
@@ -13,7 +13,7 @@ import { api } from "../../api/client.ts";
 import { errorMessage } from "../../app/format.ts";
 import { usePageTitle } from "../../app/title.ts";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
-import { atRisk, copiesHere, exposures, exposureText, type CatalogEntry, type CopyHere } from "./lost.ts";
+import { atRisk, heldHere, exposures, exposureText, type CatalogEntry, type HeldHere } from "./lost.ts";
 import type { View } from "./servers.ts";
 
 type Loaded = { readonly kind: "loading" } | { readonly kind: "failed"; readonly message: string } | { readonly kind: "ready"; readonly view: View; readonly catalog: readonly CatalogEntry[] };
@@ -25,7 +25,7 @@ export function LostServerPage() {
   usePageTitle("When a server is lost");
   const id = useId();
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
-  const [asking, setAsking] = useState<CopyHere | undefined>(undefined);
+  const [asking, setAsking] = useState<HeldHere | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | undefined>(undefined);
 
@@ -69,22 +69,22 @@ export function LostServerPage() {
 
   const { view, catalog } = loaded;
   const risky = atRisk(catalog);
-  const here = copiesHere(view, catalog);
+  const here = heldHere(view, catalog);
   const others = exposures(view, catalog);
 
-  const getNewCopy = async (copy: CopyHere) => {
+  const getNewCopy = async (held: HeldHere) => {
     setBusy(true);
     setMessage(undefined);
     try {
-      const { data } = await api("getNewCopy", { params: { catalogId: copy.entry.databaseId } });
+      const { data } = await api("getNewCopy", { params: { catalogId: held.entry.databaseId } });
       setMessage({
         kind: "notice",
         text:
           data.joined
-            ? `"${copy.entry.name}" here has joined ${data.fromName} again with all it holds. Nothing is left to do.`
+            ? `"${held.entry.name}" here has joined ${data.fromName} again with all it holds. Nothing is left to do.`
             : data.delivery === "now"
-            ? `A new copy of "${copy.entry.name}" from ${data.fromName} is in place. The old file is kept for 30 days: recover from it on the Backups tab to bring forward what only it had.`
-            : `A new copy of "${copy.entry.name}" was asked of ${data.fromName}: it comes in that server's next sync with this one.`,
+            ? `A new replica of "${held.entry.name}" from ${data.fromName} is in place. The old file is kept for 30 days: recover from it on the Backups tab to bring forward what only it had.`
+            : `A new replica of "${held.entry.name}" was asked of ${data.fromName}: it comes in that server's next sync with this one.`,
       });
     } catch (error) {
       setMessage({ kind: "error", text: errorMessage(error) });
@@ -99,7 +99,7 @@ export function LostServerPage() {
     <section className="page wide" aria-labelledby={`${id}-title`}>
       {heading}
       <p>
-        A server that is only offline needs nothing done: it syncs again when it is back. What follows is for a server that is gone for good, and for a copy on this server
+        A server that is only offline needs nothing done: it syncs again when it is back. What follows is for a server that is gone for good, and for a replica on this server
         that went back.
       </p>
 
@@ -141,11 +141,11 @@ export function LostServerPage() {
         </>
       )}
 
-      <h2 className="small-heading">The copies on this server</h2>
+      <h2 className="small-heading">The replicas on this server</h2>
       {here.length === 0 ? (
         <p>This server holds no databases.</p>
       ) : (
-        <div className="table-box" tabIndex={0} role="region" aria-label="The copies on this server, scrollable">
+        <div className="table-box" tabIndex={0} role="region" aria-label="The replicas on this server, scrollable">
           <table>
             <caption className="visually-hidden">The databases this server holds, and the other servers that hold them</caption>
             <thead>
@@ -159,24 +159,24 @@ export function LostServerPage() {
               </tr>
             </thead>
             <tbody>
-              {here.map((copy) => (
-                <tr key={copy.entry.databaseId}>
+              {here.map((held) => (
+                <tr key={held.entry.databaseId}>
                   <th scope="row" className="row-name">
-                    <Link to={replicasOf(copy.entry)}>{copy.entry.name}</Link>
+                    <Link to={replicasOf(held.entry)}>{held.entry.name}</Link>
                   </th>
-                  <td className="wrap">{copy.others.length === 0 ? <span className="badge red">Only here</span> : copy.others.map((other) => other.name).join(", ")}</td>
+                  <td className="wrap">{held.others.length === 0 ? <span className="badge red">Only here</span> : held.others.map((other) => other.name).join(", ")}</td>
                   <td>
-                    {copy.entry.home.here ? "This server" : copy.entry.home.name}
-                    {copy.entry.home.removed ? (
+                    {held.entry.home.here ? "This server" : held.entry.home.name}
+                    {held.entry.home.removed ? (
                       <div>
                         <span className="badge amber">Removed: no home</span>
                       </div>
                     ) : null}
                   </td>
                   <td className="actions-cell">
-                    {copy.others.length > 0 ? (
-                      <button type="button" className="button small-button" disabled={busy} aria-label={`Get a new copy: ${copy.entry.name}`} onClick={() => setAsking(copy)}>
-                        Get a new copy…
+                    {held.others.length > 0 ? (
+                      <button type="button" className="button small-button" disabled={busy} aria-label={`Get a new replica: ${held.entry.name}`} onClick={() => setAsking(held)}>
+                        Get a new replica…
                       </button>
                     ) : null}
                   </td>
@@ -207,7 +207,7 @@ export function LostServerPage() {
         </li>
         <li>
           To bring its machine back, set it up anew to join (with <span className="mono">CROMDB_JOIN</span> in Docker), with the same backups folder, and approve it here. Add
-          each database to it on the database&apos;s Replicas tab, then recover each from the newest backup set on its Backups tab. Never put back a copy of its data volume.
+          each database to it on the database&apos;s Replicas tab, then recover each from the newest backup set on its Backups tab. Never put back an old data volume.
         </li>
         <li>What only it held is lost, unless a backup of it survives.</li>
       </ol>
@@ -237,17 +237,17 @@ export function LostServerPage() {
         <p className="muted">This server is the only one in the deployment.</p>
       )}
 
-      <h2 className="small-heading">If a copy here went back</h2>
+      <h2 className="small-heading">If a replica here went back</h2>
       <ol className="steps">
         <li>
-          A copy went back when its file was put back as it was earlier: a copy of the data volume, or a snapshot of the machine. Never do that to a server that syncs: set
+          A replica went back when its file was put back as it was earlier: an old data volume, or a snapshot of the machine. Never do that to a server that syncs: set
           it up anew instead, as above.
         </li>
         <li>
           If it happened, changes to each database other servers hold wait when the server starts, until it has synced it with one of them. The{" "}
           <Link to="/server/servers">Servers page</Link> says what waits.
         </li>
-        <li>That sync finds each copy that went back. Its database page says so, and offers Get a new copy from a server that holds it, as the list above does.</li>
+        <li>That sync finds each replica that went back. Its database page says so, and offers Get a new replica from a server that holds it, as the list above does.</li>
         <li>
           The old file is kept for 30 days: recover from it on the database&apos;s Backups tab to bring forward what only it had, for you to accept or discard.
         </li>
@@ -255,17 +255,17 @@ export function LostServerPage() {
 
       {asking !== undefined ? (
         <ConfirmDialog
-          title={`Get a new copy of "${asking.entry.name}"?`}
-          confirmLabel={busy ? "Getting a new copy…" : "Get a new copy"}
+          title={`Get a new replica of "${asking.entry.name}"?`}
+          confirmLabel={busy ? "Getting a new replica…" : "Get a new replica"}
           busy={busy}
           onConfirm={() => void getNewCopy(asking)}
           onCancel={() => setAsking(undefined)}
         >
           <p>
-            If this server&apos;s copy can join {asking.others.length === 1 ? (asking.others[0]?.name ?? "the other server") : "the others"} again, it does, and keeps all it holds.
-            If it can&apos;t, a new copy takes its place, and its file is kept aside for 30 days.
+            If this server&apos;s replica can join {asking.others.length === 1 ? (asking.others[0]?.name ?? "the other server") : "the others"} again, it does, and keeps all it holds.
+            If it can&apos;t, a new replica takes its place, and its file is kept aside for 30 days.
           </p>
-          <p>Do this when this server&apos;s copy went back or is stale. If a new copy took its place, recover from that file on the Backups tab, to accept or discard what only it had.</p>
+          <p>Do this when this server&apos;s replica went back or is stale. If a new replica took its place, recover from that file on the Backups tab, to accept or discard what only it had.</p>
         </ConfirmDialog>
       ) : null}
     </section>

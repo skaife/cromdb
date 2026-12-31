@@ -99,7 +99,7 @@ describe("one old file put back", () => {
     expect(b.logs).toContainEqual(expect.stringMatching(/^Database .+ \("Shared"\): an old file of it was put back \(its change log ends at \d+, but the bookmark was made at \d+\)\. Its last change is from .+ goes on with that file as instance /));
     expect((await titleOf(admin, id, later)) ?? null).toBeNull();
 
-    // Alpha takes nothing from it, and the access lists wait for the new copy.
+    // Alpha takes nothing from it, and the access lists wait for the new replica.
     const round = await syncNow(admin, aId);
     expect(round.body.databases).toEqual([expect.objectContaining({ databaseId: id, error: expect.objectContaining({ failure: "refused" }) })]);
     expect((await titleOf(adminA, id, onOld)) ?? null).toBeNull();
@@ -116,7 +116,7 @@ describe("one old file put back", () => {
     expect((await database(admin, id)).oldFile).toEqual(shown.oldFile);
     expect(await titleOf(admin, id, onOld)).toBe("Saved on the old file");
 
-    // One button: it joins Alpha's copy again with all it holds.
+    // One button: it joins Alpha's replica again with all it holds.
     const made = await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`);
     expect(made.body).toMatchObject({ delivery: "now", joined: true, replaced: null });
     expect((await database(admin, id)).oldFile).toBeNull();
@@ -223,7 +223,7 @@ describe("old volumes put back", () => {
   });
 
   it("both, or with no backups folder: not noticed at the start, but at the first contact, and said", async () => {
-    // The directory hasn't changed since the copy, so the databases sync.
+    // The directory hasn't changed since the replica, so the databases sync.
     const { b, aId, id, adminA, adminB } = await pair({ backups: false });
     await syncNow(adminB, aId);
     let putBack = () => {};
@@ -238,7 +238,7 @@ describe("old volumes put back", () => {
     const onOld = await writeDocument(admin, id, "Saved before the first contact");
     const round = (await syncNow(admin, aId)).body;
     expect(round.databases).toEqual([expect.objectContaining({ error: expect.objectContaining({ code: "REWIND_DETECTED" }) })]);
-    // This server marks its own copy from what Alpha showed it.
+    // This server marks its own replica from what Alpha showed it.
     expect((await database(admin, id)).state).toBe("rewound");
     expect((await statusOf(admin)).databases.rewound).toEqual([{ databaseId: id, name: "Shared" }]);
     expect(b.logs).toContainEqual(expect.stringMatching(/^Database "Shared" went back: Alpha holds changes/));
@@ -310,7 +310,7 @@ describe("what isn't an old file", () => {
     }
     await writeDocument(admin, id, "Meanwhile");
 
-    // The set's file put in place by hand, then made the live copy.
+    // The set's file put in place by hand, then made the live replica.
     const file = a.server.serverDb.databases()[0]?.file ?? "";
     await a.restart(async () => copyFileSync(join(a.backupsDir, set.name, "databases", file), join(a.dataDir, "databases", file)));
     admin = await adminOf(a);
@@ -466,7 +466,7 @@ describe("a backups folder that hangs", () => {
 
 // A power cut: the data directory exactly as it is on the disk between two
 // steps, copied before and after every call the server makes to the engine
-// while it works. A server is then started on every one of those copies. Not
+// while it works. A server is then started on every one of those replicas. Not
 // on Windows, where a file SQLite has locked can't be copied.
 describe.skipIf(process.platform === "win32")("a power cut at any step", () => {
   /** A driver that calls snap before and after every call, while it is set. */
@@ -594,7 +594,7 @@ describe.skipIf(process.platform === "win32")("a power cut at any step", () => {
     }
   });
 
-  it("while a good copy joins again: it is there all the time, with all it holds, never shown as an old file", async () => {
+  it("while a good replica joins again: it is there all the time, with all it holds, never shown as an old file", async () => {
     const watch = await watchedServer();
     const { b, adminB, id, doc } = await pair(watch.options);
     const { shots, take } = camera(b);

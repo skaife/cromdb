@@ -15,6 +15,6 @@
     "types": ["vite/client"]
   },
   "include": ["src", "test"],
-  // Runs in Node: checked with tsconfig.node.json.
-  "exclude": ["test/schema.test.ts"]
+  // Run in Node: checked with tsconfig.node.json.
+  "exclude": ["test/schema.test.ts", "test/words.test.ts"]
 }

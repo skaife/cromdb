@@ -102,7 +102,7 @@ someone invites them.
 ## Walkthrough: the family shopping list
 
 The [Family Shopping](../../examples/shopping-list/README.md) app on both
-servers: Alice uses the copy that talks to Alpha, Bob the one that talks
+servers: Alice uses the app that talks to Alpha, Bob the one that talks
 to Beta. Do steps 1 and 2 of the walkthrough above first, so that Beta
 has joined and Alice is logged in on both servers.
 
@@ -113,13 +113,13 @@ has joined and Alice is logged in on both servers.
    `Shopping`, and on its **Access** tab add Bob, ticking **Creator**,
    **Writer** and **Reader**, and Carol, ticking **Reader** only. Save.
    On its **Replicas** tab, choose Beta under **Add to server** and
-   **Add**: Beta makes its copy at its next sync, within a minute.
+   **Add**: Beta makes its replica at its next sync, within a minute.
 2. **List the apps.** A server takes calls from an app on another address
    only once a server admin lists it. On Alpha, open **Settings**, and
    under **Apps on other addresses** choose **Add an app**, enter
    `http://localhost:18082`, and **Save settings**. On Beta
    (<http://127.0.0.1:18081>), do the same with `http://127.0.0.1:18083`.
-   Each server lists only the copy that talks to it: the browser sends a
+   Each server lists only the app that talks to it: the browser sends a
    server's login to an app on the same site only, and `localhost` and
    `127.0.0.1` are different sites.
 3. **Alice on Alpha.** Open <http://localhost:18082>. You are signed in

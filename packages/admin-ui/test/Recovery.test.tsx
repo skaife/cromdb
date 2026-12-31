@@ -111,18 +111,18 @@ describe("the Backups tab", () => {
     expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Documents", "Access", "Replicas", "Backups2", "Settings"]);
   });
 
-  it("lists the copies in the sets and the replaced files, and recovers from one after asking", async () => {
+  it("lists the backups in the sets and the replaced files, and recovers from one after asking", async () => {
     const user = userEvent.setup();
     const server = start("/databases/d-1/backups", { [`POST ${BASE}/recover`]: { body: { suspects: 3, known: 40, seen: 0 } } });
-    const sets = await screen.findByRole("region", { name: "Copies in the backup sets, scrollable" });
+    const sets = await screen.findByRole("region", { name: "Backups in the backup sets, scrollable" });
     const rows = within(sets).getAllByRole("row").slice(1);
-    expect(within(rows[0] as HTMLElement).getByRole("button", { name: "Recover from this copy: 2026-11-27T03-00-00Z" })).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByRole("button", { name: "Recover from this backup: 2026-11-27T03-00-00Z" })).toBeTruthy();
     expect(within(rows[1] as HTMLElement).queryByRole("button", { name: /Recover/ })).toBeNull();
-    expect(within(rows[1] as HTMLElement).getByText("A backup of this copy: nothing to recover")).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).getByText("A backup of this replica: nothing to recover")).toBeTruthy();
     expect(within(rows[0] as HTMLElement).getByRole("button", { name: "Restore from 2026-11-27T03-00-00Z" })).toBeTruthy();
 
     const replaced = screen.getByRole("region", { name: "Files replaced by a restore, scrollable" });
-    await user.click(within(replaced).getByRole("button", { name: /^Recover from this copy: the file replaced/ }));
+    await user.click(within(replaced).getByRole("button", { name: /^Recover from this file: the file replaced/ }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("Nothing in the database changes until you do");
     await user.click(within(dialog).getByRole("button", { name: "Recover" }));
@@ -150,13 +150,13 @@ describe("the Backups tab", () => {
     const card = await screen.findByRole("article", { name: "Suspect: document doc-1" });
     expect(within(card).getByText("Changed in both")).toBeTruthy();
     const table = within(card).getByRole("table");
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Field", "Here now", "In the old copy"]);
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Field", "Here now", "In the old file"]);
     const status = within(table).getByText("status").closest("tr") as HTMLElement;
     expect(status.className).toBe("differs");
     expect(within(status).getAllByRole("cell").map((c) => c.textContent)).toEqual(["open", "closed"]);
     const absent = screen.getByRole("article", { name: "Suspect: document doc-2" });
     expect(within(absent).getByText("Not here")).toBeTruthy();
-    expect(within(within(absent).getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Field", "In the old copy"]);
+    expect(within(within(absent).getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Field", "In the old file"]);
   });
 
   it("shows who may read or write it when that differs, and only then", async () => {
@@ -226,7 +226,7 @@ describe("the Backups tab", () => {
   });
 });
 
-describe("a copy that takes no changes", () => {
+describe("a replica that takes no changes", () => {
   it("is badged in the list", async () => {
     start("/databases", {
       "GET /api/v0/databases": { body: { databases: [{ ...DB, state: "retired" }, { ...DB, databaseId: "d-2", name: "Stuck", state: "stale" }], unavailable: [] } },
@@ -257,18 +257,18 @@ describe("a copy that takes no changes", () => {
       },
       { ...DB, state: "retired" },
     );
-    const banner = await screen.findByText(/This copy is retired\./);
+    const banner = await screen.findByText(/This replica is retired\./);
     expect(banner.closest(".banner")?.className).toBe("banner danger");
-    expect(banner.closest("p")?.textContent).toContain("restore it from a backup (on the Backups tab), then recover from this copy");
+    expect(banner.closest("p")?.textContent).toContain("restore it from a backup (on the Backups tab), then recover from this file");
     expect(screen.queryByRole("link", { name: "New document" })).toBeNull();
     await user.click(screen.getByRole("link", { name: "Replicas" }));
     const retire = await screen.findByRole("button", { name: "Retire i-there" });
     expect(retire).toHaveProperty("disabled", true);
-    expect(retire.getAttribute("title")).toBe("This copy is retired: it is read-only for good");
-    expect(screen.getByText(/This copy is retired\./)).toBeTruthy();
+    expect(retire.getAttribute("title")).toBe("This replica is retired: it is read-only for good");
+    expect(screen.getByText(/This replica is retired\./)).toBeTruthy();
   });
 
-  it("makes a backup copy the live copy, for server admins, after asking", async () => {
+  it("makes a backup the live replica, for server admins, after asking", async () => {
     const user = userEvent.setup();
     let state = "backup";
     const server = start("/databases/d-1/documents", {
@@ -278,11 +278,11 @@ describe("a copy that takes no changes", () => {
         return { body: { instanceId: "i-new", retired: "i-old" } };
       },
     });
-    await user.click(await screen.findByRole("button", { name: "Make this the live copy…" }));
+    await user.click(await screen.findByRole("button", { name: "Make this the live replica…" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("Do this only if no other copy of it is in use");
-    await user.click(within(dialog).getByRole("button", { name: "Make it the live copy" }));
-    await waitFor(() => expect(screen.queryByText(/This copy is a backup\./)).toBeNull());
+    expect(dialog.textContent).toContain("Do this only if no other replica of the database is in use");
+    await user.click(within(dialog).getByRole("button", { name: "Make it the live replica" }));
+    await waitFor(() => expect(screen.queryByText(/This replica is a backup\./)).toBeNull());
     expect(posts(server.sent, "/adopt")).toHaveLength(1);
     expect(screen.getByRole("link", { name: "New document" })).toBeTruthy();
   });
@@ -311,9 +311,9 @@ describe("retiring a replica", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Retire hub" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Retire hub?" });
-    expect(dialog.textContent).toContain("It introduced another copy (leaf)");
+    expect(dialog.textContent).toContain("It introduced another replica (leaf)");
     await user.click(within(dialog).getByRole("button", { name: "Retire" }));
-    expect(await screen.findByText("Retired hub. This copy refuses its changes from now on.")).toBeTruthy();
+    expect(await screen.findByText("Retired hub. This replica refuses its changes from now on.")).toBeTruthy();
     expect(posts(server.sent, "/retire")).toHaveLength(1);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Retire hub" })).toBeNull());
   });

@@ -223,7 +223,7 @@ export class SqliteAdapter implements StorageAdapter {
         // with WAL, NORMAL, leaves the newest commits to the operating
         // system, so a power cut can take them back. For a replica that is
         // more than a small loss: another one may have pulled them already,
-        // and this one would then be a copy that went back. On macOS a plain
+        // and this one would then be a replica that went back. On macOS a plain
         // sync can stop at the drive's own cache; fullfsync goes past it, and
         // does nothing on other systems. Both are this connection's, not the
         // file's, so they are set at every open.

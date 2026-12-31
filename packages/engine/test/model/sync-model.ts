@@ -52,7 +52,7 @@ export interface ModelFaults {
   skipRewindCheck?: boolean;
   /** Recover leaves out versions of documents this replica doesn't have. */
   recoverSkipsAbsent?: boolean;
-  /** Recover leaves behind the versions still waiting on the old copy for a decision. */
+  /** Recover leaves behind the versions still waiting on the old file for a decision. */
   recoverSkipsWaiting?: boolean;
   /** Recover takes versions this replica already has, or has superseded, as suspects too. */
   recoverTakesKnown?: boolean;
@@ -70,11 +70,11 @@ export interface ModelFaults {
 
 export type Status = "active" | "retired";
 
-/** A version only an old copy had, kept on the replica that recovered it until a person decides. */
+/** A version only an old file had, kept on the replica that recovered it until a person decides. */
 export interface ModelSuspect {
   readonly key: string;
   readonly primaryId: string;
-  /** The old copy's version, as a primary row of primaryId. */
+  /** The old file's version, as a primary row of primaryId. */
   readonly version: DocumentEnvelope;
   /** "known" for a version this replica already had when recover compared it, kept so recovering again never offers it. */
   readonly reason: "absent" | "concurrent" | "deleted" | "known";
@@ -327,7 +327,7 @@ export class Model {
     });
   }
 
-  /** As Database.createReplica: a full copy, with the source's knowledge and horizons. */
+  /** As Database.createReplica: all of it, with the source's knowledge and horizons. */
   copy(source: ModelReplica, id: string, now: number): ModelReplica {
     this.#withAppends(source, now, () => {
       this.#writeRegistration(source, id, { instanceId: id, status: "active" }, now);

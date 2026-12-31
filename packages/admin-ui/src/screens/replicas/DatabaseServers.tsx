@@ -63,7 +63,7 @@ export function DatabaseServers({ database, onChanged }: { database: Schemas["Da
       const { data } = await api("addDatabaseToServer", { params: { catalogId }, body: { serverId: server.serverId } });
       setOutcome({
         ok: true,
-        text: data.delivery === "delivered" ? `Added to ${server.name}.` : `Added to ${server.name}: it makes its copy in its next sync with this server.`,
+        text: data.delivery === "delivered" ? `Added to ${server.name}.` : `Added to ${server.name}: it makes its replica in its next sync with this server.`,
       });
       setTarget("");
       await load();
@@ -148,7 +148,7 @@ export function DatabaseServers({ database, onChanged }: { database: Schemas["Da
               const { data } = await api("linkServer", { params: { serverId: asking.server.serverId }, body: {} });
               if (data.error !== null) throw new Error(data.error.message);
               const added = await api("addDatabaseToServer", { params: { catalogId }, body: { serverId: asking.server.serverId } });
-              return added.data.delivery === "delivered" ? `Linked to ${asking.server.name}, and added it there.` : `Linked to ${asking.server.name}; it makes its copy in its next sync.`;
+              return added.data.delivery === "delivered" ? `Linked to ${asking.server.name}, and added it there.` : `Linked to ${asking.server.name}; it makes its replica in its next sync.`;
             })
           }
         >
@@ -172,7 +172,7 @@ export function DatabaseServers({ database, onChanged }: { database: Schemas["Da
             })
           }
         >
-          <p>Its copy there is retired: every server refuses its changes from now on, and it takes the database off once it learns. Changes made there and not yet synced stay only in that file.</p>
+          <p>Its replica there is retired: every server refuses its changes from now on, and it takes the database off once it learns. Changes made there and not yet synced stay only in that file.</p>
         </ConfirmDialog>
       ) : null}
       {asking?.kind === "move" ? (

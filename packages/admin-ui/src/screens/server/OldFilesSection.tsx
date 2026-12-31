@@ -1,5 +1,5 @@
 // Server status: what went back, or may have without the server noticing. An
-// old file put back, a copy another server refused, the whole data folder
+// old file put back, a replica another server refused, the whole data folder
 // put back, and bookmarks (what the server compares its files with at a
 // start) that can't be kept.
 
@@ -23,7 +23,7 @@ export function OldFilesSection({ status }: { status: Status }) {
       body: directoryWentBack ? (
         <>
           <p>
-            <strong>This server&apos;s whole data folder was put back from an old copy.</strong> The other servers refuse this server until it is set up anew. Reading and saving
+            <strong>This server&apos;s whole data folder was put back as it was earlier.</strong> The other servers refuse this server until it is set up anew. Reading and saving
             documents works, but nothing syncs, and people and invitations can&apos;t be changed here.
           </p>
           <ol>
@@ -36,8 +36,8 @@ export function OldFilesSection({ status }: { status: Status }) {
         </>
       ) : (
         <p>
-          <strong>This server&apos;s whole data folder was probably put back from an old copy.</strong> If the people or invitations changed since, the other servers will refuse
-          this server when it next reaches them, and this page then says what to do. If they didn&apos;t, putting each database below right is enough.
+          <strong>This server&apos;s whole data folder was probably put back as it was earlier.</strong> If the people or invitations changed since, the other servers will refuse
+          this server when it next reaches them, and this page then says what to do. If they didn&apos;t, bringing each database below up to date is enough.
         </p>
       ),
     });
@@ -48,7 +48,7 @@ export function OldFilesSection({ status }: { status: Status }) {
       body:
         oldFile.newCopyAt !== null ? (
           <p>
-            <strong>{name}: one step left after an old file was put back.</strong> It couldn&apos;t join the other servers again, so a new copy took its place: on{" "}
+            <strong>{name}: one step left after an old file was put back.</strong> It couldn&apos;t join the other servers again, so a new replica took its place: on{" "}
             <Link to={`${page(databaseId)}/backups`}>its Backups tab</Link>, recover from the file that was replaced, to bring over what was saved in it.
           </p>
         ) : (
@@ -79,7 +79,7 @@ export function OldFilesSection({ status }: { status: Status }) {
       key: databaseId,
       body: (
         <p>
-          <strong>{name}: another server found that this copy went back.</strong> It was put back from an old file, or copied, and takes no changes now.{" "}
+          <strong>{name}: another server found that this replica went back.</strong> It was put back from an old file, or copied, and takes no changes now.{" "}
           <Link to={page(databaseId)}>Its page</Link> says what to do.
         </p>
       ),
@@ -111,7 +111,7 @@ export function OldFilesSection({ status }: { status: Status }) {
       key: "backups-problem",
       body: (
         <p>
-          <strong>An old copy of the whole data folder put back may not be noticed.</strong> The server can&apos;t keep its record of how far each database has come in the backups
+          <strong>An old data folder put back whole may not be noticed.</strong> The server can&apos;t keep its record of how far each database has come in the backups
           folder: {backupsProblem}.
         </p>
       ),

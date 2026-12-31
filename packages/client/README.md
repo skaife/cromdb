@@ -141,7 +141,7 @@ interface Database {
   access: { visible: boolean; read: boolean; write: boolean; create: boolean; admin: boolean };
   state: "ok" | "stale" | "backup" | "rewound" | "retired"; // anything but ok takes no changes
   // Also home, syncPending, otherHolders and newCopy, about this server's
-  // copy and the deployment's other servers, which the admin UI shows.
+  // replica and the deployment's other servers, which the admin UI shows.
 }
 ```
 
@@ -369,7 +369,7 @@ The client's types are generated from the server's route table into
 `src/schema.ts` (the operations between servers left out). After changing
 a route, build, then run `npm run gen:api -w @cromdb/client`; a test fails
 while the file is out of date. The admin UI uses the same generator for its
-own copy.
+own types.
 
 `node scripts/check-package.mjs` packs the package, installs it into a new
 project and uses it there.

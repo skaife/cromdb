@@ -1,7 +1,7 @@
 // Restoring from a backup set. Every restored file is adopted: it becomes
 // its database's replica again under a new instance ID, and the instance it
-// was a backup of is retired in it. A restored copy never takes back the
-// identity it was a backup of, so it can't be mistaken for the copy that
+// was a backup of is retired in it. A restored replica never takes back the
+// identity it was a backup of, so it can't be mistaken for the replica that
 // went on without it.
 //
 // Two ways: a whole server into an empty data directory (the restore
@@ -122,7 +122,7 @@ export async function restoreServer(options: {
   /**
    * Restore a server that synced with others anyway: every other server of
    * its deployment is gone too. Without it, such a set is refused: restored,
-   * each of its copies would be one the others don't know, and they would
+   * each of its replicas would be one the others don't know, and they would
    * refuse every one.
    */
   readonly alone?: boolean;
@@ -161,7 +161,7 @@ export async function restoreServer(options: {
       synced = serverDb.records("peerLink").length + serverDb.records("peerToken").length > 0;
       if (synced && options.alone !== true) {
         throw new RestoreError(
-          `This server synced with other servers. Restored, each of its copies would be one they don't know, and they would refuse every one. Set this machine up anew to join the deployment instead, then add its databases and recover them from this set: the guide's "Restoring a server that syncs" shows how. If every other server of the deployment is gone too, restore with --alone.`,
+          `This server synced with other servers. Restored, each of its replicas would be one they don't know, and they would refuse every one. Set this machine up anew to join the deployment instead, then add its databases and recover them from this set: the guide's "Restoring a server that syncs" shows how. If every other server of the deployment is gone too, restore with --alone.`,
         );
       }
       const sessions = await Sessions.load({

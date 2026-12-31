@@ -91,12 +91,12 @@ async function group(count = 2): Promise<{ a: Replica; b: Replica; c: Replica; i
   return { a, b, c, ids, old: copyOf(a.storage) };
 }
 
-/** The old copy goes on under a new identity, as a server lets it. */
+/** The old file goes on under a new identity, as a server lets it. */
 const goOn = (old: TestAdapter, bookmark: Bookmark): Promise<Replica> => open(old, { adopt: true, bookmark });
 /** It joins with giver's ticket, checked against its hello. */
 const join = async (file: Replica, giver: Replica): Promise<Replica> => open(file.storage, { adopt: true, replicaOf: await giver.db.registerReplica(), peer: await giver.db.syncHello() });
 
-describe("an old copy that went on, joined", () => {
+describe("an old file that went on, joined", () => {
   it("Alpha at 12 with Beta, put back to 10, edited, Gamma behind: all three end the same, with every edit", async () => {
     const { a, b, c, ids, old } = await group();
     const [doc = "", other = ""] = ids;
@@ -140,7 +140,7 @@ describe("an old copy that went on, joined", () => {
     }
   });
 
-  it("two old copies of two replicas, each joining: both ways round", async () => {
+  it("two old files of two replicas, each joining: both ways round", async () => {
     for (const first of ["a", "b"] as const) {
       const { a, b, c, ids, old } = await group();
       const oldB = copyOf(b.storage);

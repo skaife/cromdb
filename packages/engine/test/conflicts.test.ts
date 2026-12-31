@@ -625,7 +625,7 @@ describe("resolving", () => {
     expectIdentical([a, b, c]);
   });
 
-  it("drops a late copy of a resolved version arriving from a third replica", async () => {
+  it("drops a resolved version that arrives late from a third replica", async () => {
     const { a, b, id } = await pair();
     const c = await replicaOf(a.db);
     await edit(a.db, id, { n: 1 });

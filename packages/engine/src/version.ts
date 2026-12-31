@@ -29,7 +29,7 @@ export function conflictVersion(rows: readonly { readonly id: string; readonly v
 
 /**
  * @internal A change entry's identity, for a hello's tip: its document ID,
- * clock and time, hashed. The time tells apart two writes a copy restored
+ * clock and time, hashed. The time tells apart two writes a replica restored
  * from an old file made with the same counters.
  */
 export function entryIdentity(docId: string, clock: VectorClock, timestamp: string): string {

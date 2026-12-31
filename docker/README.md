@@ -1,7 +1,7 @@
 # CromDB Server in Docker
 
 > **Status: 0.x, early.** The image runs one CromDB Server. Servers can
-> join one another, share the directory of people, and hold copies of the
+> join one another, share the directory of people, and hold replicas of the
 > same databases. Not for production use. Settings and the shape of
 > the data may change before 1.0. The image is built for linux/amd64 only
 > for now.
@@ -343,7 +343,7 @@ backup of a large database pauses the server for a moment.
 
 **A backup is as sensitive as the data volume.** It holds the login client
 secret and everything else, and isn't encrypted. Anyone who can read it can
-read every database and every person's details. If a copy leaks, change
+read every database and every person's details. If a set leaks, change
 the client secret at the login provider, and then in the admin UI's
 Settings.
 
@@ -372,7 +372,7 @@ docker compose start
 
 A restored file never takes back the identity it was a backup of: it gets
 a new instance ID, and the one it was a backup of is marked retired in it.
-So it can't be mistaken for the copy that went on without it.
+So it can't be mistaken for the replica that went on without it.
 
 **One database, while the server runs.** On the Backups page, choose
 Restore… next to a set, then Restore next to the database. The database
@@ -383,13 +383,13 @@ and someone removed since then has it again. The file as it was is kept in
 the data volume, in `databases/replaced`, for 30 days, and then removed. A
 database the server no longer has is added back under its name in the set.
 The database's Backups tab has the same Restore, next to each of its
-copies. A database other servers hold isn't put back: its row offers Get a
-new copy, then recover instead, which gets a new copy from one of those
+backups. A database other servers hold isn't put back: its row offers Get a
+new replica, then recover instead, which gets a new replica from one of those
 servers, then you recover from the set as below.
 
 **Getting back what a restore left out.** What was written to the database
 after that backup is still in the file kept aside. On the database's
-Backups tab, choose Recover from this copy next to it: every version only
+Backups tab, choose Recover from this file next to it: every version only
 that file has is listed as a suspect, beside the document as it is now,
 the fields that differ marked. Accept one to write it as a new version of
 the document (as it is, or with your edits), or discard it. Nothing changes
@@ -423,36 +423,36 @@ the volume deletes the data as it is now; to keep a way back to it, copy
 the whole volume first (below). A set copied out earlier goes back into the
 `cromdb-backups` volume the same way it came out, with `tar` the other way.
 
-### A copy that takes no changes
+### A replica that takes no changes
 
-A database's banner says when the server's copy of it takes no changes,
-and the databases list marks it. Stale: it needs a new copy from another
-server that holds it (Get a new copy, on its banner), then recover from
+A database's banner says when the server's replica of it takes no changes,
+and the databases list marks it. Stale: it needs a new replica from another
+server that holds it (Get a new replica, on its banner), then recover from
 the old file kept aside. Rewound (a sync found it went back) or retired:
 it is read-only for good; restore it from a backup and recover from the
 file the restore keeps aside, as above, or, when other servers hold it,
-get a new copy from one of them and recover the same way. Backups and the nightly
-maintenance leave such a copy alone and say so on the Status page; the
+get a new replica from one of them and recover the same way. Backups and the nightly
+maintenance leave such a replica alone and say so on the Status page; the
 sets made before hold it as it was.
 
-Since such a copy can't change, newer sets add nothing for it: its last
+Since such a replica can't change, newer sets add nothing for it: its last
 backups from before it went read-only are what matters. So the sets that
 hold its newest 7 backups (`backupKeep`) are kept past that count, as for
 any skipped database (see Backups above). The Status page warns, for
 example:
 
-    Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until a backup includes it again, once it is restored or gets a new copy.
+    Warning - Skipped: "Paging" is read-only (rewound). Its last 7 backups are kept until a backup includes it again, once it is restored or gets a new replica.
 
 Restoring the database from one of those sets is the way back, or, when
-other servers hold it, a new copy from one of them. Once a backup
+other servers hold it, a new replica from one of them. Once a backup
 includes it again, its old sets are removed as usual.
 
 ### Copying the whole volume (one server only)
 
 This copies the volume `cromdb-data` as it is, and puts it back in place.
 That is right for a server on its own, and for moving one to another
-machine as long as the old one is never started again. Never put such a
-copy back once the server syncs with others: its replica of the directory
+machine as long as the old one is never started again. Never put such an
+archive back once the server syncs with others: its replica of the directory
 would have gone back, and the other servers would refuse it for good. A
 server that syncs is set up anew instead, and its databases recovered from
 its backup sets: the server README's
@@ -466,8 +466,8 @@ docker run --rm --user root --entrypoint tar -v cromdb-data:/data:ro -v "${PWD}:
 docker compose start
 ```
 
-(`${PWD}` works in both a Linux or macOS shell and PowerShell.) To put a
-copy back, from `cromdb-backup.tar.gz` in the current folder:
+(`${PWD}` works in both a Linux or macOS shell and PowerShell.) To put it
+back, from `cromdb-backup.tar.gz` in the current folder:
 
 ```sh
 docker compose down
@@ -478,13 +478,13 @@ docker compose up -d
 
 `docker compose create` makes the container without starting it, and the
 volumes too if there aren't any yet, so this also works on a new machine.
-The `docker run` line empties the volume and fills it from the copy.
+The `docker run` line empties the volume and fills it from the archive.
 
 If `docker compose up` warns that the volume `cromdb-data` "already exists
 but was not created by Docker Compose", it was made by an earlier version
 of these steps (with `docker volume create`). It works as it is. To make
 the warning go, copy it first (above), then run `docker compose down` and
-`docker volume rm cromdb-data`, and put the copy back as above: Compose
+`docker volume rm cromdb-data`, and put the archive back as above: Compose
 makes the volume again, as its own.
 
 `docker compose down` and `docker compose stop` keep the data and the
@@ -596,12 +596,12 @@ see [Behind a proxy](#behind-a-proxy).
 ### Backups on each server
 
 Each server backs up what it holds into its own backups volume: its
-settings and secrets, the directory, and its copy of each database it
+settings and secrets, the directory, and its replica of each database it
 holds. A database on two servers is in the sets of both. Copy each
 server's sets somewhere else, as for one server (see [Backups](#backups)).
 
-Never put a server that syncs back from a set, or from a copy of its data
-volume, while other servers run: its copies would be ones that went back,
+Never put a server that syncs back from a set, or from an archive of its
+data volume, while other servers run: its replicas would be ones that went back,
 and the other servers refuse them for good. The server README's
 [Restoring when servers sync](../packages/server/README.md#restoring-when-servers-sync)
 says what to do instead, for one database, for a whole server, and for
@@ -638,19 +638,19 @@ Two problems come from restoring and recovering. A power cut could cause
 the first one too, in 0.7.0 and earlier. Both are planned to be fixed in a
 later release.
 
-- **A copy that went back.** A copy of the `cromdb-data` volume, or a
-  snapshot of the machine, put back in place can write versions that
+- **A replica that went back.** An old `cromdb-data` volume, or a snapshot
+  of the machine, put back in place can write versions that
   another server already holds under the same version stamp. Servers that
   sync with it before it is caught can then hold different versions of
   the same documents, with no conflict shown. Restoring from the server's
-  own backup sets isn't affected: a restored copy always takes a new
-  identity. Never put a volume or snapshot copy of a server back once it
+  own backup sets isn't affected: a restored replica always takes a new
+  identity. Never put an old volume or a snapshot of a server back once it
   syncs with others (see
   [Copying the whole volume](#copying-the-whole-volume-one-server-only)).
   A server holds its writes after a start until it has synced, which
-  catches most such copies before they write anything.
+  catches most such replicas before they write anything.
   In 0.7.0 and earlier, a power cut or a crash of the machine could do the
-  same to a copy nobody touched: its last changes could be lost after
+  same to a replica nobody touched: its last changes could be lost after
   another server had them. From 0.7.1 a change is on the disk before the
   server says it is saved.
 - **A suspect accepted late.** If a suspect is left undecided for longer

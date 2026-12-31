@@ -1,7 +1,7 @@
-// A database's backups and recovering from its old copies: the copies the
+// A database's backups and recovering from its old files: the backups the
 // server keeps, recover, and the suspects it finds, accepted or discarded
 // by the people the engine allows. Also making a backup put in place by
-// hand the live copy.
+// hand the live replica.
 
 import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import type { Route } from "../src/http/route.js";
 import { fakeHarness, missingCoverage, ONLY_ON_FAULTS, startTestServer, type LoginHarness, type TestBrowser, type TestServer } from "./harness.js";
 import { expectExit, runMain, tempDir } from "./helpers.js";
 
-// Every test here makes backups or recovers from a copy: about 3 s each on
+// Every test here makes backups or recovers from a replica: about 3 s each on
 // a Windows runner, past the default 5 s now and then.
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -96,7 +96,7 @@ async function writeThenRestore(notes: Notes): Promise<{ replaced: string; later
   return { replaced: (restored.body.replaced as string).slice("databases/replaced/".length), later };
 }
 
-/** Retires this server's own copy of the database, from another replica, as a peer would. */
+/** Retires this server's own replica of the database, from another replica, as a peer would. */
 async function retireThisCopy(databaseId: string): Promise<void> {
   const { driver } = t.server.databases;
   const handle = (t.server.databases.get(databaseId) as { handle: string }).handle;
@@ -113,7 +113,7 @@ async function retireThisCopy(databaseId: string): Promise<void> {
 }
 
 describe("a database's backups", () => {
-  it("lists its copies in the sets and the files restores replaced, for its admins", async () => {
+  it("lists its backups in the sets and the files restores replaced, for its admins", async () => {
     const notes = await withNotes();
     const { admin, ivy, sam, databaseId, set } = notes;
     const before = await admin.api("GET", `${base(databaseId)}/backups`);
@@ -138,8 +138,8 @@ describe("a database's backups", () => {
   });
 });
 
-describe("recovering from an old copy", () => {
-  it("keeps each version only the old copy has as a suspect, once", async () => {
+describe("recovering from an old file", () => {
+  it("keeps each version only the old file has as a suspect, once", async () => {
     const notes = await withNotes();
     const { admin, databaseId } = notes;
     const { replaced, later } = await writeThenRestore(notes);
@@ -150,13 +150,13 @@ describe("recovering from an old copy", () => {
     expect(found.status).toBe(200);
     expect(found.body).toEqual({ suspects: 3, known: expect.any(Number), seen: 0 });
     expect(t.logs).toContainEqual(expect.stringMatching(new RegExp(`^Database ${databaseId} \\("Notes"\\) recovered from databases/replaced/${replaced.replaceAll(".", "\\.")} by \\S+: 3 suspects, `)));
-    // The replaced file is only read: a copy is recovered from, and removed.
+    // The replaced file is only read: a replica is recovered from, and removed.
     expect(readFileSync(replacedPath).equals(before)).toBe(true);
     expect(readdirSync(join(t.dataDir, "recovering"))).toEqual([]);
 
     const again = await admin.api("POST", `${base(databaseId)}/recover`, { replaced });
     expect(again.body).toEqual({ suspects: 0, known: 0, seen: found.body.suspects + found.body.known });
-    // The set's copy has nothing this copy doesn't.
+    // The set's replica has nothing this replica doesn't.
     expect((await admin.api("POST", `${base(databaseId)}/recover`, { set: notes.set })).body).toMatchObject({ suspects: 0 });
 
     const listed = await admin.api("GET", `${base(databaseId)}/suspects`);
@@ -179,7 +179,7 @@ describe("recovering from an old copy", () => {
     expect(rest.body).toMatchObject({ next: null, suspects: [expect.anything()] });
   });
 
-  it("refuses a copy of this copy, a damaged one, ones it doesn't have, and people who don't admin the database", async () => {
+  it("refuses a backup of this replica, a damaged one, ones it doesn't have, and people who don't admin the database", async () => {
     const notes = await withNotes();
     const { admin, ivy, sam, databaseId, set } = notes;
     const self = await admin.api("POST", `${base(databaseId)}/recover`, { set });
@@ -277,7 +277,7 @@ describe("suspects", () => {
     expect((await admin.api("GET", `${base(databaseId)}/suspects`)).body.suspects).toHaveLength(2);
   });
 
-  it("aren't decided on a copy that takes no changes", async () => {
+  it("aren't decided on a replica that takes no changes", async () => {
     const s = await withSuspects();
     const { admin, databaseId } = s;
     await retireThisCopy(databaseId);
@@ -288,13 +288,13 @@ describe("suspects", () => {
       const refused = await admin.api("POST", at(databaseId, s.changed.key, what), body);
       expect([refused.status, refused.body?.error?.code], what).toEqual([409, "READ_ONLY"]);
     }
-    // Still listed. Discarding only drops a suspect, which this copy keeps to itself, so that still works.
+    // Still listed. Discarding only drops a suspect, which this replica keeps to itself, so that still works.
     expect((await admin.api("GET", `${base(databaseId)}/suspects`)).body.suspects).toHaveLength(3);
     expect((await admin.api("POST", at(databaseId, s.later.key, "discard"))).status).toBe(204);
   });
 });
 
-describe("a copy that takes no changes", () => {
+describe("a replica that takes no changes", () => {
   it("is skipped by backups and by maintenance, saying why, not failing", async () => {
     const { admin, databaseId } = await withNotes();
     await retireThisCopy(databaseId);
@@ -303,7 +303,7 @@ describe("a copy that takes no changes", () => {
     expect(t.server.backups.last).toMatchObject({ ok: true, name: started.body.name });
     const manifest = t.server.backups.set(started.body.name)?.manifest;
     expect(manifest?.files.some((file) => file.databaseId === databaseId)).toBe(false);
-    expect(manifest?.skipped).toEqual([{ databaseId, name: "Notes", reason: expect.stringMatching(/^This copy is retired, read-only for good, and the engine backs up no such copy/) }]);
+    expect(manifest?.skipped).toEqual([{ databaseId, name: "Notes", reason: expect.stringMatching(/^This replica is retired, read-only for good, and the engine backs up no such replica/) }]);
     await t.server.maintenance.runNow();
     const status = await admin.api("GET", "/api/v0/server/status");
     expect(status.body.maintenance.databases.find((entry: { databaseId: string }) => entry.databaseId === databaseId)).toMatchObject({
@@ -327,7 +327,7 @@ async function setNames(browser: TestBrowser): Promise<string[]> {
   return ((await browser.api("GET", "/api/v0/server/backups")).body.sets as { name: string }[]).map((set) => set.name);
 }
 
-describe("the backups of a copy that takes no changes", () => {
+describe("the backups of a replica that takes no changes", () => {
   it("keep its newest backupKeep sets past the count until it is live again, while other sets prune", async () => {
     const { databaseId } = await withNotes();
     await t.restart(async () => {
@@ -342,7 +342,7 @@ describe("the backups of a copy that takes no changes", () => {
     for (let n = 0; n < 3; n++) after.push(await backUp(admin));
     // The two sets that hold Notes stay; of the three without it, only the newest two do.
     expect(await setNames(admin)).toEqual([after[2], after[1], second, first]);
-    const copy = { databaseId, name: "Notes", cause: "read-only", state: "retired", reason: expect.stringMatching(/^This copy is retired/), kept: 2, sets: [second, first] };
+    const copy = { databaseId, name: "Notes", cause: "read-only", state: "retired", reason: expect.stringMatching(/^This replica is retired/), kept: 2, sets: [second, first] };
     expect((await admin.api("GET", "/api/v0/server/backups")).body.skippedDatabases).toEqual([copy]);
     expect((await admin.api("GET", "/api/v0/server/status")).body.backups.skippedDatabases).toEqual([copy]);
     expect(t.logs).toContain(`Kept the backup ${second} beyond backupKeep: it holds the last backups of "Notes" (retired), which the newest backup skipped`);
@@ -467,7 +467,7 @@ describe("while a restore holds the database", () => {
   });
 });
 
-describe("making a backup the live copy", () => {
+describe("making a backup the live replica", () => {
   it("adopts a backup put in place by hand, for server admins only", async () => {
     const { admin, ivy, databaseId } = await withNotes();
     const refused = await admin.api("POST", `${base(databaseId)}/adopt`);
@@ -500,7 +500,7 @@ describe("making a backup the live copy", () => {
       expect(adopted.body).toEqual({ instanceId: expect.any(String), retired: old });
       expect((await again.api("GET", base(databaseId))).body.state).toBe("ok");
       expect((await again.api("POST", `${base(databaseId)}/documents`, { content: { title: "Yes" } })).status).toBe(201);
-      expect(t.logs).toContainEqual(expect.stringMatching(new RegExp(`^Database ${databaseId} \\("Notes"\\) made the live copy by `)));
+      expect(t.logs).toContainEqual(expect.stringMatching(new RegExp(`^Database ${databaseId} \\("Notes"\\) made the live replica by `)));
       expect((await again.api("GET", `${base(`not-a-database`)}/backups`)).status).toBe(404);
       expect((await again.api("POST", `${base(`not-a-database`)}/adopt`)).status).toBe(404);
     } finally {

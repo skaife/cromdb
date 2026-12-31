@@ -224,7 +224,7 @@ export class Handles {
     });
   }
 
-  /** Recovers into the handle's database from another copy, as principal. from is opened only for this, read, and closed again. */
+  /** Recovers into the handle's database from another replica, as principal. from is opened only for this, read, and closed again. */
   async recover(handle: string, principal: Principal, from: Storage): Promise<{ suspects: number; known: number; seen: number }> {
     return this.use(handle, principal, async (db) => {
       const key = this.#reserve(from);

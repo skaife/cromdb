@@ -12,7 +12,7 @@ export class ModelSystem implements RecoverySystem {
   readonly backups: ModelReplica[] = [];
   /** For each replica, the storage it replaced when it was last reinstanced. */
   readonly old: (ModelReplica | undefined)[];
-  /** Every recover that didn't find exactly the versions only the old copy had. */
+  /** Every recover that didn't find exactly the versions only the old file had. */
   readonly problems: string[] = [];
   /** Instance IDs to use for new replicas, as the engine chose them; random if none. */
   readonly nextIds: string[] = [];
@@ -32,7 +32,7 @@ export class ModelSystem implements RecoverySystem {
     for (let r = 1; r < replicaCount; r++) {
       this.replicas.push(this.model.copy(first, ids[r] as string, start));
     }
-    // Each copy's first open records its engine's highest level.
+    // Each replica's first open records its engine's highest level.
     for (let r = 1; r < replicaCount; r++) {
       this.model.opened(this.#at(r), start);
     }
@@ -119,7 +119,7 @@ export class ModelSystem implements RecoverySystem {
     const note = (outcome: Outcome) => {
       if (outcome === "rewound" || (outcome !== "ok" && worst === "ok")) worst = outcome;
     };
-    // pick chooses what happens next: the restored copy pulls first, the
+    // pick chooses what happens next: the restored replica pulls first, the
     // others pull from it first, or nothing yet (it may write before anyone
     // syncs with it).
     if (pick % 3 === 2) {

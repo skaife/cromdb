@@ -2,7 +2,7 @@
 # for the try setup: built with its own lockfile, so with @cromdb/client
 # and @cromdb/vue as published on npm, then served as static files by
 # nginx. compose.yaml, one folder up, builds it with the example's folder
-# as the context and runs two copies of it, one for each server.
+# as the context and runs it twice, one for each server.
 
 FROM node:24.24.0-alpine AS build
 WORKDIR /app

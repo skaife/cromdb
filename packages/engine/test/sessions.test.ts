@@ -96,7 +96,7 @@ describe("many sessions on one adapter", () => {
     expect(await bobs.get(doc.id)).toBeUndefined();
     expect((await bobs.find()).count).toBe(1);
     expect((await alices.find()).count).toBe(2);
-    // bob's copy was loaded before the change; the stored version wins.
+    // bob's replica was loaded before the change; the stored version wins.
     bobsCopy.content = { n: 2 };
     await expectCode(bobsCopy.save(), "STALE_DOCUMENT");
   });

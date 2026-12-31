@@ -2,7 +2,7 @@
 // recovering suspects), against the reference model in test/model: the same
 // random programs on both, step by step, with the same results required; and
 // the properties, run on the engine directly, with an independent check that
-// recover finds exactly the versions only the old copy had.
+// recover finds exactly the versions only the old file had.
 
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
@@ -248,7 +248,7 @@ class CheckedEngine extends EngineSystem {
 }
 
 describe("the recovery properties, on the engine", () => {
-  it("keeps every rule, partial pulls included, and recover finds exactly what only the old copy had", async () => {
+  it("keeps every rule, partial pulls included, and recover finds exactly what only the old file had", async () => {
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), general(n))), async ([n, program]) => {
         restartIds();

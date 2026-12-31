@@ -151,7 +151,7 @@ export interface SyncState {
 }
 
 /**
- * A version only an old copy of the database had, kept on this replica by
+ * A version only an old file of the database had, kept on this replica by
  * database.recover until a person accepts or discards it. Never replicated.
  */
 export interface SuspectData {
@@ -161,13 +161,13 @@ export interface SuspectData {
   /**
    * "absent": the document isn't on this replica, so accepting may bring back
    * one others deleted; "concurrent": it is here, and this version isn't
-   * superseded here; "deleted": the old copy deleted it, and it is live here.
+   * superseded here; "deleted": the old file deleted it, and it is live here.
    */
   readonly reason: "absent" | "concurrent" | "deleted";
-  /** The instance ID of the copy it was recovered from, or of the replica whose sync brought it. */
+  /** The instance ID of the replica it was recovered from, or of the replica whose sync brought it. */
   readonly from: string;
   readonly recoveredAt: string;
-  /** The old copy's version, read-only. For a deletion, deleted is true and content is empty. */
+  /** The old file's version, read-only. For a deletion, deleted is true and content is empty. */
   readonly document: DocumentData;
   /** Everything this replica holds of the document now, as one version, or null if it holds nothing. Accepting needs it as ifVersion. */
   readonly current: string | null;
@@ -182,7 +182,7 @@ export interface SuspectData {
 
 /** What database.recover found. */
 export interface RecoverResult {
-  /** New suspects: versions only the old copy had, not found by an earlier recover. */
+  /** New suspects: versions only the old file had, not found by an earlier recover. */
   readonly suspects: number;
   /** Versions this replica already had, or had something after. */
   readonly known: number;
@@ -289,7 +289,7 @@ export interface Operations {
    */
   "database.backup": { input: OnDatabase & { readonly target: Storage }; output: Record<string, never> };
   /**
-   * Opens a backup as a new replica, for when it is the only copy left: a new
+   * Opens a backup as a new replica, for when it is the only replica left: a new
    * instance ID, the replica it was a backup of retired, and writable. By an
    * admin of it. NOT_SUPPORTED for storage that isn't a backup. Replicas still
    * in use don't know the new replica and refuse it. With a bookmark (which
@@ -306,7 +306,7 @@ export interface Operations {
    * ID, the ticket's, and every identity it had before retired. What only it
    * holds goes out with the syncs that follow, and what it missed comes in.
    * For storage that went back and went on by itself (database.adopt), and
-   * for a new copy of any replica's own storage. As principal, an admin of
+   * for a new replica of any replica's own storage. As principal, an admin of
    * both. The group's access lists replace its own; if they differed,
    * acl.differences has them. peer is the hello of the replica that gave the
    * ticket, taken with it: with it, storage that lacks what the others have
@@ -319,10 +319,10 @@ export interface Operations {
     output: Opened;
   };
   /**
-   * Admin only. Compares every document version in from, another copy of this
+   * Admin only. Compares every document version in from, another replica of this
    * database that the driver opens read-only and closes again, with this
    * replica, and keeps each version only from has as a suspect. Writes no
-   * document. SYNC_MISMATCH if from holds another database, or a copy of this
+   * document. SYNC_MISMATCH if from holds another database, or is a file of this
    * replica.
    */
   "database.recover": { input: OnDatabase & { readonly from: Storage }; output: RecoverResult };

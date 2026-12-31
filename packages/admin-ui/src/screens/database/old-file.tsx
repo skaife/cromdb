@@ -47,7 +47,7 @@ export function OldFileBanner({ database, onChanged }: { database: Database; onC
       </div>
     );
   }
-  // One on its way has its own banner, and a copy that takes no changes says why.
+  // One on its way has its own banner, and a replica that takes no changes says why.
   if (oldFile === null || database.newCopy !== null || database.state !== "ok") return null;
   const backups = `/databases/${encodeURIComponent(database.databaseId)}/backups`;
   const shared = database.otherHolders.length > 0;
@@ -84,7 +84,7 @@ export function OldFileBanner({ database, onChanged }: { database: Database; onC
     body = (
       <>
         <p>
-          <strong>One step left after an old file was put back.</strong> The old file couldn&apos;t join the other servers again, so a new copy took its place{" "}
+          <strong>One step left after an old file was put back.</strong> The old file couldn&apos;t join the other servers again, so a new replica took its place{" "}
           {moment(oldFile.newCopyAt)}. Everything works.
         </p>
         <p>

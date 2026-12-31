@@ -1,5 +1,5 @@
 // Two versions of one document with the same clock but different content,
-// which only a copy that went back and was written to can make: both are kept
+// which only a replica that went back and was written to can make: both are kept
 // and shown on every replica, and settling one settles it everywhere. The
 // same for access lists, as a warning.
 
@@ -49,7 +49,7 @@ const quiet = async (...all: Replica[]): Promise<void> => {
   expect(all.map(({ storage }) => storage.lastSeq())).toEqual(ends);
 };
 
-/** Puts a row in place as if written there, under a clock another replica used too: what a copy that went back unnoticed leaves. */
+/** Puts a row in place as if written there, under a clock another replica used too: what a replica that went back unnoticed leaves. */
 function plant({ storage }: Replica, row: DocumentEnvelope): void {
   storage.putDocument(row);
   storage.appendChange({ docId: row.id, vectorClock: row.vectorClock, op: row.deleted ? "delete" : "put", instanceId: row.updatedOn, updatedBy: row.updatedBy, timestamp: row.updatedAt, suspect: false, suspectReason: null });

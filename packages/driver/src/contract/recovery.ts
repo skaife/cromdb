@@ -340,7 +340,7 @@ export const BACKUP_CHECKS: readonly ContractCheck[] = [
 export const RECOVER_CHECKS: readonly ContractCheck[] = [
   {
     capabilities: ["recover", "tickets", "sync", "documents"],
-    name: "database.recover keeps the versions only an old copy had as suspects, listed and found by key",
+    name: "database.recover keeps the versions only an old file had as suspects, listed and found by key",
     async run(ctx) {
       const setup = await oldCopy(ctx);
       if (setup === undefined) {
@@ -355,7 +355,7 @@ export const RECOVER_CHECKS: readonly ContractCheck[] = [
       assertEqual([found.get(onlyB)?.document.content, found.get(shared)?.document.content], [{ only: "b" }, { n: "edited on b" }], "the suspects' content");
       assertEqual(found.get(onlyB)?.current, null, "current for a document absent here");
       assert(typeof found.get(shared)?.current === "string", "current for a document here is its version");
-      assert(suspects.every((suspect) => suspect.from === old), "every suspect is from the old copy");
+      assert(suspects.every((suspect) => suspect.from === old), "every suspect is from the old file");
       for (const suspect of suspects) {
         assertEqual((await ctx.call("suspects.get", { ...n.alice, key: suspect.key })).suspect, suspect, "suspects.get of a listed suspect");
       }
@@ -415,7 +415,7 @@ export const RECOVER_CHECKS: readonly ContractCheck[] = [
   },
   {
     capabilities: ["recover", "acl", "tickets", "sync", "documents"],
-    name: "recover and suspects are for admins, from another copy of this database",
+    name: "recover and suspects are for admins, from a file of this database",
     async run(ctx) {
       const setup = await oldCopy(ctx);
       const other = ctx.filePath();
@@ -502,7 +502,7 @@ export const RETIRE_CHECKS: readonly ContractCheck[] = [
 export const STATE_CHECKS: readonly ContractCheck[] = [
   {
     capabilities: ["purge", "tickets", "sync", "documents"],
-    name: "a copy that went back is caught at its next sync, marked rewound, and takes no writes",
+    name: "a replica that went back is caught at its next sync, marked rewound, and takes no writes",
     async run(ctx) {
       const path = ctx.filePath();
       const copy = ctx.filePath();
@@ -521,7 +521,7 @@ export const STATE_CHECKS: readonly ContractCheck[] = [
       const restored = replica(await ctx.call("database.open", { storage: file(copy) }));
       const { hello } = await ctx.call("sync.hello", a.alice);
       await ctx.fails("REWIND_DETECTED", "sync.checkPeer", { ...restored.alice, hello });
-      assertEqual(await ctx.call("sync.state", restored.alice), { stale: false, purgedThrough: 0, rewound: true, retired: false }, "the copy's sync.state");
+      assertEqual(await ctx.call("sync.state", restored.alice), { stale: false, purgedThrough: 0, rewound: true, retired: false }, "the restored replica's sync.state");
       await ctx.fails("READ_ONLY", "documents.create", { ...restored.alice, content: { n: 1 } });
     },
   },

@@ -281,7 +281,7 @@ jobs:
       - run: docker build -t cromdb-server:ci .
       - run: node packages/server/scripts/docker-smoke.ts cromdb-server:ci
       # The try setup (docker/try) with this image: both servers healthy,
-      # Keycloak serving the realm, both copies of the shopping list app
+      # Keycloak serving the realm, both replicas of the shopping list app
       # served, each naming its own server, and Beta asking Alpha to join.
       - name: try setup
         working-directory: docker/try

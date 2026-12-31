@@ -1,5 +1,5 @@
 // What the "When a server is lost" page says, from the servers and the
-// catalog: the copies on this server and who else holds each, the databases
+// catalog: the replicas on this server and who else holds each, the databases
 // that are on one server only, and, for each other server, what it alone
 // holds and what it is the home of. Pure, so it is tested on its own.
 
@@ -8,14 +8,14 @@ import type { ServerEntry, View } from "./servers.ts";
 
 export type CatalogEntry = Schemas["CatalogEntry"];
 
-/** A copy on this server: the database, and the other servers that hold it. */
-export interface CopyHere {
+/** A replica on this server: the database, and the other servers that hold it. */
+export interface HeldHere {
   readonly entry: CatalogEntry;
   readonly others: readonly { readonly serverId: string; readonly name: string }[];
 }
 
 /** The databases this server holds, each with the other servers that hold it. */
-export function copiesHere(view: View, catalog: readonly CatalogEntry[]): CopyHere[] {
+export function heldHere(view: View, catalog: readonly CatalogEntry[]): HeldHere[] {
   return catalog.filter((entry) => entry.here).map((entry) => ({ entry, others: entry.holders.filter((holder) => holder.serverId !== view.serverId) }));
 }
 

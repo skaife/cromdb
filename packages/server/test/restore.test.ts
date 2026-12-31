@@ -1,6 +1,6 @@
 // Restoring from backup sets: a whole server with the restore command, into
 // an empty data directory, and one database of a running server through the
-// API. A restored copy always gets a new instance ID, with the one it was a
+// API. A restored replica always gets a new instance ID, with the one it was a
 // backup of retired.
 
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -50,7 +50,7 @@ async function backUp(admin: TestBrowser): Promise<string> {
   return started.body.name as string;
 }
 
-/** Each replica a database's copy lists: instance ID to status. */
+/** Each replica a database's replica lists: instance ID to status. */
 async function replicaStatuses(handle: string): Promise<Record<string, string>> {
   const { replicas } = await t.server.databases.driver.call("replicas.list", { handle, principal: { id: "cromdb-server" } });
   return Object.fromEntries(replicas.map((replica) => [replica.instanceId, replica.status]));
@@ -138,7 +138,7 @@ describe("cromdb-server restore", () => {
       expectExit(busy, 1);
       expect(busy.io.errors[0]).toBe(`${t.dataDir} isn't empty. A server is restored into an empty data directory: empty it first, as the guide shows.`);
 
-      // One byte changed in the database's copy.
+      // One byte changed in the database's backup.
       const file = readdirSync(join(set, "databases"))[0] ?? "";
       const path = join(set, "databases", file);
       const bytes = readFileSync(path);
@@ -160,7 +160,7 @@ describe("cromdb-server restore", () => {
 });
 
 describe("restoring one database", () => {
-  it("puts the set's copy in place with a new instance ID, keeping the live file aside", async () => {
+  it("puts the set's backup in place with a new instance ID, keeping the live file aside", async () => {
     const { admin, databaseId, documentId, version } = await withNotes();
     const name = await backUp(admin);
     const oldInstance = (await instanceIds())[databaseId] ?? "";
@@ -249,7 +249,7 @@ describe("restoring one database", () => {
       driver.call = original;
     }
 
-    // Without gates: requests racing a restore get the restored copy or 503.
+    // Without gates: requests racing a restore get the restored replica or 503.
     const statuses = new Set<number>();
     const restore = admin.api("POST", `/api/v0/server/backups/${name}/restore`, { databaseId });
     let done = false;
@@ -264,7 +264,7 @@ describe("restoring one database", () => {
     expect(t.logs.filter((line) => line.includes(" failed: "))).toEqual([]);
   });
 
-  it("refuses a damaged copy, a set or database it doesn't have, and leaves the database as it was", async () => {
+  it("refuses a damaged backup, a set or database it doesn't have, and leaves the database as it was", async () => {
     const { admin, databaseId, documentId, version } = await withNotes();
     const name = await backUp(admin);
     expect((await admin.api("PUT", `/api/v0/databases/${databaseId}/documents/${documentId}`, { content: { title: "Changed" } }, { "if-match": version })).status).toBe(200);

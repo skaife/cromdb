@@ -178,7 +178,7 @@ export const SERVERS_ROUTES: readonly Route[] = [
     path: "/api/v0/server/writes/take",
     operationId: "takeWrites",
     summary:
-      "Takes changes at once, before this server has synced with another server that holds the database (or the directory) since it started: one, or all when databaseId is left out. If this server's copy went back (it was restored or copied), its changes may then write over what the others have. Logged with who.",
+      "Takes changes at once, before this server has synced with another server that holds the database (or the directory) since it started: one, or all when databaseId is left out. If this server's replica went back (it was restored or copied), its changes may then write over what the others have. Logged with who.",
     tag: "administration",
     auth: "serverAdmin",
     body: TakeWrites,
@@ -423,7 +423,7 @@ export const SERVERS_ROUTES: readonly Route[] = [
     path: "/api/v0/server/databases/{catalogId}/new-copy",
     operationId: "getNewCopy",
     summary:
-      "Puts this server's copy of a database right with a ticket from another server that holds it: for a copy that is stale, went back, or is from an old file. The copy joins the others with all it holds: its changes go out, and what it missed comes in. One that can't (it was away longer than deletions are kept, or was written to after it went back before anyone noticed, or is a backup) is replaced with an empty copy that fills with what the others hold, and its file is kept aside for 30 days, to recover from (replaced). Over a link this server runs it is done at once; when only other servers run links to this one, in the next round of one of them.",
+      "Brings this server's replica of a database up to date with a ticket from another server that holds it: for one that is stale, went back, or is from an old file. The replica joins the others with all it holds: its changes go out, and what it missed comes in. One that can't (it was away longer than deletions are kept, or was written to after it went back before anyone noticed, or is a backup) is replaced with an empty replica that fills with what the others hold, and its file is kept aside for 30 days, to recover from (replaced). Over a link this server runs it is done at once; when only other servers run links to this one, in the next round of one of them.",
     tag: "administration",
     auth: "serverAdmin",
     pathParams: catalogId,
@@ -444,7 +444,7 @@ export const SERVERS_ROUTES: readonly Route[] = [
     path: "/api/v0/server/databases/{catalogId}/remove",
     operationId: "removeDatabaseFromServer",
     summary:
-      "Removes a database from another server that holds it: its replica is retired here, and that server takes the database off (its file kept 30 days) once the retirement reaches it. A server's own copy is removed from another holder.",
+      "Removes a database from another server that holds it: its replica is retired here, and that server takes the database off (its file kept 30 days) once the retirement reaches it. A server's own replica is removed from another holder.",
     tag: "administration",
     auth: "serverAdmin",
     pathParams: catalogId,

@@ -1,9 +1,9 @@
-// The Replicas tab: the database's home, every copy of it that this
-// server's copy knows of (each replica's name, which is the server it was
-// made for, created date, active or retired, whether this copy has anything
-// from it yet, and whether this copy is stale), and, for server admins, the
+// The Replicas tab: the database's home, every replica of it that this
+// server's replica knows of (each replica's name, which is the server it was
+// made for, created date, active or retired, whether this replica has anything
+// from it yet, and whether this replica is stale), and, for server admins, the
 // servers that hold it, with Add to server, Remove from, and moving the
-// home. The database's admins can retire a copy that is neither this one nor
+// home. The database's admins can retire a replica that is neither this one nor
 // another server's of the deployment (that one is removed from its server).
 
 import { useCallback, useEffect, useState } from "react";
@@ -64,7 +64,7 @@ export function ReplicasScreen({ database, onChanged = () => {} }: { database: S
   return (
     <div className="tab-body">
       <h2>Replicas</h2>
-      <p className="muted small">Every copy of this database that this server&apos;s copy knows of. A copy learns of the others when it syncs.</p>
+      <p className="muted small">Every replica of this database that this server&apos;s replica knows of. A replica learns of the others when it syncs.</p>
       {database.home === null ? null : (
         <p>
           Home: <span className="strong">{database.home.name}</span>
@@ -103,7 +103,7 @@ function Replicas({ list, database, onRetired, servers }: { list: List; database
     setOutcome(undefined);
     try {
       await api("retireReplica", { params: { databaseId: database.databaseId, instanceId: replica.instanceId } });
-      setOutcome({ ok: true, text: `Retired ${replicaName(replica)}. This copy refuses its changes from now on.` });
+      setOutcome({ ok: true, text: `Retired ${replicaName(replica)}. This replica refuses its changes from now on.` });
       onRetired();
     } catch (error) {
       setOutcome({ ok: false, text: errorMessage(error) });
@@ -118,9 +118,9 @@ function Replicas({ list, database, onRetired, servers }: { list: List; database
     <>
       {list.stale ? (
         <div className="banner warning" role="status">
-          This server&apos;s copy is stale: it needs a resync, and takes no changes until then. It was found stale when it synced with{" "}
-          {source === undefined ? (list.staleSource === undefined ? "another copy" : shortId(list.staleSource)) : replicaName(source)}, which had purged deletions this
-          copy can&apos;t show it holds.
+          This server&apos;s replica is stale: it needs a resync, and takes no changes until then. It was found stale when it synced with{" "}
+          {source === undefined ? (list.staleSource === undefined ? "another replica" : shortId(list.staleSource)) : replicaName(source)}, which had purged deletions this
+          replica can&apos;t show it holds.
         </div>
       ) : null}
       {/* Focusable, so the table can be scrolled sideways from the keyboard on a narrow screen. */}
@@ -131,7 +131,7 @@ function Replicas({ list, database, onRetired, servers }: { list: List; database
             <tr>
               <th scope="col">Replica</th>
               <th scope="col">Status</th>
-              <th scope="col">Synced with this copy</th>
+              <th scope="col">Synced with this replica</th>
               <th scope="col">Created</th>
               {database.access.admin ? (
                 <th scope="col">
@@ -145,7 +145,7 @@ function Replicas({ list, database, onRetired, servers }: { list: List; database
               <tr key={replica.instanceId}>
                 <th scope="row" className="who">
                   <span title={replica.instanceId}>{replicaName(replica)}</span>
-                  {replica.thisCopy ? <span className="muted small"> (this copy)</span> : null}
+                  {replica.thisCopy ? <span className="muted small"> (this replica)</span> : null}
                   {servers.has(replica.instanceId) && servers.get(replica.instanceId) !== replicaName(replica) ? (
                     <span className="muted small"> on {servers.get(replica.instanceId)}</span>
                   ) : null}
@@ -165,7 +165,7 @@ function Replicas({ list, database, onRetired, servers }: { list: List; database
                   <td>
                     {replica.thisCopy || replica.status === "retired" ? null : replica.heldBy !== undefined ? (
                       <span className="muted small">
-                        {replica.heldBy.name}&apos;s copy
+                        {replica.heldBy.name}&apos;s replica
                         {replica.heldBy.serverId === database.home?.serverId
                           ? ", the home's"
                           : me.serverAdmin
@@ -208,13 +208,13 @@ function Replicas({ list, database, onRetired, servers }: { list: List; database
           onCancel={() => setAsking(undefined)}
         >
           <p>
-            Retiring is for good: this copy refuses that copy&apos;s changes from now on, and once servers sync, so will every copy that learns of it. Retire a copy that is
+            Retiring is for good: this replica refuses that replica&apos;s changes from now on, and once servers sync, so will every replica that learns of it. Retire a replica that is
             gone, or that went back, and won&apos;t be used again.
           </p>
           {introduced(asking).length === 0 ? null : (
             <p className="error">
-              It introduced {introduced(asking).length === 1 ? "another copy" : `${introduced(asking).length} other copies`} ({introduced(asking).map(replicaName).join(", ")}).
-              Make sure {introduced(asking).length === 1 ? "that copy has" : "those copies have"} synced with another copy first, or they may not be recognised.
+              It introduced {introduced(asking).length === 1 ? "another replica" : `${introduced(asking).length} other replicas`} ({introduced(asking).map(replicaName).join(", ")}).
+              Make sure {introduced(asking).length === 1 ? "that replica has" : "those replicas have"} synced with another replica first, or they may not be recognised.
             </p>
           )}
         </ConfirmDialog>

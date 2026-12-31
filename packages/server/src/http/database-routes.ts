@@ -74,7 +74,7 @@ function requireHome(context: Context, databaseId: string, what: string): void {
   }
 }
 
-/** The server of the deployment whose copy a replica is, as a field. */
+/** The server of the deployment whose own a replica is, as a field. */
 function heldBy(context: Context, databaseId: string, instanceId: string): { heldBy?: { serverId: string; name: string } } {
   const holder = context.services.peers.holderOf(databaseId, instanceId);
   return holder === undefined ? {} : { heldBy: holder };
@@ -446,7 +446,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       200: json("The settings saved; ETag is their new version.", DatabaseSettings, { etag: true }),
       403: error("ACCESS_DENIED: you aren't an admin of this database."),
       404: notFound,
-      409: error("NOT_HOME: a new name, on a server that isn't the database's home (details.home, homeName, homeUrl). READ_ONLY: this server's copy takes no changes now."),
+      409: error("NOT_HOME: a new name, on a server that isn't the database's home (details.home, homeName, homeUrl). READ_ONLY: this server's replica takes no changes now."),
     },
     handler: async (context) => {
       const { db, access } = await visibleDatabase(context);
@@ -476,7 +476,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
     method: "get",
     path: "/api/v0/databases/{databaseId}/replicas",
     operationId: "listReplicas",
-    summary: "Every replica of the database this server's copy knows of, with how far this copy is known to hold each one's changes, and whether this copy is stale.",
+    summary: "Every replica of the database this server's replica knows of, with how far this replica is known to hold each one's changes, and whether this replica is stale.",
     tag: "databases",
     auth: "person",
     pathParams: databaseParam,
@@ -511,7 +511,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
     path: "/api/v0/databases/{databaseId}/replicas/{instanceId}/retire",
     operationId: "retireReplica",
     summary:
-      "Retires a replica of the database, for good: its changes are refused from then on. For the database's admins. This server's own copy can't be retired here, and retiring one already retired does nothing.",
+      "Retires a replica of the database, for good: its changes are refused from then on. For the database's admins. This server's own replica can't be retired here, and retiring one already retired does nothing.",
     tag: "databases",
     auth: "person",
     pathParams: { ...databaseParam, instanceId: "The replica's instance ID" },
@@ -519,7 +519,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       204: { description: "Retired." },
       403: error("ACCESS_DENIED: you aren't an admin of this database."),
       404: error(`NOT_FOUND: ${NO_DATABASE} Or the database knows no replica with this instance ID.`),
-      409: error("READ_ONLY: this copy takes no changes now. RETIRE_REFUSED: it is this server's own copy, or another server's copy (details.serverId), which is removed from that server instead."),
+      409: error("READ_ONLY: this replica takes no changes now. RETIRE_REFUSED: it is this server's own replica, or another server's replica (details.serverId), which is removed from that server instead."),
     },
     handler: async (context) => {
       const { db, access } = await visibleDatabase(context);
@@ -532,13 +532,13 @@ export const DATABASE_ROUTES: readonly Route[] = [
         throw new ApiError("NOT_FOUND", `The database knows no replica ${instanceId}`);
       }
       if ((await info(context, db)).instanceId === instanceId) {
-        throw new ApiError("RETIRE_REFUSED", "This is the server's own copy; a replica can't retire itself");
+        throw new ApiError("RETIRE_REFUSED", "This is the server's own replica; a replica can't retire itself");
       }
-      // Another server's copy is removed from that server, so that it learns
+      // Another server's replica is removed from that server, so that it learns
       // of it; retired here alone, it would stay read-only there for good.
       const holder = context.services.peers.holderOf(db.record.databaseId, instanceId);
       if (holder !== undefined) {
-        throw new ApiError("RETIRE_REFUSED", `This is ${holder.name}'s copy: remove the database from ${holder.name} instead`, { serverId: holder.serverId, serverName: holder.name });
+        throw new ApiError("RETIRE_REFUSED", `This is ${holder.name}'s replica: remove the database from ${holder.name} instead`, { serverId: holder.serverId, serverName: holder.name });
       }
       await run(context, db, "replicas.retire", { instanceId });
       context.services.log(`Replica ${instanceId} of database ${db.record.databaseId} (${JSON.stringify(db.record.name)}) retired by ${personId(context)}`);
@@ -578,7 +578,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       200: json("The access lists; ETag is their new version.", Acl, { etag: true }),
       403: error("ACCESS_DENIED: you aren't an admin of this database, or you would lock yourself out."),
       404: notFound,
-      409: error("NOT_HOME: this server isn't the database's home, where its access lists are changed (details.home, homeName, homeUrl). READ_ONLY: this server's copy takes no changes now. NOT_ALLOWED: an old file of the database was put back here and other servers hold it, so nothing would take the new lists: bring it up to date on its page first."),
+      409: error("NOT_HOME: this server isn't the database's home, where its access lists are changed (details.home, homeName, homeUrl). READ_ONLY: this server's replica takes no changes now. NOT_ALLOWED: an old file of the database was put back here and other servers hold it, so nothing would take the new lists: bring it up to date on its page first."),
     },
     handler: async (context) => {
       const db = database(context);

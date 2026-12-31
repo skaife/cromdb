@@ -174,7 +174,7 @@ function pickLists(acl: typeof ACL) {
 }
 
 describe("the Replicas tab", () => {
-  it("lists every copy, this one marked, and whether this copy has anything from each other one", async () => {
+  it("lists every replica, this one marked, and whether this replica has anything from each other one", async () => {
     start("/databases/d-1/replicas", {
       [`GET ${BASE}/replicas`]: {
         body: {
@@ -192,14 +192,14 @@ describe("the Replicas tab", () => {
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((row) => within(row).getAllByRole("cell")[0]?.textContent)).toEqual(["Active", "Active", "Retired"]);
     expect(rows.map((row) => within(row).getAllByRole("cell")[1]?.textContent)).toEqual(["n/a", "Yes", "Not yet"]);
-    expect((within(rows[0] as HTMLElement).getByRole("rowheader")).textContent).toMatch("office-1 (this copy)");
-    // Retire for every copy but this one and one already retired.
+    expect((within(rows[0] as HTMLElement).getByRole("rowheader")).textContent).toMatch("office-1 (this replica)");
+    // Retire for every replica but this one and one already retired.
     expect(rows.map((row) => within(row).queryByRole("button")?.textContent ?? null)).toEqual([null, "Retire…", null]);
     expect((within(rows[2] as HTMLElement).getByRole("rowheader")).textContent).toMatch("i-012345…");
     expect(screen.getByText(/Its access lists and name are changed there\./).parentElement?.textContent).toMatch(/^Home: office-1 \(this server\)/);
   });
 
-  it("says when this copy is stale, and which copy found it", async () => {
+  it("says when this replica is stale, and which replica found it", async () => {
     start("/databases/d-1/replicas", {
       [`GET ${BASE}/replicas`]: {
         body: {
@@ -213,7 +213,7 @@ describe("the Replicas tab", () => {
         },
       },
     });
-    expect((await screen.findByText(/This server's copy is stale/)).textContent).toMatch("when it synced with branch-east");
+    expect((await screen.findByText(/This server's replica is stale/)).textContent).toMatch("when it synced with branch-east");
     expect(screen.getByText("Stale: needs a resync")).toBeTruthy();
   });
 });
@@ -445,39 +445,39 @@ describe("a database other servers hold", () => {
     expect(server.sent.filter((s) => s.url.endsWith("/old-file/done"))).toHaveLength(1);
   });
 
-  it("offers a stale copy a new copy from the server that holds it, and says to recover", async () => {
+  it("offers a stale replica a new replica from the server that holds it, and says to recover", async () => {
     const server = start("/databases/d-1/documents", {
       "GET /api/v0/databases/d-1": { body: { ...DB, state: "stale", otherHolders: OTHERS } },
       "POST /api/v0/server/databases/d-1/new-copy": { body: { from: "s-2", fromName: "office-2", delivery: "now", replaced: "databases/replaced/x.cromdb.2026-12-01T10-00-00Z" } },
     });
-    const banner = (await screen.findByText("This copy is stale.")).closest(".banner") as HTMLElement;
-    expect(banner.textContent).toContain("Get a new copy from another server that holds it");
+    const banner = (await screen.findByText("This replica is stale.")).closest(".banner") as HTMLElement;
+    expect(banner.textContent).toContain("Get a new replica from another server that holds it");
     const user = userEvent.setup();
-    await user.click(within(banner).getByRole("button", { name: "Get a new copy from office-2…" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Get a new copy from office-2?" });
-    expect(dialog.textContent).toContain("If this copy can join office-2 again, it does, and keeps all it holds.");
-    await user.click(within(dialog).getByRole("button", { name: "Get a new copy" }));
+    await user.click(within(banner).getByRole("button", { name: "Get a new replica from office-2…" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Get a new replica from office-2?" });
+    expect(dialog.textContent).toContain("If this replica can join office-2 again, it does, and keeps all it holds.");
+    await user.click(within(dialog).getByRole("button", { name: "Get a new replica" }));
     expect(
-      await screen.findByText("A new copy from office-2 is in place. The old file is kept for 30 days: recover from it on the Backups tab to bring forward what only it had."),
+      await screen.findByText("A new replica from office-2 is in place. The old file is kept for 30 days: recover from it on the Backups tab to bring forward what only it had."),
     ).toBeTruthy();
     expect(server.sent.filter((s) => s.url.endsWith("/new-copy")).map((s) => s.method)).toEqual(["POST"]);
   });
 
-  it("says a new copy is on its way, and offers no other", async () => {
+  it("says a new replica is on its way, and offers no other", async () => {
     start("/databases/d-1/documents", {
       "GET /api/v0/databases/d-1": { body: { ...DB, state: "rewound", otherHolders: OTHERS, newCopy: { from: "s-2", fromName: "office-2", requestedAt: "2026-12-01T10:00:00Z" } } },
     });
-    expect((await screen.findByText("A new copy is on its way.")).closest(".banner")?.textContent).toMatch(/It was asked of office-2 .+, and comes in that server's next sync with this one\./);
-    expect(screen.getByText("This copy went back.").closest(".banner")?.textContent).toContain("Other servers hold this database: to go on with it here, get a new copy from one of them");
-    expect(screen.queryByRole("button", { name: /^Get a new copy/ })).toBeNull();
+    expect((await screen.findByText("A new replica is on its way.")).closest(".banner")?.textContent).toMatch(/It was asked of office-2 .+, and comes in that server's next sync with this one\./);
+    expect(screen.getByText("This replica went back.").closest(".banner")?.textContent).toContain("Other servers hold this database: to go on with it here, get a new replica from one of them");
+    expect(screen.queryByRole("button", { name: /^Get a new replica/ })).toBeNull();
   });
 
-  it("doesn't offer to make a backup copy live while other servers hold it", async () => {
+  it("doesn't offer to make a backup live while other servers hold it", async () => {
     start("/databases/d-1/documents", { "GET /api/v0/databases/d-1": { body: { ...DB, state: "backup", otherHolders: OTHERS } } });
-    const banner = (await screen.findByText("This copy is a backup.")).closest(".banner") as HTMLElement;
-    expect(banner.textContent).toContain("making it the live copy isn't safe: get a new copy from one of them instead");
-    expect(within(banner).queryByRole("button", { name: /live copy/ })).toBeNull();
-    expect(within(banner).getByRole("button", { name: "Get a new copy from office-2…" })).toBeTruthy();
+    const banner = (await screen.findByText("This replica is a backup.")).closest(".banner") as HTMLElement;
+    expect(banner.textContent).toContain("making it the live replica isn't safe: get a new replica from one of them instead");
+    expect(within(banner).queryByRole("button", { name: /live replica/ })).toBeNull();
+    expect(within(banner).getByRole("button", { name: "Get a new replica from office-2…" })).toBeTruthy();
   });
 });
 
@@ -507,7 +507,7 @@ describe("a database whose home is another server", () => {
     expect(screen.queryByText(/^Add person:/)).toBeNull();
   });
 
-  it("offers neither Remove for the home's server nor Retire for a copy another server holds", async () => {
+  it("offers neither Remove for the home's server nor Retire for a replica another server holds", async () => {
     const server = (serverId: string, name: string, self: boolean) => ({ serverId, name, publicUrl: `https://${name}.example.org`, fingerprint: "f", version: "0.5.0", versionDiffers: false, joinedAt: "2026-11-12T10:00:00Z", approvedBy: "p-ada", removed: null, self, directoryHome: self, links: [] });
     start("/databases/d-1/replicas", {
       "GET /api/v0/databases/d-1": { body: { ...DB, home: AWAY } },
@@ -533,8 +533,8 @@ describe("a database whose home is another server", () => {
     const table = screen.getByRole("table", { name: "The replicas" });
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((row) => within(row).queryByRole("button")?.textContent ?? null)).toEqual([null, null, "Retire…", null]);
-    expect(rows[3]?.textContent).toMatch("office-3's copy: remove the database from that server above");
-    expect(rows[1]?.textContent).toMatch("office-2's copy, the home's");
+    expect(rows[3]?.textContent).toMatch("office-3's replica: remove the database from that server above");
+    expect(rows[1]?.textContent).toMatch("office-2's replica, the home's");
   });
 
   it("is frozen when its home server was removed, and offers server admins to make this the home", async () => {

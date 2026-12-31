@@ -16,11 +16,11 @@
 //   passes. What a file from the seconds in between can lose, no other
 //   server had.
 //
-//   Replaced on purpose (a restore, a new copy, a backup made live): the
+//   Replaced on purpose (a restore, a new replica, a backup made live): the
 //   bookmark says so first, so a stop halfway isn't taken for an old file.
 //
 // The backups folder can be shared, by a test machine restored from a set for
-// one: its copies have other identities, and the files there are named by
+// one: its replicas have other identities, and the files there are named by
 // identity, so neither touches the other's.
 
 import { constants } from "node:fs";
@@ -216,7 +216,7 @@ export class Bookmarks {
     this.#options.log(
       problem === undefined
         ? `Bookmarks are kept in ${folder} again`
-        : `Bookmarks can't be kept in ${folder}: ${problem}. Until they can, ${where === "data" ? "an old database file put back" : "an old copy of the whole data directory put back"} may not be noticed at the next start`,
+        : `Bookmarks can't be kept in ${folder}: ${problem}. Until they can, ${where === "data" ? "an old database file put back" : "an old data directory put back whole"} may not be noticed at the next start`,
     );
   }
 

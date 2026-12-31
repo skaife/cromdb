@@ -89,7 +89,7 @@ async function fromTicket(a: Database): Promise<{ db: Database; adapter: TestAda
 }
 
 describe("rewinds caught at hello", () => {
-  it("marks a copy restored from an old file rewound at its first pull, for good", async () => {
+  it("marks a replica restored from an old file rewound at its first pull, for good", async () => {
     const { a, b, aAdapter } = await pair();
     const old = track(aAdapter.rawCopy());
     hours(1);
@@ -99,7 +99,7 @@ describe("rewinds caught at hello", () => {
     expect(restored.instanceId).toBe(a.instanceId);
 
     const error = await expectCode(restored.pullFrom(b), "REWIND_DETECTED");
-    expect(error.message).toContain("restored from an old copy, or copied");
+    expect(error.message).toContain("restored from an old file, or copied");
     expect(await restored.syncState()).toMatchObject({ rewound: true, retired: false });
     await expectCode(restored.create({ n: 2 }), "READ_ONLY");
     await expectCode(restored.syncHello(), "REWIND_DETECTED");
@@ -123,7 +123,7 @@ describe("rewinds caught at hello", () => {
     expect(await b.syncState()).toMatchObject({ rewound: false });
   });
 
-  it("still catches it after the restored copy pulled from replicas that knew nothing, thanks to the tip", async () => {
+  it("still catches it after the restored replica pulled from replicas that knew nothing, thanks to the tip", async () => {
     // c never sees a's later writes; b does. The restored a pulls from c
     // first, which adds entries to its log, and only then from b.
     const { a, b, aAdapter } = await pair();
@@ -145,7 +145,7 @@ describe("rewinds caught at hello", () => {
     expect(await restored.syncState()).toMatchObject({ rewound: true });
   });
 
-  it("catches a restored copy that wrote past where it was before it pulled, by the entry its peer saw", async () => {
+  it("catches a restored replica that wrote past where it was before it pulled, by the entry its peer saw", async () => {
     const { a, b, aAdapter } = await pair();
     const doc = await a.create({ n: 1 });
     await b.pullFrom(a);
@@ -167,7 +167,7 @@ describe("rewinds caught at hello", () => {
     expect(await restored.syncState()).toMatchObject({ rewound: true });
   });
 
-  it("catches a restored copy that wrote as many entries as it lost, when others pull from it first", async () => {
+  it("catches a restored replica that wrote as many entries as it lost, when others pull from it first", async () => {
     const { a, b, aAdapter } = await pair();
     await b.pullFrom(a);
     const old = track(aAdapter.rawCopy());
@@ -177,16 +177,16 @@ describe("rewinds caught at hello", () => {
     await b.pullFrom(a);
     const restored = await open(old);
     hours(1);
-    await restored.create({ from: "the restored copy" });
+    await restored.create({ from: "the restored replica" });
     expect(old.lastSeq()).toBe(aAdapter.lastSeq());
     // b sees a different newest entry at a position it saw before.
     await expectCode(b.pullFrom(restored), "REWIND_DETECTED");
-    // b kept the tip it saw first, so the copy finds out at its next pull.
+    // b kept the tip it saw first, so the replica finds out at its next pull.
     await expectCode(restored.pullFrom(b), "REWIND_DETECTED");
     expect(await restored.syncState()).toMatchObject({ rewound: true });
   });
 
-  it("catches a restored copy from a hello without tips, as 0.7.0 sends, by how far the peer knows its log", async () => {
+  it("catches a restored replica from a hello without tips, as 0.7.0 sends, by how far the peer knows its log", async () => {
     const { a, b, aAdapter } = await pair();
     const old = track(aAdapter.rawCopy());
     hours(1);
@@ -366,7 +366,7 @@ describe("backups and adoption", () => {
     expect(target.isEmpty()).toBe(true);
   });
 
-  it("adopts a backup when it is the only copy left: a new ID, the old one retired, writable", async () => {
+  it("adopts a backup when it is the only replica left: a new ID, the old one retired, writable", async () => {
     const source = memory();
     const a = await open(source);
     await a.saveSettings({ purgeAfterDays: 30 });
@@ -393,7 +393,7 @@ describe("backups and adoption", () => {
     expect(replicas.find((replica) => replica.instanceId === adopted.instanceId)).toMatchObject({ status: "active", introducedBy: a.instanceId });
     expect(backup.getDocument(registrationDocId(a.databaseId, a.instanceId))?.content["status"]).toBe("retired");
 
-    // Another copy of the same backup becomes another replica, never the same ID.
+    // Another replica of the same backup becomes another replica, never the same ID.
     const other = await open(second, { adopt: true });
     expect(other.instanceId).not.toBe(adopted.instanceId);
     expect(other.instanceId).not.toBe(a.instanceId);
@@ -572,7 +572,7 @@ describe("recover and suspects", () => {
     expect((await reopened.suspects()).map((suspect) => suspect.key)).toEqual(keys);
   });
 
-  it("is refused for a copy of itself, another database, an adapter without suspects, and on a replica that takes no writes", async () => {
+  it("is refused for a file of its own, another database, an adapter without suspects, and on a replica that takes no writes", async () => {
     const { n, nAdapter, bAdapter, b } = await stuck();
     await expectCode(n.recover(track(nAdapter.rawCopy())), "SYNC_MISMATCH");
     await expectCode(n.recover(nAdapter), "SYNC_MISMATCH");
@@ -616,7 +616,7 @@ describe("recover and suspects", () => {
     await n.retireReplica(b.instanceId);
     await a.pullFrom(n);
     await expectCode(a.pullFrom(b), "SYNC_MISMATCH");
-    // The stuck copy can't learn it is retired: it doesn't know the new
+    // The stuck replica can't learn it is retired: it doesn't know the new
     // replica, and a pull from a refuses it as stale first. It still takes
     // no writes, as a stale replica.
     await expectCode(b.pullFrom(n), "SYNC_MISMATCH");
@@ -625,7 +625,7 @@ describe("recover and suspects", () => {
   });
 });
 
-describe("recovering from a copy that went back and was written to", () => {
+describe("recovering from a replica that went back and was written to", () => {
   type Note = { text: string };
 
   async function write(db: Database, id: string, text: string): Promise<void> {
@@ -636,7 +636,7 @@ describe("recovering from a copy that went back and was written to", () => {
   }
 
   /**
-   * b holds what a wrote after a's file was copied. The copy, opened in a's
+   * b holds what a wrote after a's file was copied. The file, opened in a's
    * place, then writes the same documents: its versions have the clocks b
    * holds for a's.
    */
@@ -661,7 +661,7 @@ describe("recovering from a copy that went back and was written to", () => {
     hours(1);
     const [oldAdapter, otherAdapter] = copies;
     const old = await open(oldAdapter);
-    await write(old, ids.both, "only on the old copy");
+    await write(old, ids.both, "only on the old file");
     await write(old, ids.same, "the same");
     await (await old.get(ids.gone))?.delete();
     await write(old, ids.ahead, "lost");
@@ -674,7 +674,7 @@ describe("recovering from a copy that went back and was written to", () => {
 
   it("finds a version whose clock is here with other content, and not one that says the same", async () => {
     const { b, oldAdapter, ids } = await wentBack();
-    // "same" says the same. "ahead" was written once on the old copy and
+    // "same" says the same. "ahead" was written once on the old file and
     // twice before: its clock is before the one here, so it can't be told
     // from the version b had there.
     expect(await b.recover(oldAdapter)).toEqual({ suspects: 3, known: 2, seen: 0 });
@@ -685,7 +685,7 @@ describe("recovering from a copy that went back and was written to", () => {
       [ids.shared]: "concurrent",
     });
     const both = suspects.find((suspect) => suspect.documentId === ids.both);
-    expect(both?.document.content).toEqual({ text: "only on the old copy" });
+    expect(both?.document.content).toEqual({ text: "only on the old file" });
     expect(await b.recover(oldAdapter)).toEqual({ suspects: 0, known: 0, seen: 5 });
   });
 
@@ -698,7 +698,7 @@ describe("recovering from a copy that went back and was written to", () => {
     await a.pullFrom(b);
     for (const db of [a, b]) {
       const doc = await db.get<Note>(ids.both);
-      expect(doc?.content).toEqual({ text: "only on the old copy" });
+      expect(doc?.content).toEqual({ text: "only on the old file" });
       expect(await doc?.conflict()).toBeUndefined();
     }
     expect((await b.recover(oldAdapter)).suspects).toBe(0);
@@ -706,7 +706,7 @@ describe("recovering from a copy that went back and was written to", () => {
 
   it("shows where two replicas already differ under one clock: recover on one from a backup of the other", async () => {
     const { a, b, ids, oldAdapter } = await wentBack();
-    // c takes the old copy's versions before anyone catches it, then syncs
+    // c takes the old file's versions before anyone catches it, then syncs
     // with b: equal clocks, so both keep what they have, with no conflict.
     const old = await open(oldAdapter);
     const { db: c } = await fromTicket(old);
@@ -714,11 +714,11 @@ describe("recovering from a copy that went back and was written to", () => {
     const text = async (db: Database) => (await db.get<Note>(ids.both))?.content.text;
     const backup = memory();
     await c.backup(backup);
-    expect(await text(c)).toBe("only on the old copy");
+    expect(await text(c)).toBe("only on the old file");
     expect(await text(b)).toBe("seen by b");
     expect((await b.recover(backup)).suspects).toBe(3);
     const both = (await b.suspects<Note>()).find((suspect) => suspect.documentId === ids.both);
-    expect(both?.document.content.text).toBe("only on the old copy");
+    expect(both?.document.content.text).toBe("only on the old file");
   });
 
   it("never offers a discarded one again", async () => {
@@ -729,7 +729,7 @@ describe("recovering from a copy that went back and was written to", () => {
     expect(await b.suspects()).toEqual([]);
   });
 
-  it("finds what an engine before 0.8.2 called known, recovering again from the same copy", async () => {
+  it("finds what an engine before 0.8.2 called known, recovering again from the same file", async () => {
     const { b, bAdapter, oldAdapter, ids } = await wentBack();
     await b.recover(oldAdapter);
     // As those engines left it: every version whose clock was here known,
@@ -742,14 +742,14 @@ describe("recovering from a copy that went back and was written to", () => {
     expect((await b.suspects()).map((suspect) => suspect.documentId).sort()).toEqual([ids.both, ids.gone, ids.shared].sort());
   });
 
-  it("keeps apart versions with one clock from two such copies, whatever order they are recovered in", async () => {
+  it("keeps apart versions with one clock from two such files, whatever order they are recovered in", async () => {
     const { b, oldAdapter, otherAdapter, ids } = await wentBack();
-    await write(await open(otherAdapter), ids.both, "only on the other copy");
-    // The other copy's untouched documents are before what b holds.
+    await write(await open(otherAdapter), ids.both, "only on the other replica");
+    // The other replica's untouched documents are before what b holds.
     expect(await b.recover(otherAdapter)).toEqual({ suspects: 1, known: 4, seen: 0 });
     expect((await b.recover(oldAdapter)).suspects).toBe(3);
     const texts = (await b.suspects<Note>()).filter((suspect) => suspect.documentId === ids.both);
-    expect(texts.map((suspect) => suspect.document.content.text).sort()).toEqual(["only on the old copy", "only on the other copy"]);
+    expect(texts.map((suspect) => suspect.document.content.text).sort()).toEqual(["only on the old file", "only on the other replica"]);
     for (const { key } of texts) expect((await b.suspect(key))?.key).toBe(key);
     expect((await b.recover(oldAdapter)).suspects).toBe(0);
     expect((await b.recover(otherAdapter)).suspects).toBe(0);

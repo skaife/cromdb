@@ -1,7 +1,7 @@
 // Bookmarks, on the engine, with random programs: replicas that sync, purge,
 // crash and restart at any point, have old files put in their place at any
 // moment, and are replaced when one is caught. Whether a file is a good one is
-// worked out here on its own, from which copy was taken when. Each rule is
+// worked out here on its own, from which replica was taken when. Each rule is
 // also taken out, to show the properties would notice.
 
 import fc from "fast-check";
@@ -54,7 +54,7 @@ class BookmarkedSystem extends EngineSystem {
   #steps = 0;
   readonly #lineages: (readonly (readonly [number, number])[])[] = [];
   readonly #copies: Lineage[][] = [];
-  /** Each identity an old copy took, and the one it had. */
+  /** Each identity an old file took, and the one it had. */
   readonly #tookOver = new Map<string, string>();
   /** Every storage made here, to close at the end. */
   readonly #made: TestAdapter[] = [];
@@ -220,7 +220,7 @@ class BookmarkedSystem extends EngineSystem {
     return outcome;
   }
 
-  /** The refused old copy goes on as a new replica. Its first bookmark isn't kept yet. */
+  /** The refused old file goes on as a new replica. Its first bookmark isn't kept yet. */
   async #adopt(r: number, storage: TestAdapter): Promise<void> {
     const { mark } = this.#saved[r] as { mark: Bookmark };
     const old = storage.getLocal("instanceId") as string;

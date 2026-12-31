@@ -1,5 +1,5 @@
 // The routes for a database's backups and the versions recovered from its
-// old copies: its copies the server keeps, recovering from one, and the
+// old files: the backups the server keeps, recovering from one, and the
 // suspects a recover found, to accept or discard. Like every database route,
 // the driver calls are made as the person logged in, so the engine's rules
 // apply: database admins recover, list, accept and discard, and accepting
@@ -75,7 +75,7 @@ async function countSuspects(context: Context, db: OpenDatabase): Promise<{ susp
   return { suspects: Math.min(count, SUSPECT_COUNT_CAP), suspectsCapped: count > SUSPECT_COUNT_CAP, sameClock };
 }
 
-/** A suspect as the API shows it, with the document as this copy holds it now, when the person can read it. */
+/** A suspect as the API shows it, with the document as this replica holds it now, when the person can read it. */
 async function suspectJson(context: Context, db: OpenDatabase, suspect: SuspectData) {
   let currentDocument;
   try {
@@ -98,7 +98,7 @@ async function suspectJson(context: Context, db: OpenDatabase, suspect: SuspectD
   };
 }
 
-/** The name of the server whose copy an instance is, if any has it now. */
+/** The name of the server whose replica an instance is, if any has it now. */
 function fromName(context: Context, db: OpenDatabase, instanceId: string): { fromName?: string } {
   const holder = context.services.peers.holderOf(db.record.databaseId, instanceId);
   return holder === undefined ? {} : { fromName: holder.name };
@@ -114,11 +114,11 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     path: "/api/v0/databases/{databaseId}/backups",
     operationId: "getDatabaseBackups",
     summary:
-      "The database's copies the server keeps: in the backup sets, and the files restores replaced (kept 30 days); and how many suspects are waiting. For the database's admins.",
+      "The database's backups the server keeps, in the backup sets, and the files restores replaced (kept 30 days); and how many suspects are waiting. For the database's admins.",
     tag: "databases",
     auth: "person",
     pathParams: databaseParam,
-    responses: { 200: json("The copies.", DatabaseBackups), 403: notAdmin, 404: notFound },
+    responses: { 200: json("The backups, and the files kept aside.", DatabaseBackups), 403: notAdmin, 404: notFound },
     handler: async (context) => {
       const db = await adminDatabase(context, "see its backups");
       const { instanceId } = await info(context, db);
@@ -143,7 +143,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     path: "/api/v0/databases/{databaseId}/recover",
     operationId: "recoverDatabase",
     summary:
-      "Compares an old copy of the database (its copy in a backup set, or a file a restore replaced) with this one, and keeps each version only the old copy has as a suspect, to accept or discard. Writes no document. Recovering again from the same copy finds only what it hasn't compared before. For the database's admins.",
+      "Compares a backup of the database (in a backup set), or a file a restore replaced, with this replica, and keeps each version only that file has as a suspect, to accept or discard. Writes no document. Recovering again from the same file finds only what it hasn't compared before. For the database's admins.",
     tag: "databases",
     auth: "person",
     pathParams: databaseParam,
@@ -153,11 +153,11 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       403: notAdmin,
       404: error(`NOT_FOUND: ${NO_DATABASE} Or no such set holding the database, or no such replaced file.`),
       409: error(
-        "RECOVER_REFUSED: the copy can't be compared: it is a backup of this copy itself, or it was changed or damaged since the backup. READ_ONLY: this copy takes no changes now.",
+        "RECOVER_REFUSED: it can't be compared: it is a backup of this replica itself, or it was changed or damaged since the backup. READ_ONLY: this replica takes no changes now.",
       ),
     },
     handler: async (context) => {
-      const db = await adminDatabase(context, "recover from an old copy");
+      const db = await adminDatabase(context, "recover from an old file");
       const { databaseId } = db.record;
       const body = context.body as { set?: string; replaced?: string };
       let source: string;
@@ -174,7 +174,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
           throw caught;
         }
         source = join(copy.folder, ...copy.file.path.split("/"));
-        what = `its copy in the backup ${copy.set}`;
+        what = `its backup in the set ${copy.set}`;
       } else {
         const name = body.replaced ?? "";
         const path = context.services.databases.replacedPath(databaseId, name);
@@ -189,7 +189,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
         found = await context.services.databases.withCopy(source, (path) => run(context, db, "database.recover", { from: serverFile(path) }));
       } catch (caught) {
         if (caught instanceof DriverError && caught.code === "SYNC_MISMATCH") {
-          throw new ApiError("RECOVER_REFUSED", `${caught.message}: ${what} has nothing this copy doesn't`);
+          throw new ApiError("RECOVER_REFUSED", `${caught.message}: ${what} has nothing this replica doesn't`);
         }
         throw caught;
       }
@@ -197,7 +197,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
         `Database ${databaseId} (${JSON.stringify(db.record.name)}) recovered from ${what} by ${personId(context)}: ${found.suspects} suspects, ${found.known} known, ${found.seen} seen before`,
       );
       const old = context.services.databases.oldFile(databaseId);
-      if (old?.replaced != null && old.replaced === body.replaced) await context.services.databases.oldFileDone(databaseId, personId(context), "recovered from it after a new copy");
+      if (old?.replaced != null && old.replaced === body.replaced) await context.services.databases.oldFileDone(databaseId, personId(context), "recovered from it after a new replica");
       return { status: 200, json: { suspects: found.suspects, known: found.known, seen: found.seen } };
     },
   },
@@ -205,7 +205,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     method: "get",
     path: "/api/v0/databases/{databaseId}/suspects",
     operationId: "listSuspects",
-    summary: "The suspects waiting: versions only an old copy had, found by recovering, ordered by key. They are kept on this copy only, and never replicated. For the database's admins.",
+    summary: "The suspects waiting: versions only an old file had, found by recovering, ordered by key. They are kept on this replica only, and never replicated. For the database's admins.",
     tag: "databases",
     auth: "person",
     strictQuery: true,
@@ -230,7 +230,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     path: "/api/v0/databases/{databaseId}/suspects/{key}/accept",
     operationId: "acceptSuspect",
     summary:
-      "Writes the suspect's version as a new version of its document, which replicates. For the database's admins, with the access a save needs (a create, for a document this copy doesn't have; a delete, for a deletion). ifVersion is the suspect's current, left out only when that is null.",
+      "Writes the suspect's version as a new version of its document, which replicates. For the database's admins, with the access a save needs (a create, for a document this replica doesn't have; a delete, for a deletion). ifVersion is the suspect's current, left out only when that is null.",
     tag: "databases",
     auth: "person",
     pathParams: keyParams,
@@ -239,7 +239,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       200: json("Accepted.", Written),
       403: error("ACCESS_DENIED: you aren't an admin of this database, or you can't write this document."),
       404: error(`NOT_FOUND: ${NO_DATABASE} Or no suspect waiting with this key.`),
-      409: error("READ_ONLY: this copy takes no changes now."),
+      409: error("READ_ONLY: this replica takes no changes now."),
       412: error("STALE_VERSION: the document changed since the suspect was read; read it again."),
     },
     handler: async (context) => {
@@ -263,7 +263,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       400: error("INVALID_INPUT: the body isn't valid, or the suspect is a deletion."),
       403: error("ACCESS_DENIED: you aren't an admin of this database, or you can't write this document."),
       404: error(`NOT_FOUND: ${NO_DATABASE} Or no suspect waiting with this key.`),
-      409: error("READ_ONLY: this copy takes no changes now."),
+      409: error("READ_ONLY: this replica takes no changes now."),
       412: error("STALE_VERSION: the document changed since the suspect was read; read it again."),
     },
     handler: async (context) => {
@@ -292,7 +292,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       204: { description: "Discarded." },
       403: notAdmin,
       404: error(`NOT_FOUND: ${NO_DATABASE} Or no suspect waiting with this key.`),
-      409: error("READ_ONLY: for one a sync brought (sameClock), this copy takes no changes now."),
+      409: error("READ_ONLY: for one a sync brought (sameClock), this replica takes no changes now."),
       503: error("SYNC_PENDING: for one a sync brought (sameClock), changes to this database wait. DATABASE_RESTORING, JOINING: as for any route."),
     },
     worksReadOnly: true,
@@ -310,7 +310,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     path: "/api/v0/databases/{databaseId}/access-differences",
     operationId: "listAccessDifferences",
     summary:
-      "Access lists other than the ones in force that this copy knows of: those an old file put back here had before it joined the others again, and those another server has that no sync can settle. For the database's admins.",
+      "Access lists other than the ones in force that this replica knows of: those an old file put back here had before it joined the others again, and those another server has that no sync can settle. For the database's admins.",
     tag: "databases",
     auth: "person",
     pathParams: databaseParam,
@@ -342,14 +342,14 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     path: "/api/v0/databases/{databaseId}/old-file/done",
     operationId: "oldFileDone",
     summary:
-      "Ends the notice that an old file of the database was put back, once there is nothing left to do about it. Recovering from the old file after a new copy ends it too. Nothing in the database changes. For server admins.",
+      "Ends the notice that an old file of the database was put back, once there is nothing left to do about it. Recovering from the old file after a new replica ends it too. Nothing in the database changes. For server admins.",
     tag: "databases",
     auth: "serverAdmin",
     pathParams: databaseParam,
     responses: {
       204: { description: "The notice is gone." },
       404: error(`NOT_FOUND: ${NO_DATABASE} Or it has no such notice.`),
-      409: error("NOT_ALLOWED: other servers hold the database and don't take changes from this copy: bring it up to date on its page first."),
+      409: error("NOT_ALLOWED: other servers hold the database and don't take changes from this replica: bring it up to date on its page first."),
     },
     worksReadOnly: true,
     handler: async (context) => {
@@ -359,7 +359,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       if (old === undefined) throw new ApiError("NOT_FOUND", "There is no old file to deal with for this database");
       const holders = peers.otherHolders(databaseId);
       if (old.newCopyAt === null && holders.length > 0) {
-        throw new ApiError("NOT_ALLOWED", `${holders.map((server) => server.name).join(" and ")} ${holders.length === 1 ? "doesn't" : "don't"} take changes from this copy: bring it up to date on its page first`, { holders });
+        throw new ApiError("NOT_ALLOWED", `${holders.map((server) => server.name).join(" and ")} ${holders.length === 1 ? "doesn't" : "don't"} take changes from this replica: bring it up to date on its page first`, { holders });
       }
       await databases.oldFileDone(databaseId, personId(context), "marked as done");
       return { status: 204 };
@@ -370,24 +370,24 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     path: "/api/v0/databases/{databaseId}/adopt",
     operationId: "adoptDatabase",
     summary:
-      "Makes a database whose file is a backup (one put in place by hand) the live copy: it gets a new instance ID, the one it was a backup of is retired in it, and it takes writes again. Only safe when no other copy of that replica is in use. For server admins.",
+      "Makes a database whose file is a backup (one put in place by hand) the live replica: it gets a new instance ID, the one it was a backup of is retired in it, and it takes writes again. Only safe when no other replica of the database is in use. For server admins.",
     tag: "databases",
     auth: "serverAdmin",
     pathParams: databaseParam,
     responses: {
       200: json("Adopted.", Adopted),
       404: notFound,
-      409: error("ADOPT_REFUSED: the database's file isn't a backup, or other servers hold the database (details.holders: get a new copy from one instead, then recover from this file)."),
+      409: error("ADOPT_REFUSED: the database's file isn't a backup, or other servers hold the database (details.holders: get a new replica from one instead, then recover from this file)."),
     },
     handler: async (context) => {
       const db = database(context);
       const holders = context.services.peers.otherHolders(db.record.databaseId);
       if (holders.length > 0) {
-        throw new ApiError("ADOPT_REFUSED", `Other servers hold this database (${holders.map((server) => server.name).join(", ")}): get a new copy from one of them instead, then recover from this file`, { holders });
+        throw new ApiError("ADOPT_REFUSED", `Other servers hold this database (${holders.map((server) => server.name).join(", ")}): get a new replica from one of them instead, then recover from this file`, { holders });
       }
       const sync = await onHandle(context, db, () => context.services.databases.driver.call("sync.state", { handle: db.handle, principal: SERVER_PRINCIPAL }));
       if (stateOf(sync) !== "backup") {
-        throw new ApiError("ADOPT_REFUSED", "This database's file isn't a backup; only a backup is made the live copy");
+        throw new ApiError("ADOPT_REFUSED", "This database's file isn't a backup; only a backup is made the live replica");
       }
       const done = await context.services.databases.adoptInPlace(db.record.databaseId, personId(context));
       return { status: 200, json: { instanceId: done.instanceId, retired: done.retired } };

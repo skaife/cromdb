@@ -1,7 +1,7 @@
-// A database's Backups tab, its suspects, the banner of a copy that takes no
+// A database's Backups tab, its suspects, the banner of a replica that takes no
 // changes, and retiring a replica. The dev server's "Field notes" (three
-// suspects waiting), "Put back" (one), "Retired copy" and "Spare copies" are only looked at,
-// except that each project retires its own spare copy; a test that restores
+// suspects waiting), "Put back" (one), "Retired replica" and "Spare replicas" are only looked at,
+// except that each project retires its own spare replica; a test that restores
 // and decides suspects does so on a database it makes itself.
 
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
@@ -50,14 +50,14 @@ async function backedUpThenChanged(page: Page, info: TestInfo): Promise<string> 
   return started.name as string;
 }
 
-test("the Backups tab lists the copies, the file a restore replaced, and the suspects waiting", async ({ page }, info) => {
+test("the Backups tab lists the backups, the file a restore replaced, and the suspects waiting", async ({ page }, info) => {
   const watched = await watch(page);
   await logIn(page, "ada");
   await openDatabase(page, "Field notes");
   const tabs = page.getByRole("navigation", { name: "Database" });
   await expect(tabs.getByLabel("3 suspects waiting")).toBeVisible();
   await openTab(page, "Backups");
-  await expect(page.getByRole("region", { name: "Copies in the backup sets, scrollable" }).getByRole("row")).not.toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Backups in the backup sets, scrollable" }).getByRole("row")).not.toHaveCount(1);
   await expect(page.getByRole("region", { name: "Files replaced by a restore, scrollable" }).getByRole("row")).toHaveCount(2);
   const cards = page.getByRole("article");
   await expect(cards).toHaveCount(3);
@@ -76,14 +76,14 @@ test("restore, then recover from the file it replaced, then accept one suspect a
   // Other projects back up meanwhile: the set to restore is the one made before the changes.
   const set = await backedUpThenChanged(page, info);
   await openTab(page, "Backups");
-  await page.getByRole("region", { name: "Copies in the backup sets, scrollable" }).getByRole("button", { name: `Restore from ${set}` }).click();
+  await page.getByRole("region", { name: "Backups in the backup sets, scrollable" }).getByRole("button", { name: `Restore from ${set}` }).click();
   const restore = page.getByRole("alertdialog");
   await expect(restore).toContainText("its access lists go back to how they were then too");
   await restore.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Restored / })).toBeVisible();
 
   const replaced = page.getByRole("region", { name: "Files replaced by a restore, scrollable" });
-  await replaced.getByRole("button", { name: /^Recover from this copy: the file replaced/ }).click();
+  await replaced.getByRole("button", { name: /^Recover from this file: the file replaced/ }).click();
   await checkScreen(page, info, "database-backups-recover-ask", watched);
   await page.getByRole("alertdialog").getByRole("button", { name: "Recover", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Found 2 versions only the file replaced/ })).toBeVisible();
@@ -109,7 +109,7 @@ test("restore, then recover from the file it replaced, then accept one suspect a
   await expect(page.locator(`input[value="after"]`)).toBeVisible();
 });
 
-test("a change made on a copy that went back is a suspect, shown beside the version here under the same clock", async ({ page }, info) => {
+test("a change made on a replica that went back is a suspect, shown beside the version here under the same clock", async ({ page }, info) => {
   const watched = await watch(page);
   await logIn(page, "ada");
   await openDatabase(page, "Put back");
@@ -117,7 +117,7 @@ test("a change made on a copy that went back is a suspect, shown beside the vers
   const cards = page.getByRole("article");
   await expect(cards).toHaveCount(1);
   await expect(cards.getByText("Changed in both")).toBeVisible();
-  await expect(cards.getByText("The old copy changed the document in a way this copy never saw.")).toBeVisible();
+  await expect(cards.getByText("The old file changed the document in a way this replica never saw.")).toBeVisible();
   const where = cards.getByRole("row").filter({ hasText: "where" });
   await expect(where.getByRole("cell")).toHaveText(["lent to Bob", "in the garage"]);
   await expect(where.getByText("differs")).toBeVisible();
@@ -138,31 +138,31 @@ test("a change made on a copy that went back is a suspect, shown beside the vers
   await checkScreen(page, info, "database-two-versions", watched);
 });
 
-test("a retired copy has a banner on every tab, and nothing there changes it", async ({ page }, info) => {
+test("a retired replica has a banner on every tab, and nothing there changes it", async ({ page }, info) => {
   const watched = await watch(page);
   await logIn(page, "ada");
   await (await openMenu(page)).getByRole("link", { name: "Databases" }).click();
-  await expect(page.getByRole("row").filter({ hasText: "Retired copy" })).toContainText("Retired: read-only for good");
+  await expect(page.getByRole("row").filter({ hasText: "Retired replica" })).toContainText("Retired: read-only for good");
   await checkScreen(page, info, "databases-states", watched);
-  await page.getByRole("link", { name: "Retired copy", exact: true }).click();
-  const banner = page.getByText(/^This copy is retired\./);
+  await page.getByRole("link", { name: "Retired replica", exact: true }).click();
+  const banner = page.getByText(/^This replica is retired\./);
   await expect(banner).toBeVisible();
   await expect(page.getByRole("link", { name: "New document" })).toHaveCount(0);
   await checkScreen(page, info, "database-retired", watched);
   await openTab(page, "Replicas");
   await expect(banner).toBeVisible();
-  const mine = page.getByRole("table", { name: "The replicas" }).getByRole("row").filter({ hasText: "(this copy)" });
+  const mine = page.getByRole("table", { name: "The replicas" }).getByRole("row").filter({ hasText: "(this replica)" });
   await expect(mine.getByRole("cell").first()).toHaveText("Retired");
 });
 
-test("Replicas retires another copy after asking, and warns about one that introduced others", async ({ page }, info) => {
+test("Replicas retires another replica after asking, and warns about one that introduced others", async ({ page }, info) => {
   const watched = await watch(page);
   await logIn(page, "ada");
-  await openDatabase(page, "Spare copies");
+  await openDatabase(page, "Spare replicas");
   await openTab(page, "Replicas");
   await page.getByRole("button", { name: "Retire hub" }).click();
   const hub = page.getByRole("alertdialog", { name: "Retire hub?" });
-  await expect(hub).toContainText("It introduced another copy (leaf)");
+  await expect(hub).toContainText("It introduced another replica (leaf)");
   await checkScreen(page, info, "replicas-retire-ask", watched);
   await hub.getByRole("button", { name: "Cancel" }).click();
 
@@ -170,7 +170,7 @@ test("Replicas retires another copy after asking, and warns about one that intro
   const row = page.getByRole("table", { name: "The replicas" }).getByRole("row").filter({ hasText: mine });
   await row.getByRole("button", { name: `Retire ${mine}` }).click();
   await page.getByRole("alertdialog", { name: `Retire ${mine}?` }).getByRole("button", { name: "Retire", exact: true }).click();
-  await expect(page.getByText(`Retired ${mine}. This copy refuses its changes from now on.`)).toBeVisible();
+  await expect(page.getByText(`Retired ${mine}. This replica refuses its changes from now on.`)).toBeVisible();
   await expect(row.getByRole("cell").first()).toHaveText("Retired");
   await expect(row.getByRole("button")).toHaveCount(0);
   await checkScreen(page, info, "replicas-retired", watched);

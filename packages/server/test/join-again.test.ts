@@ -1,8 +1,8 @@
 // One button for an old database file put back on a server others sync with:
-// its copy joins them again with all it holds. Real servers, on real files:
+// its replica joins them again with all it holds. Real servers, on real files:
 // what is saved on the old file goes out, what it missed comes in, and what
 // can't be put together is an ordinary conflict; a file too old for that is
-// replaced by an empty copy, with the file kept for Recover.
+// replaced by an empty replica, with the file kept for Recover.
 
 import { cpSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
@@ -253,7 +253,7 @@ describe("one button after an old file was put back", () => {
     await change(beta, id, doc, "On Beta's old file");
     await change(gamma, id, doc, "On Gamma");
 
-    // Alpha says no: Gamma's copy is better than Alpha's old file.
+    // Alpha says no: Gamma's replica is better than Alpha's old file.
     const refused = await beta.admin().api("POST", `/api/v0/server/databases/${id}/new-copy`);
     expect([refused.status, refused.body.error.code]).toEqual([409, "NOT_ALLOWED"]);
     expect(refused.body.error.message).toBe("Alpha is using an old file of this database itself: bring that up to date first, on Alpha, or link this server to Gamma");
@@ -271,7 +271,7 @@ describe("one button after an old file was put back", () => {
     expect(Object.values(end)).toEqual(expect.arrayContaining(["Seen by all, from Alpha", "Seen by all, from Beta"]));
   });
 
-  it("two old files and no other copy: they join each other", async () => {
+  it("two old files and no other replica: they join each other", async () => {
     const alpha = await site("Alpha", undefined);
     const beta = await site("Beta", alpha);
     const id = await newDatabase(beta.admin(), "Shared");
@@ -318,7 +318,7 @@ describe("one button after an old file was put back", () => {
       const end = await allSettled(all, id);
       expect([end[early], end[late], end[edited]]).toEqual([undefined, undefined, "On the old file"]);
     } else {
-      // Its own maintenance removed a deletion nobody else had: an empty copy, and Recover.
+      // Its own maintenance removed a deletion nobody else had: an empty replica, and Recover.
       expect(made.replaced).toMatch(/^databases\/replaced\//);
       const { replaced } = (await shown(beta, id)).oldFile;
       expect((await beta.admin().api("POST", `/api/v0/databases/${id}/recover`, { replaced })).body.suspects).toBe(1);
@@ -326,7 +326,7 @@ describe("one button after an old file was put back", () => {
     }
   });
 
-  it("a file older than deletions are kept: an empty copy takes its place, and Recover has what was saved on it", async () => {
+  it("a file older than deletions are kept: an empty replica takes its place, and Recover has what was saved on it", async () => {
     const { alpha, beta, gamma, all, id } = await three();
     await keepDeletions(alpha, id, 1);
     const [kept, deleted] = [await writeDocument(alpha.admin(), id, "Kept"), await writeDocument(alpha.admin(), id, "Deleted")];
@@ -382,7 +382,7 @@ describe("a ticket from a server that sends no hello with it", () => {
     expect(old.test.server.databases.replacedCopies(id)).toEqual([]);
   });
 
-  it.each(["Alpha", "Beta"] as const)("%s's file was too old: the first sync shows it, and an empty copy comes without anyone asking again", async (which) => {
+  it.each(["Alpha", "Beta"] as const)("%s's file was too old: the first sync shows it, and an empty replica comes without anyone asking again", async (which) => {
     const { alpha, beta, gamma, all, id } = await three({ peerFetch: withoutHello });
     const [old, other] = which === "Alpha" ? [alpha, beta] : [beta, alpha];
     await keepDeletions(alpha, id, 1);
@@ -454,9 +454,9 @@ describe("what a sync can't settle", () => {
     }
   });
 
-  it("keeping the one here is a change, so a copy that takes none refuses it", async () => {
+  it("keeping the one here is a change, so a replica that takes none refuses it", async () => {
     const { alpha, gamma, id, atGamma } = await clashed();
-    // Alpha retires Gamma's copy, and Gamma hears of it.
+    // Alpha retires Gamma's replica, and Gamma hears of it.
     const as = (on: Site) => ({ handle: (on.test.server.databases.get(id) as unknown as { handle: string }).handle, principal: { id: "cromdb-server" } });
     const [there, here] = [alpha.test.server.databases.driver, gamma.test.server.databases.driver];
     const { instanceId: sourceInstanceId } = await there.call("database.info", { handle: as(alpha).handle });

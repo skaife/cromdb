@@ -1,5 +1,5 @@
 #!/bin/sh
-# Writes config.json beside the app, naming the server this copy talks to:
+# Writes config.json beside the app, naming the server this app talks to:
 # CROMDB_SERVER, set in compose.yaml.
 set -eu
 case "${CROMDB_SERVER:-}" in

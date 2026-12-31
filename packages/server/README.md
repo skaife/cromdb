@@ -5,7 +5,7 @@
 > OpenID Connect provider, server admins can invite and manage people and
 > make databases, and people can use the databases they have access to,
 > all through the API or the admin UI it serves at `/`. Servers can join a
-> deployment, sync its directory of people, and hold copies of the same
+> deployment, sync its directory of people, and hold replicas of the same
 > databases, synced with each other. Not for production use. Its shapes
 > may change before 1.0.
 
@@ -55,14 +55,14 @@ or [@cromdb/vue](https://github.com/skaife/cromdb/blob/main/packages/vue/README.
   beside them to read, edit, make and delete documents, and to resolve a
   document's conflict (keep one version, save new content, or delete it).
   Access (for the database's admins): who may do what, as a grid of the
-  five lists. Replicas: the copies this server's copy knows of, active or
+  five lists. Replicas: the replicas this server's replica knows of, active or
   retired, which server holds each, and Retire for the database's admins
-  (only for a copy no server of the deployment holds). Backups (for the
-  database's admins): its copies in the backup sets and the files restores
+  (only for a replica no server of the deployment holds). Backups (for the
+  database's admins): its backups in the backup sets and the files restores
   replaced, Recover from each, and the suspects recovering found, to accept
   (as they are or with edits) or discard. Settings: the name, how long
   deletions are kept, and the file's size and free space. A database whose
-  copy here takes no changes (stale, a backup put in place, rewound or
+  replica here takes no changes (stale, a backup put in place, rewound or
   retired) is badged in the list and has a banner on every tab saying why
   and what to do. For server admins, People:
   everyone on the server, filtered by name, email and status, with a
@@ -79,7 +79,7 @@ or [@cromdb/vue](https://github.com/skaife/cromdb/blob/main/packages/vue/README.
   last maintenance did to each database; and Servers: join requests to
   approve or refuse after comparing key fingerprints, every server of the
   deployment with how this one syncs with it (when the next try is, after
-  failures, and the days left before a shared copy may go stale), Sync now,
+  failures, and the days left before a shared replica may go stale), Sync now,
   links, Remove, the directory's home, and what waits for a first sync
   since the server started (see Servers that sync). A server waiting to join
   shows a waiting screen instead, with both servers' fingerprints. Leaving
@@ -93,7 +93,7 @@ or [@cromdb/vue](https://github.com/skaife/cromdb/blob/main/packages/vue/README.
 - Backups of a running server, nightly and with Back up now, and
   `cromdb-server backup` for a stopped one; restoring one database while
   the server runs, and a whole server with `cromdb-server restore`; and
-  recovering what only an old copy of a database has (see Backups).
+  recovering what only an old file of a database has (see Backups).
 - Retiring a replica of a database, for good (see The API).
 - One program at a time per data directory: the server and every command
   lock its database files while they run (see The data directory).
@@ -116,11 +116,19 @@ routes (put a reverse proxy in front if you need it).
 
 ## Servers that sync
 
+These words are used throughout, here and in the admin UI:
+
+- **Database**: the documents themselves, with one database ID, wherever they are.
+- **Replica**: that same database in one location, here a server. A replica is never called a copy.
+- **Swarm**: all the replicas of one database. (It has nothing to do with Docker Swarm.)
+- **Copy**: a different database, which may or may not look the same.
+- **Deployment**: the servers that work together.
+
 A deployment is one or more servers that share a directory of people:
 someone invited on one server can log in on every server, with the same
 login, and a server admin is one everywhere. Each server holds a replica
 of the directory and syncs it with the others, and holds the databases it
-was given a copy of (see Databases on several servers).
+was given a replica of (see Databases on several servers).
 
 Each server has a key pair (Ed25519), made by setup (or at its first start
 if it was set up before servers synced). Its fingerprint, eight groups of
@@ -181,16 +189,16 @@ reaches it.
 database of the deployment: its name, its home, and the servers that hold
 it. A database is made on one server, its first home. Add to server (on its
 Replicas tab, server admins, on a server that holds it) gives another server
-a copy: the holder makes a ticket for it, sent at once when the holder runs a
+a replica: the holder makes a ticket for it, sent at once when the holder runs a
 link to that server, or kept until that server's next round over its link to
 the holder. When neither runs a link to the other, the page offers to link
 them first. Add to this server, on the Databases page's Elsewhere rows, asks a
 holder this server runs a link to. Each round syncs the directory, then every
 database both servers hold; a database the other side refuses is shown on
 the Servers page, and the others go on. Remove from a server (on another
-holder) retires that server's copy; it takes the database off when it
+holder) retires that server's replica; it takes the database off when it
 learns, keeping the file in `databases/removed` for 30 days. A database is
-never removed from its home (move the home first), and a copy another
+never removed from its home (move the home first), and a replica another
 server of the deployment holds is removed from that server, never retired
 outright (`409 RETIRE_REFUSED`): retired alone, it would never learn of it.
 
@@ -208,14 +216,14 @@ waits longer each time: 1, 2, 4 ... minutes, up to 15, and never less than
 `syncIntervalSeconds`; after a round that works, it is back to the
 interval. The Servers page says how many rounds failed and when the next
 runs; Sync now runs one at once. For each server, it also shows the days
-left before this server's copy of a database the two share may go stale:
+left before this server's replica of a database the two share may go stale:
 the database's `purgeAfterDays` less the days since this server last took
-another server's changes of it, the fewest of them, red under 7. A copy
-that takes no changes for longer than that may miss deletions another copy
+another server's changes of it, the fewest of them, red under 7. A replica
+that takes no changes for longer than that may miss deletions another replica
 has purged, and then it is stale.
 
-**After a start.** A server that was stopped may have been put back from a
-copy that went back. So after a start, a database another server holds
+**After a start.** A server that was stopped may have been put back from an
+old file. So after a start, a database another server holds
 takes no changes until this server has synced it once with one of them
 (either server running the link): `503 SYNC_PENDING` with `Retry-After`,
 and its page says so. Reading works. The directory waits the same way for
@@ -224,23 +232,23 @@ and a first login of someone invited (logins of people the server knows
 work). A server alone, or one that has just joined, waits for nothing. A
 server admin can take changes at once (Take changes now, on the Servers
 page or the database's page, or `POST /api/v0/server/writes/take`),
-logged with who, when they know the server's copies are as they were.
+logged with who, when they know the server's replicas are as they were.
 
-**A bad copy.** A copy here that is stale, went back, or is a backup put in
-place gets a new copy from another server that holds the database: Get a
-new copy, on its page (server admins), or
+**A bad replica.** A replica here that is stale, went back, or is a backup put in
+place gets a new replica from another server that holds the database: Get a
+new replica, on its page (server admins), or
 `POST /api/v0/server/databases/{id}/new-copy`. The other server retires
-this server's copy and makes a ticket, and the new copy takes its place;
+this server's replica and makes a ticket, and the new replica takes its place;
 the old file is kept in `databases/replaced` for 30 days, to recover from
 (see Recovering). Over a link this server runs it is done at once; when the
 other server runs the link, it comes in that server's next round. This is
-also what to do on a database's home whose copy went bad: the home stays
-where it is, with its new copy.
+also what to do on a database's home whose replica went bad: the home stays
+where it is, with its new replica.
 
 **Removing a server.** Remove, on the Servers page, is for a server that is
 gone for good, never for one that is only offline. It is permanent: the
 server's links are revoked on every server as the removal reaches each, its
-replica of the directory and its copies of databases are retired, so
+replica of the directory and its replicas of databases are retired, so
 anything it writes afterwards is refused everywhere, and its server ID can
 never join again (a machine set up
 anew joins as a new server). Whatever only that server held is lost unless a
@@ -327,8 +335,8 @@ why it runs only then.
   tombstones, 40 entries, horizon 1234, 35 ms"), and a line for each
   compaction (with the file's size before and after) and each failure. A failure on one database doesn't stop the
   others. Databases the server couldn't open are skipped, and the log says
-  so. So is a database whose copy here takes no changes (stale, a backup
-  put in place, rewound or retired): the engine purges no such copy, and
+  so. So is a database whose replica here takes no changes (stale, a backup
+  put in place, rewound or retired): the engine purges no such replica, and
   the Status page says so as "Warning - Skipped: <why>".
 - **Record.** The last run's results are kept in `server.cromdb`, and the
   admin UI's Status page shows them.
@@ -368,8 +376,8 @@ with the version you run now before you upgrade.
   and for each file its role, the database and instance it is a backup of,
   its size and its SHA-256. A database the server couldn't open, or whose
   backup failed, is skipped and named in the manifest with the reason. So
-  is one whose copy here is read-only for good (rewound or retired) or is
-  itself a backup put in place: the engine backs up no such copy. The sets
+  is one whose replica here is read-only for good (rewound or retired) or is
+  itself a backup put in place: the engine backs up no such replica. The sets
   made before hold it as it was.
 - **Consistent.** Each file is copied in one transaction. Creating a
   database waits while a backup runs, so the server database's list of
@@ -383,7 +391,7 @@ with the version you run now before you upgrade.
 - **Kept.** After each backup by the running server, the oldest sets beyond
   `backupKeep` (7 by default, 1 to 365, a setting that takes effect at once)
   are removed, except the sets that hold the newest `backupKeep` backups of
-  a database the newest set skipped, whatever the reason: its copy here is
+  a database the newest set skipped, whatever the reason: its replica here is
   read-only (retired, rewound, or a backup put in place), the server
   couldn't open it, or its backup failed. Its last backups from before are
   kept until a newer set includes it again; then its old sets are removed
@@ -409,15 +417,15 @@ with the version you run now before you upgrade.
 ### Restoring
 
 Every restored file is adopted: it gets a new instance ID, and the instance
-it was a backup of is retired in it, so it is never mistaken for the copy
+it was a backup of is retired in it, so it is never mistaken for the replica
 that went on without it.
 
 - **One database, while the server runs:** Restore on the admin UI's
   Backups page, or `POST /api/v0/server/backups/{name}/restore` with the
-  `databaseId` (server admins). The set's copy is checked against the
+  `databaseId` (server admins). The set's file is checked against the
   manifest; the live file is closed and kept as
   `databases/replaced/<file>.<time>` for 30 days (maintenance removes it
-  then); the copy takes its place, adopted, and is opened. A database the
+  then); the set's file takes its place, adopted, and is opened. A database the
   server no longer has is registered again under its name in the set. If
   anything fails, the live file is put back as it was. It waits while a
   backup runs, and a backup waits for it. The database's access lists go
@@ -435,14 +443,14 @@ that went on without it.
 
 ### Restoring when servers sync
 
-A restored copy has a new instance ID, which the other servers don't know,
-and a copy put back as it was (a volume or a snapshot copy) is one that
-went back, which they refuse for good. So once servers sync:
+A restored replica has a new instance ID, which the other servers don't know,
+and a data volume or a snapshot put back as it was holds replicas that went
+back, which they refuse for good. So once servers sync:
 
 - **One database other servers hold:** on the Backups page, its row in a
-  set offers Get a new copy, then recover, instead of Restore (`POST
+  set offers Get a new replica, then recover, instead of Restore (`POST
   .../restore` answers `409 RESTORE_REFUSED`, with the servers that hold
-  it). This server gets a new copy from one of them (see A bad copy), then
+  it). This server gets a new replica from one of them (see A bad replica), then
   its admins recover from the set on its Backups tab, to bring forward what
   only the backup has.
 - **A whole server:** it is set up anew instead. On another server, Remove
@@ -454,8 +462,8 @@ went back, which they refuse for good. So once servers sync:
 - **Every server gone:** `cromdb-server restore --alone` puts one server
   back from its set. Its changes then wait for a sync that can't come: take
   changes now on its Servers page, and remove the servers that are gone.
-- Never put a volume or snapshot copy of a server back once it syncs with
-  others: its copies went back, and every one of them is refused.
+- Never put an old volume or a snapshot of a server back once it syncs with
+  others: its replicas went back, and every one of them is refused.
 
 ### Recovering
 
@@ -463,32 +471,32 @@ What was written to a database after the backup it was restored from is
 still in the file the restore kept aside. Recovering brings it forward: the
 database's admins choose Recover on its Backups tab, or
 `POST /api/v0/databases/{databaseId}/recover` with `{ "replaced": NAME }`
-(or `{ "set": NAME }` for its copy in a backup set). The engine compares
-every version in that copy with the database and keeps each one only the
-copy has as a suspect, on this server's copy only, never replicated. It
-works on a copy of the file, made in the data directory's `recovering`
+(or `{ "set": NAME }` for its backup in a backup set). The engine compares
+every version in that file with the database and keeps each one only the
+file has as a suspect, on this server's replica only, never replicated. It
+works on a duplicate of the file, made in the data directory's `recovering`
 folder and removed afterwards, so the file itself is only read. Nothing is
 written to a document until an admin decides: accepting (as it is, or with
 edits) writes the suspect's version as a new version, which needs the
-access a save would; discarding drops it, and recovering from the same
-copy again never offers it. Decide each suspect (accept or discard it)
+access a save would; discarding drops it, and recovering from the same file
+again never offers it. Decide each suspect (accept or discard it)
 promptly, well within the database's purge time (its Settings tab: Purge
 deletions after). A suspect left undecided for longer can, if accepted,
-bring a deleted document back on this server only. A copy of this replica
-itself (a backup of the copy the server holds now) has nothing to recover:
+bring a deleted document back on this server only. A backup of the replica
+the server holds now has nothing to recover:
 `409 RECOVER_REFUSED`.
 
-The same works for a copy that went back or was retired, which is read-only
+The same works for a replica that went back or was retired, which is read-only
 for good: restore the database from a backup (or, when other servers hold
-it, get a new copy from one of them), then recover from the file kept
+it, get a new replica from one of them), then recover from the file kept
 aside. If you did that with 0.7.0 or earlier, recover from the file again:
-those versions could take a change made on such a copy for one already here,
+those versions could take a change made on such a replica for one already here,
 and not show it.
 
 A database whose file is a backup someone put in place by hand can be made
-the live copy (server admins, `POST /api/v0/databases/{databaseId}/adopt`),
-only safely when no other copy of it is in use; when other servers hold it,
-it gets a new copy instead (`409 ADOPT_REFUSED`).
+the live replica (server admins, `POST /api/v0/databases/{databaseId}/adopt`),
+only safely when no other replica of it is in use; when other servers hold it,
+it gets a new replica instead (`409 ADOPT_REFUSED`).
 
 ### Known issues in recovery
 
@@ -496,18 +504,18 @@ Two problems come from restoring and recovering. A power cut could cause
 the first one too, in 0.7.0 and earlier. Both are planned to be fixed in a
 later release of the engine.
 
-- **A copy that went back.** A database file, a volume or a snapshot put
+- **A replica that went back.** A database file, a volume or a snapshot put
   back in place outside CromDB can write versions that another server
   already holds under the same version stamp. Servers that sync with it
   before it is caught can then hold different versions of the same
   documents, with no conflict shown. The server's own backups and restore
-  aren't affected: a restored copy always takes a new identity. Never put
-  a volume or snapshot copy of a server back once it syncs with others
+  aren't affected: a restored replica always takes a new identity. Never put
+  an old volume or a snapshot of a server back once it syncs with others
   (see Restoring when servers sync). A server holds its writes after a
-  start until it has synced, which catches most such copies before they
+  start until it has synced, which catches most such replicas before they
   write anything.
   In 0.7.0 and earlier, a power cut or a crash of the machine could do the
-  same to a copy nobody touched: its last changes could be lost after
+  same to a replica nobody touched: its last changes could be lost after
   another server had them. From 0.7.1 a change is on the disk before the
   server says it is saved.
 - **A suspect accepted late.** If a suspect is left undecided for longer
@@ -768,14 +776,14 @@ Databases (`{db}` is the database's ID):
   servers later.
 - `GET /databases/{db}`: one database, with what you may do in it. Both
   give its `state`: `ok`, or `stale`, `backup`, `rewound` or `retired` for
-  a copy that takes no changes. Every route that would change such a
+  a replica that takes no changes. Every route that would change such a
   database answers `409 READ_ONLY`.
 - `GET` and `PUT /databases/{db}/acl` (the database's admins): its five
   lists, `admins`, `creators`, `writers`, `readers` and `noAccess`, replaced
   all together. The server refuses an ACL without `cromdb-server` in
   `admins`, or with it in `noAccess`. It also refuses `anonymous` in any
   list: the server has no anonymous sessions, so `anonymous` would admit
-  nobody here but everyone on a copy opened outside a server. Use `*` for
+  nobody here but everyone on a replica opened outside a server. Use `*` for
   everyone who logs in.
 - `GET /databases/{db}/summary`: how many replicas the database has, and
   how many documents in conflict you can read, counted up to 1000
@@ -789,20 +797,20 @@ Databases (`{db}` is the database's ID):
   another). `purgeAfterDays` is shared by every replica: when two admins
   change it before their replicas sync, the larger value wins, and saving it
   again sets it on every one.
-- `GET /databases/{db}/replicas`: every replica this server's copy knows
-  of, which one is this copy, how far this copy is known to hold each
+- `GET /databases/{db}/replicas`: every replica this server's replica knows
+  of, which one is this replica, how far this replica is known to hold each
   other one's changes (`knownThrough`), each one's `status` (`active` or
-  `retired`) and `introducedBy`, and whether this copy is stale.
+  `retired`) and `introducedBy`, and whether this replica is stale.
 - `POST /databases/{db}/replicas/{instanceId}/retire` (the database's
   admins): retires another replica for good, so its changes are refused
-  from then on. This server's own copy can't be retired here
+  from then on. This server's own replica can't be retired here
   (`409 RETIRE_REFUSED`).
-- `GET /databases/{db}/backups` (the database's admins): its copies in the
+- `GET /databases/{db}/backups` (the database's admins): its backups in the
   backup sets, the files restores replaced, and how many suspects wait.
   `POST /databases/{db}/recover`, `GET /databases/{db}/suspects`, and
   `POST .../suspects/{key}/accept`, `/accept-content` and `/discard` (see
   Recovering). `POST /databases/{db}/adopt` (server admins) makes a backup
-  put in place the live copy.
+  put in place the live replica.
 
 Documents, in a database you can see:
 

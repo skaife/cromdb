@@ -151,7 +151,7 @@ export function ServersPage() {
               <dt>This server, {self?.name}</dt>
               <dd className="mono">{view.fingerprint}</dd>
             </dl>
-            <p>It then holds a copy of the directory: everyone invited here can log in there, and its server admins are server admins everywhere.</p>
+            <p>It then holds a replica of the directory: everyone invited here can log in there, and its server admins are server admins everywhere.</p>
           </ConfirmDialog>
         );
       case "refuse":
@@ -190,7 +190,7 @@ export function ServersPage() {
           >
             <ul className="warning-list">
               <li>Its links are revoked on every server, as the removal reaches each.</li>
-              <li>Its copy of the directory is retired: anything it writes from now on is refused everywhere.</li>
+              <li>Its replica of the directory is retired: anything it writes from now on is refused everywhere.</li>
               <li>It can never join again. A machine set up anew joins as a new server.</li>
               <li>Whatever only it holds is lost, unless a backup of it survives.</li>
               {asking.server.directoryHome ? <li>It is the directory's home: you can make this server the home next.</li> : null}
@@ -251,10 +251,10 @@ export function ServersPage() {
             }
           >
             <p>
-              This server hasn't synced {heldText(view.writesHeld)} with another server since it started. If its copy went back (it was put back from a backup, or copied), the
+              This server hasn't synced {heldText(view.writesHeld)} with another server since it started. If its replica went back (it was put back from a backup, or copied), the
               other servers will refuse it, and changes made here now may be lost or have to be brought over by hand.
             </p>
-            <p>Take changes now only if you know this server's copies are as they were when it stopped. This is logged with your name.</p>
+            <p>Take changes now only if you know this server's replicas are as they were when it stopped. This is logged with your name.</p>
           </ConfirmDialog>
         );
       case "takeOver":
@@ -392,7 +392,7 @@ export function ServersPage() {
       {view.writesHeld.length > 0 ? (
         <div className="banner warning" role="status">
           <p>
-            Changes to {heldText(view.writesHeld)} wait until this server has synced with another server that holds them, since it started. Then a copy that went back is found
+            Changes to {heldText(view.writesHeld)} wait until this server has synced with another server that holds them, since it started. Then a replica that went back is found
             before anything is changed in it. Reading works.
           </p>
           <button type="button" className="button small-button" disabled={busy} onClick={() => setAsking({ kind: "takeWrites" })}>
@@ -542,7 +542,7 @@ export function ServersPage() {
         ) : null}
       </div>
       <p className="small">
-        A server lost for good, or a copy here that went back: see <Link to="/server/servers/lost">When a server is lost</Link>, with the databases at risk.
+        A server lost for good, or a replica here that went back: see <Link to="/server/servers/lost">When a server is lost</Link>, with the databases at risk.
       </p>
       <p className="muted small">
         To add a server, set it up with "cromdb-server setup --join" and this server's address (or CROMDB_JOIN in Docker): its request shows up here. Behind a reverse proxy, let it pass

@@ -1,5 +1,5 @@
 // One database: its name, the tabs (Documents, Access and Backups for its
-// admins, Replicas, Settings) and the tab's screen. A copy that takes no
+// admins, Replicas, Settings) and the tab's screen. A replica that takes no
 // changes gets a banner across every tab saying why, and the tabs disable
 // what would change it; so does one whose file is an old one put back.
 

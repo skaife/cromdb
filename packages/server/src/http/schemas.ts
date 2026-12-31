@@ -146,8 +146,8 @@ export const DatabaseHome: Schema = object({
 /**
  * An old file of the database that someone put back, found by the server at
  * a start. It goes on with that file: nothing is refused, but the other
- * servers that hold the database don't take its changes until it gets a new
- * copy.
+ * servers that hold the database don't take its changes until it is
+ * brought up to date.
  */
 export const OldFile: Schema = object({
   noticedAt: timestamp,
@@ -157,7 +157,7 @@ export const OldFile: Schema = object({
   fileChangeAt: { type: ["string", "null"], format: "date-time" },
   /** The server knew of changes up to then. What it had between the two isn't in the file. */
   lastKnownAt: timestamp,
-  /** When a new copy took its place; null while it is in use. */
+  /** When a new replica took its place; null while it is in use. */
   newCopyAt: { type: ["string", "null"], format: "date-time" },
   /** The name the old file is kept under since then, to recover from. */
   replaced: nullableString,
@@ -171,7 +171,7 @@ export const Database: Schema = object({
   createdBy: string,
   access: Access,
   /**
-   * This server's copy: "ok"; "stale" (takes no writes until it is resynced);
+   * This server's replica: "ok"; "stale" (takes no writes until it is resynced);
    * "backup" (a backup put in place, which takes no writes and doesn't sync);
    * "rewound" (a sync found it went back) or "retired" (its own replica is
    * retired): read-only for good.
@@ -179,11 +179,11 @@ export const Database: Schema = object({
   state: { enum: ["ok", "stale", "backup", "rewound", "retired"] },
   /** Its home; null before it is in the deployment's catalog. */
   home: { oneOf: [{ type: "null" }, DatabaseHome] },
-  /** The server can't tell whether its copy is the latest, so changes wait until it has synced it with another server that holds it (503 SYNC_PENDING). */
+  /** The server can't tell whether its replica is the latest, so changes wait until it has synced it with another server that holds it (503 SYNC_PENDING). */
   syncPending: boolean,
-  /** The other servers of the deployment that hold it: a bad copy here gets a new copy from one of them. */
+  /** The other servers of the deployment that hold it: a bad replica here gets a new replica from one of them. */
   otherHolders: { type: "array", items: object({ serverId: string, name: string }) },
-  /** A new copy this server asked for and waits for, from a server that runs the link to it; null when none. */
+  /** A new replica this server asked for and waits for, from a server that runs the link to it; null when none. */
   newCopy: { oneOf: [{ type: "null" }, object({ from: string, fromName: string, requestedAt: timestamp })] },
   /** An old file of it that was put back, until that is dealt with; for its admins and server admins, else null. */
   oldFile: { oneOf: [{ type: "null" }, OldFile] },
@@ -233,13 +233,13 @@ export const Replica: Schema = object(
     createdAt: timestamp,
     /** The replica this server holds. */
     thisCopy: boolean,
-    /** For the other replicas: how far into that replica's log this copy is known to hold everything. 0 if nothing yet. */
+    /** For the other replicas: how far into that replica's log this replica is known to hold everything. 0 if nothing yet. */
     knownThrough: { type: "integer", minimum: 0 },
     /** A retired replica's changes are refused from then on. */
     status: { enum: ["active", "retired"] },
     /** The replica that introduced it, when it was made from a ticket. */
     introducedBy: string,
-    /** The server of the deployment whose own copy it is: removed from that server, not retired. */
+    /** The server of the deployment whose own replica it is: removed from that server, not retired. */
     heldBy: object({ serverId: string, name: string }),
   },
   ["instanceId", "createdAt", "thisCopy", "status"],
@@ -248,11 +248,11 @@ export const Replica: Schema = object(
 export const ReplicaList: Schema = object(
   {
     replicas: { type: "array", items: Replica },
-    /** This copy can't show it holds everything another replica purged; it takes no writes until it is resynced. */
+    /** This replica can't show it holds everything another replica purged; it takes no writes until it is resynced. */
     stale: boolean,
-    /** The replica whose sync found this copy stale, while stale. */
+    /** The replica whose sync found this replica stale, while stale. */
     staleSource: string,
-    /** This copy's own purge horizon; 0 if it has never purged. */
+    /** This replica's own purge horizon; 0 if it has never purged. */
     purgedThrough: { type: "integer", minimum: 0 },
   },
   ["replicas", "stale", "purgedThrough"],
@@ -426,7 +426,7 @@ export const MaintenanceResult: Schema = object(
     entries: integer,
     compactedAt: timestamp,
     error: string,
-    /** Why it was left alone: a copy that takes no changes. */
+    /** Why it was left alone: a replica that takes no changes. */
     skipped: string,
   },
   ["databaseId", "what", "at", "ok"],
@@ -436,9 +436,9 @@ export const MaintenanceResult: Schema = object(
 export const Space: Schema = object({ totalBytes: integer, freeBytes: integer });
 
 // ---------------------------------------------------------------------------
-// A database's backups and the versions recovered from old copies
+// A database's backups and the versions recovered from old files
 
-/** A database's copies the server keeps: in backup sets, and the files restores replaced. */
+/** A database's backups the server keeps: in backup sets, and the files restores replaced. */
 export const DatabaseBackups: Schema = object({
   copies: {
     type: "array",
@@ -449,7 +449,7 @@ export const DatabaseBackups: Schema = object({
       bytes: integer,
       /** The instance ID of the replica it is a backup of. */
       instanceId: string,
-      /** A backup of the replica the server holds now: it has nothing this copy doesn't, so there is nothing to recover from it. */
+      /** A backup of the replica the server holds now: it has nothing this replica doesn't, so there is nothing to recover from it. */
       ofThisCopy: boolean,
     }),
   },
@@ -461,16 +461,16 @@ export const DatabaseBackups: Schema = object({
   sameClock: integer,
 });
 
-/** Where to recover from: a copy in a backup set, or a file a restore replaced. */
+/** Where to recover from: a backup in a backup set, or a file a restore replaced. */
 export const RecoverRequest: Schema = {
   oneOf: [object({ set: { type: "string", minLength: 1, maxLength: 200 } }), object({ replaced: { type: "string", minLength: 1, maxLength: 300 } })],
 };
 
 /** What a recover found. */
 export const Recovered: Schema = object({
-  /** New suspects: versions only the old copy had. */
+  /** New suspects: versions only the old file had. */
   suspects: integer,
-  /** Versions this copy already had, or had something after. */
+  /** Versions this replica already had, or had something after. */
   known: integer,
   /** Versions an earlier recover already compared, left as they were. */
   seen: integer,
@@ -481,18 +481,18 @@ export const Suspect: Schema = object(
     /** Opaque: pass it back as it is, in the path. */
     key: string,
     documentId: string,
-    /** "absent": not in this copy, so accepting may bring back a document someone deleted; "concurrent": a version this copy never superseded; "deleted": the old copy deleted the document, which is live here. */
+    /** "absent": not in this replica, so accepting may bring back a document someone deleted; "concurrent": a version this replica never superseded; "deleted": the old file deleted the document, which is live here. */
     reason: { enum: ["absent", "concurrent", "deleted"] },
-    /** The instance ID of the copy it was recovered from, or that a sync brought it from. */
+    /** The instance ID of the replica it was recovered from, or that a sync brought it from. */
     from: string,
-    /** The server whose copy that is, if one of the deployment has it now. */
+    /** The server whose replica that is, if one of the deployment has it now. */
     fromName: string,
     recoveredAt: timestamp,
-    /** The old copy's version. For a deletion, deleted is true and content is empty. */
+    /** The old file's version. For a deletion, deleted is true and content is empty. */
     document: Document,
-    /** Everything this copy holds of the document now, as one version, or null if it holds nothing: send it as ifVersion when accepting. */
+    /** Everything this replica holds of the document now, as one version, or null if it holds nothing: send it as ifVersion when accepting. */
     current: nullableString,
-    /** The document as this copy holds it now, when you can read it. */
+    /** The document as this replica holds it now, when you can read it. */
     currentDocument: Document,
     /**
      * A sync brought it: two servers hold different versions of the document
@@ -504,14 +504,14 @@ export const Suspect: Schema = object(
   ["key", "documentId", "reason", "from", "recoveredAt", "document", "current", "sameClock"],
 );
 
-/** Access lists other than the ones in force that this copy knows of. */
+/** Access lists other than the ones in force that this replica knows of. */
 export const AccessDifference: Schema = object(
   {
-    /** "joined": an old file put back here had them when its copy joined the others again; the others' lists are in force. "synced": another server has them as its lists, and no sync can tell which are later; saving the lists settles it. */
+    /** "joined": an old file put back here had them when its replica joined the others again; the others' lists are in force. "synced": another server has them as its lists, and no sync can tell which are later; saving the lists settles it. */
     why: { enum: ["joined", "synced"] },
-    /** The instance ID of the copy that has or had them. */
+    /** The instance ID of the replica that has or had them. */
     from: string,
-    /** The server whose copy that is, if one of the deployment has it now. */
+    /** The server whose replica that is, if one of the deployment has it now. */
     fromName: string,
     at: timestamp,
     lists: AclLists,
@@ -526,7 +526,7 @@ export const SuspectAccept: Schema = object({ ifVersion: string }, []);
 
 export const SuspectAcceptContent: Schema = object({ ifVersion: string, content: Content, fieldTypes: FieldTypes, readers: names, writers: names }, ["content"]);
 
-/** What making a backup copy the live copy did. */
+/** What making a backup the live replica did. */
 export const Adopted: Schema = object({ instanceId: string, retired: string });
 
 /** A finished backup set in the backups folder. */
@@ -577,7 +577,7 @@ export const BackupSetDetail: Schema = object({
   /**
    * Every database in the set, with whether the server has it now, and the
    * other servers that hold it: one they hold isn't put back in place, it
-   * gets a new copy from one of them, then is recovered from the set.
+   * gets a new replica from one of them, then is recovered from the set.
    */
   contents: {
     type: "array",
@@ -591,7 +591,7 @@ export const DatabaseRestoreRequest: Schema = object({ databaseId: { type: "stri
 export const DatabaseRestored: Schema = object({
   databaseId: string,
   name: string,
-  /** The restored copy's new instance ID. */
+  /** The restored replica's new instance ID. */
   instanceId: string,
   /** The instance ID retired in it: the replica it was a backup of. */
   retired: string,
@@ -605,7 +605,7 @@ export const DatabaseRestored: Schema = object({
  * A database the newest set skipped that the server still has: the sets
  * that hold its newest backupKeep backups are kept past backupKeep's count
  * until a newer set includes it again. cause is as it is now: "read-only"
- * (its copy is retired, rewound or a backup put in place; state says
+ * (its replica is retired, rewound or a backup put in place; state says
  * which), "unavailable" (the server couldn't open it; reason says why) or
  * "other" (its backup failed, or it was fixed since; reason is the set's).
  */
@@ -652,7 +652,7 @@ export const ServerStatus: Schema = object({
     unavailable: { type: "array", items: object({ databaseId: string, name: string, reason: string, since: timestamp }) },
     /** Those with an old file that was put back, until that is dealt with. */
     oldFiles: { type: "array", items: object({ databaseId: string, name: string, oldFile: OldFile, shared: boolean }) },
-    /** Those another server found to have gone back: they take no changes until they get a new copy. */
+    /** Those another server found to have gone back: they take no changes until they get a new replica. */
     rewound: { type: "array", items: object({ databaseId: string, name: string }) },
     /** Another server found that this server's directory went back, as when its whole data directory was put back: nothing syncs until it is set up anew. */
     directoryWentBack: boolean,
@@ -855,7 +855,7 @@ export const ServerEntry: Schema = object({
   links: { type: "array", items: ServerLink },
   /**
    * Of the databases this server and that one both hold, the one with the
-   * fewest days left before this server's copy may go stale: its
+   * fewest days left before this server's replica may go stale: its
    * purgeAfterDays less the days since this server last took another
    * server's changes of it. null when they share none.
    */
@@ -947,16 +947,16 @@ export const CatalogList: Schema = object({ databases: { type: "array", items: C
 export const AddDatabase: Schema = object({ serverId: shortText });
 /** "delivered": sent to it now; "collect": kept here until its next round with this server. */
 export const DatabaseAdded: Schema = object({ delivery: { enum: ["delivered", "collect"] } });
-/** replaces: for the receiver's copy with this instance ID, which it asked the caller for. hello: the caller's, taken with the ticket, sent only to a server that asked for it. */
+/** replaces: for the receiver's replica with this instance ID, which it asked the caller for. hello: the caller's, taken with the ticket, sent only to a server that asked for it. */
 export const TicketDelivery: Schema = object({ databaseId: shortText, ticket: EngineJson, replaces: shortText, hello: EngineJson }, ["databaseId", "ticket"]);
-/** replaces: the caller's copy, to join again or be replaced; this server retires that identity first. anyway: even if this server's own copy is from an old file. */
+/** replaces: the caller's replica, to join again or be replaced; this server retires that identity first. anyway: even if this server's own replica is from an old file. */
 export const TicketRequest: Schema = object({ databaseId: shortText, replaces: shortText, anyway: boolean }, ["databaseId"]);
 /** hello: this server's for that database, taken with the ticket. Servers up to 0.7.1 send none. */
 export const TicketAnswer: Schema = object({ ticket: EngineJson, hello: EngineJson }, ["ticket"]);
 export const TicketReceived: Schema = object({ databaseId: string });
 export const TicketList: Schema = object({
   tickets: { type: "array", items: object({ databaseId: string, ticket: EngineJson }) },
-  /** The tickets this server asks of the caller (which runs the link), each for this server's copy replaces; hello: with the caller's hello. */
+  /** The tickets this server asks of the caller (which runs the link), each for this server's replica replaces; hello: with the caller's hello. */
   wanted: { type: "array", items: object({ databaseId: string, replaces: string, hello: boolean }) },
 });
 
@@ -965,9 +965,9 @@ export const NewCopyMade: Schema = object({
   from: string,
   fromName: string,
   delivery: { enum: ["now", "waiting"] },
-  /** This server's copy joined the others with all it holds, and nothing is left to do. false while waiting, or when an empty copy took its place. */
+  /** This server's replica joined the others with all it holds, and nothing is left to do. false while waiting, or when an empty replica took its place. */
   joined: boolean,
-  /** Where the old file is kept (30 days), to recover from, when an empty copy took its place; else null. */
+  /** Where the old file is kept (30 days), to recover from, when an empty replica took its place; else null. */
   replaced: nullableString,
 });
 export const HomeMove: Schema = object({ serverId: shortText });

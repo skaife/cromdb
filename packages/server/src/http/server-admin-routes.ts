@@ -320,7 +320,7 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
     path: "/api/v0/server/backups/{name}/restore",
     operationId: "restoreDatabase",
     summary:
-      "Puts one database back from a backup set, on the running server. The live file is kept aside for 30 days, and the set's copy takes its place with a new instance ID; anything written since the backup stays only in the file kept aside. A database the server no longer has is added back under its name in the set.",
+      "Puts one database back from a backup set, on the running server. The live file is kept aside for 30 days, and the set's backup takes its place with a new instance ID; anything written since the backup stays only in the file kept aside. A database the server no longer has is added back under its name in the set.",
     tag: "administration",
     auth: "serverAdmin",
     pathParams: { name: "The set's name" },
@@ -329,7 +329,7 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
       200: json("Restored.", DatabaseRestored),
       404: json("NOT_FOUND: no such set, or the set doesn't hold that database.", ErrorBody),
       409: json(
-        "RESTORE_REFUSED: the set's copy can't be used (changed or damaged since the backup, say), or other servers hold the database (details.holders: get a new copy from one, then recover from this backup); the database is as it was.",
+        "RESTORE_REFUSED: the set's backup can't be used (changed or damaged since the backup, say), or other servers hold the database (details.holders: get a new replica from one, then recover from this backup); the database is as it was.",
         ErrorBody,
       ),
     },
@@ -343,7 +343,7 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
       if (holders.length > 0) {
         throw new ApiError(
           "RESTORE_REFUSED",
-          `Other servers hold this database (${holders.map((server) => server.name).join(", ")}): put back in place, this copy would be one that went back. Get a new copy from one of them, then recover from this backup.`,
+          `Other servers hold this database (${holders.map((server) => server.name).join(", ")}): put back in place, this backup would be a replica that went back. Get a new replica from one of them, then recover from this backup.`,
           { holders },
         );
       }

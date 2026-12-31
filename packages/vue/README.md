@@ -170,7 +170,7 @@ interface Database {
   access: { visible: boolean; read: boolean; write: boolean; create: boolean; admin: boolean };
   state: "ok" | "stale" | "backup" | "rewound" | "retired"; // anything but ok takes no changes
   // Also home, syncPending, otherHolders and newCopy, about this server's
-  // copy and the deployment's other servers, which the admin UI shows.
+  // replica and the deployment's other servers, which the admin UI shows.
 }
 ```
 
@@ -469,7 +469,7 @@ and `warnOnUnload` options.
 const { conflict, chooseVersion, resolveWith, resolveByDeleting, error } = useConflict("orders", id);
 ```
 
-The versions of a document in conflict (copies changed on two servers
+The versions of a document in conflict (changed on two servers
 before they synced). Resolve by keeping one version (`chooseVersion(id)`),
 with new content (`resolveWith({ content, readers?, writers? })`), or by
 deleting the document (`resolveByDeleting()`). Each returns true when

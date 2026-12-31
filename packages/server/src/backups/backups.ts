@@ -124,7 +124,7 @@ export interface BackupsOptions {
 
 /**
  * A database the newest set skipped that the server still has, and why, as
- * it is now: its copy is read-only (retired, rewound, or a backup put in
+ * it is now: its replica is read-only (retired, rewound, or a backup put in
  * place), the server couldn't open it, or something else (its backup
  * failed, or it was fixed since and no newer set includes it yet).
  */
@@ -132,7 +132,7 @@ export interface SkippedDatabase {
   readonly databaseId: string;
   readonly name: string;
   readonly cause: "read-only" | "unavailable" | "other";
-  /** For a read-only copy, its state; otherwise null. */
+  /** For a read-only replica, its state; otherwise null. */
   readonly state: ReadOnlyState | null;
   /** Why: for an unavailable database, why it couldn't be opened; otherwise what the newest set says. */
   readonly reason: string;

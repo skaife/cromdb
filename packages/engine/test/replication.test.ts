@@ -193,7 +193,7 @@ describe("createReplica", () => {
     tick();
     await gone.delete();
 
-    // The copy, before the new replica is first opened.
+    // The replica, before the new replica is first opened.
     const target = newAdapter();
     tick();
     await a.db.createReplica(target);

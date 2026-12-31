@@ -1,7 +1,7 @@
 [
   {
     "scene": "Scene 1: It just works",
-    "text": "Three replicas of one database: separate processes, ports and files. Each is a full copy, and any of them can sync with any other."
+    "text": "Three replicas of one database: separate processes, ports and files. Each holds all of it, and any of them can sync with any other."
   },
   { "scene": "Scene 1: It just works", "text": "Alice creates a note on A." },
   { "scene": "Scene 1: It just works", "text": "B syncs with A. The note arrives on B." },

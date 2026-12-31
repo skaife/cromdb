@@ -22,7 +22,7 @@ export type Command =
   // restoring one, after which the replica syncs with every other; a backup;
   // replacing a replica with a new one made from a ticket by x, which
   // recovers from the old one; retiring a replica's current ID; deciding a
-  // suspect; recovering again from the same old copy; trying to use a backup.
+  // suspect; recovering again from the same old file; trying to use a backup.
   | { readonly op: "fileCopy"; readonly r: number }
   | { readonly op: "restore"; readonly r: number; readonly pick: number }
   | { readonly op: "backup"; readonly r: number }
@@ -75,7 +75,7 @@ export interface RecoverySystem extends System {
   retire(by: number, r: number, now: number): Promise<Outcome>;
   /** Decides pending suspect number pick at r, sorted by key. */
   decide(r: number, pick: number, accept: boolean, now: number): Promise<{ outcome: Outcome; id?: string; key?: string }>;
-  /** Recovers again from r's last old copy: how many suspects were new. */
+  /** Recovers again from r's last old file: how many suspects were new. */
   recoverAgain(r: number, now: number): Promise<number | "skipped">;
   /** Tries a write on a backup and a pull from it and to it: "refused" when all three are refused. */
   useBackup(pick: number, now: number): Promise<Outcome>;
@@ -147,7 +147,7 @@ export function recoveryProgramArbitrary(options: ProgramOptions): fc.Arbitrary<
 /**
  * The fast-check settings for a property that runs recovery programs.
  *
- * Recovery programs can draw cases the engine doesn't handle yet (a copy
+ * Recovery programs can draw cases the engine doesn't handle yet (a replica
  * that went back, a suspect accepted after its document was purged, and a
  * rewind found where the model sees none); fixing them is planned for a
  * later engine release. Until then, the normal test run (and so CI) runs
@@ -560,7 +560,7 @@ export function onlyOn(old: readonly DocumentEnvelope[], fresh: readonly Documen
   return keys.sort();
 }
 
-/** An old copy's rows, with the versions still waiting there for a decision that no row says already. */
+/** An old file's rows, with the versions still waiting there for a decision that no row says already. */
 export function withWaiting(rows: readonly DocumentEnvelope[], waiting: readonly DocumentEnvelope[]): DocumentEnvelope[] {
   const extra = waiting.filter(
     (version) => !rows.some((row) => row.kind === "document" && (row.conflictOf ?? row.id) === version.id && compare(row.vectorClock, version.vectorClock) === "equal" && says(row) === says(version)),

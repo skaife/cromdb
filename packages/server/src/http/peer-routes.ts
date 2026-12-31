@@ -217,9 +217,9 @@ export const PEER_ROUTES: readonly Route[] = [
     auth: "peer",
     body: TicketDelivery,
     responses: {
-      200: json("Made: this server holds the database now (with replaces: its copy joined the others, or a new one is in place).", TicketReceived),
+      200: json("Made: this server holds the database now (with replaces: its replica joined the others, or a new one is in place).", TicketReceived),
       404: json("NOT_FOUND: the database isn't in this server's catalog yet.", ErrorBody),
-      409: json("ALREADY_HELD: this server holds it already. NOT_ALLOWED: with replaces, a new copy this server didn't ask the caller for.", ErrorBody),
+      409: json("ALREADY_HELD: this server holds it already. NOT_ALLOWED: with replaces, a new replica this server didn't ask the caller for.", ErrorBody),
     },
     handler: (context) =>
       peerErrors(async () => {
@@ -232,7 +232,7 @@ export const PEER_ROUTES: readonly Route[] = [
     method: "get",
     path: "/api/v0/peer/tickets",
     operationId: "peerTickets",
-    summary: "The tickets this server keeps for the caller, for databases added to it here, handed over once; and the new copies this server asks of the caller.",
+    summary: "The tickets this server keeps for the caller, for databases added to it here, handed over once; and the new replicas this server asks of the caller.",
     tag: "server",
     auth: "peer",
     responses: { 200: json("The tickets.", TicketList) },
@@ -243,14 +243,14 @@ export const PEER_ROUTES: readonly Route[] = [
     method: "post",
     path: "/api/v0/peer/tickets/request",
     operationId: "peerRequestTicket",
-    summary: "The caller asks for a ticket for a database this server holds, to add it to itself; or, with replaces, for its own copy to join the others again or be replaced: this server retires the identity it had first. This server's hello comes along, so the caller can tell whether its copy is too old to join.",
+    summary: "The caller asks for a ticket for a database this server holds, to add it to itself; or, with replaces, for its own replica to join the others again or be replaced: this server retires the identity it had first. This server's hello comes along, so the caller can tell whether its replica is too old to join.",
     tag: "server",
     auth: "peer",
     body: TicketRequest,
     responses: {
       200: json("The ticket: single use.", TicketAnswer),
       404: json("NOT_FOUND: this server doesn't hold it, or doesn't know the caller yet.", ErrorBody),
-      409: json("ALREADY_HELD: the caller holds it already (without replaces). NOT_ALLOWED: replaces isn't the caller's copy, this server's own copy can't give one, or it is from an old file (details.oldFile: true) while a third server holds the database.", ErrorBody),
+      409: json("ALREADY_HELD: the caller holds it already (without replaces). NOT_ALLOWED: replaces isn't the caller's replica, this server's own replica can't give one, or it is from an old file (details.oldFile: true) while a third server holds the database.", ErrorBody),
     },
     handler: (context) =>
       peerErrors(async () => {

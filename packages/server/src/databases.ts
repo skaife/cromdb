@@ -30,7 +30,7 @@ export type OpenDatabase = Extract<DatabaseState, { status: "open" }>;
 export const REPLACED_KEEP_DAYS = 30;
 const REPLACED_NAME = /^(.+\.cromdb)\.(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)$/;
 
-/** What the engine refuses a join with, having written nothing: then an empty copy takes the file's place. */
+/** What the engine refuses a join with, having written nothing: then an empty replica takes the file's place. */
 const CANT_JOIN: ReadonlySet<string> = new Set(["STALE_REPLICA", "REWIND_DETECTED", "NOT_SUPPORTED", "SYNC_MISMATCH", "ACCESS_DENIED"]);
 
 /** A ticket for a database this server holds, from another server that holds it. */
@@ -43,7 +43,7 @@ export interface TakeTicket {
   readonly from: string;
   readonly by: string;
   readonly now: Date;
-  /** Don't join with what the file holds: an empty copy, the file kept for Recover. */
+  /** Don't join with what the file holds: an empty replica, the file kept for Recover. */
   readonly empty?: boolean;
 }
 
@@ -58,7 +58,7 @@ export interface DatabaseRestore {
   readonly state: OpenDatabase;
   /** Where the file it replaced was kept, relative to the data directory, if there was one. */
   readonly replaced: string | undefined;
-  /** The restored copy's new instance ID. */
+  /** The restored replica's new instance ID. */
   readonly instanceId: string;
   /** The instance ID retired in it: the replica it was a backup of. */
   readonly retired: string;
@@ -388,9 +388,9 @@ export class Databases {
 
   /**
    * Puts one database back from a backup set, on the running server: the
-   * set's copy of it is checked against the manifest, the live file is
+   * set's backup of it is checked against the manifest, the live file is
    * closed and kept aside in databases/replaced (for REPLACED_KEEP_DAYS),
-   * and the copy is adopted in its place, with a new instance ID, and
+   * and the backup is adopted in its place, with a new instance ID, and
    * opened. A database the registry no longer names is registered again,
    * under its name in the set. If anything fails, the live file is put
    * back as it was. Waits while a backup or a create runs.
@@ -473,7 +473,7 @@ export class Databases {
 
   /**
    * Whether a request on the database, given the handle it used, met a
-   * restore: one holds the database now, or put a new copy in place since
+   * restore: one holds the database now, or put a new replica in place since
    * the request found it.
    */
   restoring(databaseId: string, handle?: string): boolean {
@@ -532,9 +532,9 @@ export class Databases {
 
   /**
    * Makes a database whose file is a backup (someone put one in place by
-   * hand) the live copy: it is adopted, with a new instance ID and the one
+   * hand) the live replica: it is adopted, with a new instance ID and the one
    * it was a backup of retired, and opened again. Only safe when no other
-   * copy of that replica is in use. Waits while a backup or a restore runs.
+   * replica of the database is in use. Waits while a backup or a restore runs.
    */
   adoptInPlace(databaseId: string, by: string): Promise<{ state: OpenDatabase; instanceId: string; retired: string }> {
     return this.#inTurn(async () => {
@@ -557,7 +557,7 @@ export class Databases {
         const state: OpenDatabase = { record: before.record, status: "open", handle: adopted.handle };
         this.#byId.set(databaseId, state);
         await this.#settle(databaseId, adopted.handle);
-        this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) made the live copy by ${by}: its file was a backup of ${adopted.retired}, now retired; instance ${adopted.instanceId}`);
+        this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) made the live replica by ${by}: its file was a backup of ${adopted.retired}, now retired; instance ${adopted.instanceId}`);
         return { state, instanceId: adopted.instanceId, retired: adopted.retired };
       } finally {
         this.#restoring.delete(databaseId);
@@ -602,15 +602,15 @@ export class Databases {
   }
 
   /**
-   * This server's copy of a database joins the others with a ticket another
+   * This server's replica of a database joins the others with a ticket another
    * server gave: it takes the ticket's identity and keeps what it holds, so
    * its own changes go out with the next syncs as the others' come in. The
    * same file stays in place, and it happened or it didn't: the engine does
    * it in one step.
    *
-   * A copy that can't join (it lacks what the others purged; it was written
+   * A replica that can't join (it lacks what the others purged; it was written
    * to after it went back, before that was noticed; it is a backup) is
-   * replaced: an empty copy from the same ticket takes its place, and the old
+   * replaced: an empty replica from the same ticket takes its place, and the old
    * file is kept in databases/replaced for REPLACED_KEEP_DAYS, where Recover
    * finds it. If making that fails, the old file is put back and opened
    * again. empty asks for this at once.
@@ -658,14 +658,14 @@ export class Databases {
       else await this.#serverDb.deleteRecord("oldFile", databaseId);
     }
     await this.#settle(databaseId, opened.handle);
-    this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) joined the other servers' copies with a ticket from ${from}, by ${by}: it keeps what it holds, as instance ${opened.instanceId}`);
+    this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) joined the other servers' replicas with a ticket from ${from}, by ${by}: it keeps what it holds, as instance ${opened.instanceId}`);
     return { state, replaced: null };
   }
 
   /**
    * A sync brought in what another server holds. A file that joined without
    * its giver's hello wasn't too old, then, and there is nothing left to do
-   * about it; an empty copy that took its place now knows the identity the
+   * about it; an empty replica that took its place now knows the identity the
    * file had before it went back, and retires it.
    */
   async syncedIn(databaseId: string): Promise<void> {
@@ -676,7 +676,7 @@ export class Databases {
     else if (notice.newCopyAt !== null) await this.#retireWas(state.handle, notice.was);
   }
 
-  /** An empty copy from the ticket in place of the file here, which is kept aside: why it didn't join is logged. */
+  /** An empty replica from the ticket in place of the file here, which is kept aside: why it didn't join is logged. */
   async #replaceFromTicket(options: TakeTicket, why: string): Promise<{ state: OpenDatabase; replaced: string }> {
     const { databaseId } = options;
     const before = this.#byId.get(databaseId);
@@ -704,7 +704,7 @@ export class Databases {
       }
       await this.#settle(databaseId, opened.handle);
       const replaced = `databases/replaced/${basename(kept)}`;
-      this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) has a new copy from ${options.from}, by ${options.by}; the old file is kept as ${replaced}. It couldn't join the others: ${why}`);
+      this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) has a new replica from ${options.from}, by ${options.by}; the old file is kept as ${replaced}. It couldn't join the others: ${why}`);
       return { state, replaced };
     } catch (error) {
       if (opened !== undefined) await this.#driver.call("database.close", { handle: opened.handle }).catch(() => undefined);

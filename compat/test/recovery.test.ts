@@ -141,13 +141,13 @@ describe("0.7.0 and the current build", () => {
 
   it("an accepted suspect syncs to 0.7.0 as an ordinary write", async () => {
     const { a, b } = await mixed();
-    // a's file is copied; a then writes d, which only that copy's later
+    // a's file is copied; a then writes d, which only that replica's later
     // state... here: d exists only on a copy of a's storage that a new replica
     // recovers from.
     const oldAdapter = current.SqliteAdapter.open(":memory:");
     const oldDb = await alice.openDatabase(oldAdapter, { replicaOf: json(await a.registerReplica()) });
     await pull(oldDb, a);
-    const only = await oldDb.create({ only: "on the old copy" });
+    const only = await oldDb.create({ only: "on the old file" });
     const n = await alice.openDatabase(current.SqliteAdapter.open(":memory:"), { replicaOf: json(await a.registerReplica()) });
     await pull(n, a);
     assert.equal((await n.recover(oldAdapter)).suspects, 1);
@@ -158,7 +158,7 @@ describe("0.7.0 and the current build", () => {
     await pull(a, n);
     await pull(b, a);
     const onB = await b.get<{ only: string }>(only.id);
-    assert.equal(onB?.content.only, "on the old copy");
+    assert.equal(onB?.content.only, "on the old file");
   });
 
   it("0.7.0 opens a file that holds suspects, and syncs it", async () => {

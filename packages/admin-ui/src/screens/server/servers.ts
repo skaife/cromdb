@@ -87,7 +87,7 @@ export function retryText(server: ServerEntry, now: Date = new Date()): string |
 }
 
 /**
- * The fewest days left before this server's copy of a database it shares
+ * The fewest days left before this server's replica of a database it shares
  * with that server may go stale, for the Last sync column; urgent under 7.
  */
 export function daysLeftText(server: ServerEntry): { readonly text: string; readonly urgent: boolean; readonly detail: string } | undefined {
@@ -97,7 +97,7 @@ export function daysLeftText(server: ServerEntry): { readonly text: string; read
   return {
     text,
     urgent: left.days < 7,
-    detail: `"${left.name}": the days before this server's copy may go stale unless it takes another server's changes of it again.`,
+    detail: `"${left.name}": the days before this server's replica may go stale unless it takes another server's changes of it again.`,
   };
 }
 

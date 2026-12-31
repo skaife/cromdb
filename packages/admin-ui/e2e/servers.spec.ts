@@ -70,7 +70,7 @@ test("a second server joins once a server admin approves it, comparing fingerpri
   await second.context().close();
 });
 
-test("a database of the first server is added to the second, whose copy follows its home", async ({ page, browser }, info) => {
+test("a database of the first server is added to the second, whose replica follows its home", async ({ page, browser }, info) => {
   // A database of its own, so the other tests' counts of the first server's databases stay as they are.
   const NAME = "Shared notes";
   await logIn(page, "ada");
@@ -110,11 +110,11 @@ test("a database of the first server is added to the second, whose copy follows 
   await expect(second.getByRole("heading", { name: "Servers", level: 3 })).toBeVisible();
   // Each replica named after the server that holds it.
   await expect(second.getByRole("table", { name: "The replicas" }).getByRole("row").filter({ hasText: "on dev-server" })).toHaveCount(1);
-  // The home keeps its copy: no Remove for it, and no raw Retire for a copy another server holds.
+  // The home keeps its replica: no Remove for it, and no raw Retire for a replica another server holds.
   await expect(second.getByText("The home: to remove it from dev-server, move the home to another server first.")).toBeVisible();
   await expect(second.getByRole("button", { name: "Remove from dev-server…" })).toHaveCount(0);
   const homeCopy = second.getByRole("table", { name: "The replicas" }).getByRole("row").filter({ hasText: "on dev-server" });
-  await expect(homeCopy).toContainText("dev-server's copy, the home's");
+  await expect(homeCopy).toContainText("dev-server's replica, the home's");
   await expect(homeCopy.getByRole("button")).toHaveCount(0);
   await checkScreen(second, info, "replicas-second", watched);
   await second.getByRole("link", { name: "Access" }).click();

@@ -41,7 +41,7 @@ test("the list counts each database's replicas and the conflicts you can read", 
   const watched = await watch(page);
   await logIn(page, "ada");
   const row = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Sales tickets", exact: true }) });
-  // Cells: name, where, access, replicas, conflicts. One copy made for its
+  // Cells: name, where, access, replicas, conflicts. One replica made for its
   // sample conflict; the chairs conflict is never resolved by the tests.
   await expect(row.getByRole("cell").nth(1)).toHaveText("Here (home)");
   await expect(row.getByRole("cell").nth(3)).toHaveText("2");
@@ -92,14 +92,14 @@ test("Access is changed and saved, and you can't take away your own admin", asyn
   await expect(page.getByRole("checkbox", { name: "Writer: Bob Baker" })).toBeChecked();
 });
 
-test("Replicas lists every copy this server's copy knows of", async ({ page }, info) => {
+test("Replicas lists every replica this server's replica knows of", async ({ page }, info) => {
   const watched = await watch(page);
   await logIn(page, "ada");
   await openDatabase(page, "Sales tickets");
   await openTab(page, "Replicas");
   const table = page.getByRole("table", { name: "The replicas" });
   await expect(table.getByRole("row")).toHaveCount(3);
-  await expect(table.getByRole("rowheader").first()).toContainText("(this copy)");
+  await expect(table.getByRole("rowheader").first()).toContainText("(this replica)");
   await expect(table.getByRole("row").nth(1).getByRole("cell").first()).toHaveText("Active");
   await expect(table.getByRole("row").nth(2).getByRole("cell").nth(1)).toHaveText("Yes");
   await checkScreen(page, info, "replicas", watched);

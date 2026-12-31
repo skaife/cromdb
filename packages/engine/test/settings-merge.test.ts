@@ -159,7 +159,7 @@ describe("concurrent settings", () => {
     const backup = new TestAdapter();
     await b.backup(backup);
     await reopenWritesNothing(backup);
-    // A copy restored from an old file, caught at its first pull.
+    // A replica restored from an old file, caught at its first pull.
     const old = aAdapter.rawCopy();
     await a.create({ n: 1 });
     await b.pullFrom(a);
@@ -185,7 +185,7 @@ describe("concurrent settings", () => {
 });
 
 describe("rows with equal clocks that differ", () => {
-  it("don't fool rewind detection: a copy restored from before them is caught once the replica has written since", async () => {
+  it("don't fool rewind detection: a replica restored from before them is caught once the replica has written since", async () => {
     // d's row said 20 (it takes the others' merged row, a write of its own),
     // or 50 (its row wins, so it writes nothing for the settings, but then
     // saves a document).
@@ -201,7 +201,7 @@ describe("rows with equal clocks that differ", () => {
         await (setup.dbs[3] as Database).create({ n: 1 });
         await settle(setup);
       }
-      // Opening the old copy sends its row again too, the same entry d made
+      // Opening the old file sends its row again too, the same entry d made
       // first; what d wrote after that it doesn't have.
       const restored = await admin.openDatabase(oldD);
       await expectCode(restored.pullFrom(setup.dbs[0] as Database), "REWIND_DETECTED");

@@ -129,7 +129,7 @@ export class TestAdapter implements StorageAdapter {
 /**
  * A copy of an empty level-1 database made by cromdb 0.3.0, with "alice" as
  * its only admin and creator, for tests of databases that identify people by
- * name. Every copy of one seed has the same database and instance IDs; "alice"
+ * name. Every replica of one seed has the same database and instance IDs; "alice"
  * and "other" are separate databases.
  */
 export function seedAdapter(seed: "alice" | "other" = "alice"): TestAdapter {
@@ -139,7 +139,7 @@ export function seedAdapter(seed: "alice" | "other" = "alice"): TestAdapter {
 /**
  * A copy of an empty level-2 database made by cromdb 0.5.0, with "alice" (an
  * ID) as its only admin and creator, for tests of level-2 databases, which
- * this engine opens and syncs but no longer creates. Every copy of one seed
+ * this engine opens and syncs but no longer creates. Every replica of one seed
  * has the same database and instance IDs; "alice" and "other" are separate
  * databases.
  */

@@ -1130,7 +1130,7 @@ td.row-actions {
   margin: 0;
 }
 
-/* A database's Backups tab: its copies, and the suspects recovering found */
+/* A database's Backups tab: its replicas, and the suspects recovering found */
 
 .row-actions {
   display: inline-flex;

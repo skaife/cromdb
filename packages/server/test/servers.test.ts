@@ -953,7 +953,7 @@ describe("databases across servers", () => {
     }, "a seeing b no longer holds it");
   });
 
-  it("are never removed from their home, and another server's copy is removed from it, not retired", async () => {
+  it("are never removed from their home, and another server's replica is removed from it, not retired", async () => {
     const { a, b, adminA, adminB } = await pair();
     const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
     const id = await newDatabase(adminA, "Ledger");
@@ -965,14 +965,14 @@ describe("databases across servers", () => {
     expect(fromHome.body.error).toMatchObject({ code: "NOT_ALLOWED", details: { home: ids.a } });
     expect(fromHome.body.error.message).toBe("Alpha is this database's home: move the home to another server that holds it first");
     expect((await catalogOf(adminA, id)).holders).toHaveLength(2);
-    // Retiring b's copy outright on a: refused, pointing to the removal.
+    // Retiring b's replica outright on a: refused, pointing to the removal.
     const instanceB = (await catalogOf(adminA, id)).holders.find((holder: { serverId: string }) => holder.serverId === ids.b).instanceId;
     const listed = await adminA.api("GET", `/api/v0/databases/${id}/replicas`);
     expect(listed.body.replicas.find((replica: { instanceId: string }) => replica.instanceId === instanceB).heldBy).toEqual({ serverId: ids.b, name: "Beta" });
     const retire = await adminA.api("POST", `/api/v0/databases/${id}/replicas/${instanceB}/retire`);
     expect(retire.status).toBe(409);
     expect(retire.body.error).toMatchObject({ code: "RETIRE_REFUSED", details: { serverId: ids.b, serverName: "Beta" } });
-    // A copy that belongs to no server of the deployment is still retired outright.
+    // A replica that belongs to no server of the deployment is still retired outright.
     const opened = a.server.databases.get(id);
     if (opened?.status !== "open") throw new Error("Ledger isn't open on a");
     const handle = opened.handle;
@@ -980,7 +980,7 @@ describe("databases across servers", () => {
     const outside = (await adminA.api("GET", `/api/v0/databases/${id}/replicas`)).body.replicas.find((replica: { name?: string }) => replica.name === "laptop");
     expect(outside.heldBy).toBeUndefined();
     expect((await adminA.api("POST", `/api/v0/databases/${id}/replicas/${outside.instanceId}/retire`)).status).toBe(204);
-    // Once the home moves to b, a's copy can be removed from b.
+    // Once the home moves to b, a's replica can be removed from b.
     expect((await adminA.api("POST", `/api/v0/server/databases/${id}/home/move`, { serverId: ids.b })).status).toBe(200);
     await syncNow(adminB, ids.a);
     expect((await adminB.api("POST", `/api/v0/server/databases/${id}/remove`, { serverId: ids.a })).status).toBe(200);
@@ -1005,7 +1005,7 @@ describe("databases across servers", () => {
     expect((await adminA.api("POST", `/api/v0/server/databases/${id}/home/take-over`)).body.error.code).toBe("HOME_NOT_REMOVED");
     const removal = await adminA.api("POST", `/api/v0/server/servers/${ids.b}/remove`);
     expect(removal.body.databases).toEqual([{ databaseId: id, name: "Shared", heldHere: true, holders: expect.arrayContaining([ids.a, ids.c]) }]);
-    // Its copy of the database is retired here.
+    // Its replica of the database is retired here.
     const bInstance = a.server.deployment.server(ids.b)?.holds[id];
     const replicas = (await adminA.api("GET", `/api/v0/databases/${id}/replicas`)).body.replicas as { instanceId: string; status: string }[];
     expect(replicas.find((replica) => replica.instanceId === bInstance)?.status).toBe("retired");
@@ -1080,7 +1080,7 @@ describe("databases across servers", () => {
     await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
     await syncNow(adminB, a.server.peers.serverId);
     expect((await post("/api/v0/peer/tickets/request", { databaseId: id })).status).toBe(409);
-    // A new copy only in place of the caller's own copy, and delivered only when asked for.
+    // A new replica only in place of the caller's own replica, and delivered only when asked for.
     const notYours = await post("/api/v0/peer/tickets/request", { databaseId: id, replaces: "someone-else" });
     expect([notYours.status, JSON.parse(notYours.text).error.code]).toEqual([409, "NOT_ALLOWED"]);
     const unasked = await post("/api/v0/peer/tickets/deliver", { databaseId: id, ticket, replaces: "someone-else" });
@@ -1106,7 +1106,7 @@ describe("after a start", () => {
     return { a, b, adminA, admin, ids, id, doc };
   }
 
-  /** Removes b's bookmark of a database, as a damaged disk would: b can't tell whether its copy is the latest. */
+  /** Removes b's bookmark of a database, as a damaged disk would: b can't tell whether its replica is the latest. */
   const loseBookmark = (b: TestServer, id: string) => rmSync(join(b.dataDir, "bookmarks", `${id}.json`));
 
   it("takes changes to a database at once, and holds those to the directory until a first sync; known logins work", async () => {
@@ -1195,8 +1195,8 @@ describe("after a start", () => {
   });
 });
 
-describe("a new copy in place of this server's", () => {
-  it("comes at once over a link this server runs: its copy joins the others again with what it holds, under a new identity", async () => {
+describe("a new replica in place of this server's", () => {
+  it("comes at once over a link this server runs: its replica joins the others again with what it holds, under a new identity", async () => {
     const { a, b, adminA, adminB } = await pair();
     const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
     const id = await newDatabase(adminA, "Ledger");
@@ -1210,8 +1210,8 @@ describe("a new copy in place of this server's", () => {
     const made = await adminB.api("POST", `/api/v0/server/databases/${id}/new-copy`);
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     expect(made.body).toEqual({ from: ids.a, fromName: "Alpha", delivery: "now", joined: true, replaced: null });
-    expect(a.logs).toContain('Gave Beta a ticket for its copy of database "Ledger"; the identity that copy had is retired');
-    expect(b.logs).toContainEqual(expect.stringMatching(/^Database .+ \("Ledger"\) joined the other servers' copies with a ticket from Alpha, by .+: it keeps what it holds, as instance /));
+    expect(a.logs).toContain('Gave Beta a ticket for its replica of database "Ledger"; the identity that replica had is retired');
+    expect(b.logs).toContainEqual(expect.stringMatching(/^Database .+ \("Ledger"\) joined the other servers' replicas with a ticket from Alpha, by .+: it keeps what it holds, as instance /));
     expect(await titleOf(adminB, id, synced)).toBe("Synced");
     expect(await titleOf(adminB, id, unsent)).toBe("Only on b");
     expect(await titleOf(adminA, id, unsent)).toBe("Only on b");
@@ -1240,11 +1240,11 @@ describe("a new copy in place of this server's", () => {
     await syncNow(adminB, ids.a);
     expect(handle()).not.toBe(before);
     expect((await adminA.api("GET", `/api/v0/databases/${id}`)).body.newCopy).toBeNull();
-    expect(b.logs).toContain('Gave Alpha a ticket for its copy of database "Ledger"; the identity that copy had is retired');
-    expect(a.logs).toContainEqual(expect.stringMatching(/^Database .+ \("Ledger"\) joined the other servers' copies with a ticket from Beta, by /));
+    expect(b.logs).toContain('Gave Alpha a ticket for its replica of database "Ledger"; the identity that replica had is retired');
+    expect(a.logs).toContainEqual(expect.stringMatching(/^Database .+ \("Ledger"\) joined the other servers' replicas with a ticket from Beta, by /));
     // Asked once, given once: the next round gives nothing more.
     await syncNow(adminB, ids.a);
-    expect(b.logs.filter((line) => line.startsWith("Gave Alpha a ticket for its copy"))).toHaveLength(1);
+    expect(b.logs.filter((line) => line.startsWith("Gave Alpha a ticket for its replica"))).toHaveLength(1);
   });
 
   it("needs another server that holds the database, and a link to it", async () => {
@@ -1257,7 +1257,7 @@ describe("a new copy in place of this server's", () => {
     await syncNow(adminB, ids.a);
     expect((await adminB.api("POST", `/api/v0/server/databases/${id}/new-copy`)).status).toBe(404);
     await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
-    // b revokes nothing, but a unreachable: the request fails, and b's copy is as it was.
+    // b revokes nothing, but a unreachable: the request fails, and b's replica is as it was.
     b.offline = true;
     const down = await adminB.api("POST", `/api/v0/server/databases/${id}/new-copy`);
     expect([down.status, down.body.error.code]).toEqual([502, "PEER_UNREACHABLE"]);
@@ -1265,7 +1265,7 @@ describe("a new copy in place of this server's", () => {
     expect(b.server.databases.get(id)?.status).toBe("open");
   });
 
-  it("puts what was written to a copy put back from an old file beside what it had there, whatever its versions are called", async () => {
+  it("puts what was written to a replica put back from an old file beside what it had there, whatever its versions are called", async () => {
     const { a, b, adminA, adminB } = await pair();
     const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
     const id = await newDatabase(adminA, "Ledger");
@@ -1292,15 +1292,15 @@ describe("a new copy in place of this server's", () => {
       copyFileSync(copy, live);
     });
     admin = await adminOf(b);
-    await change("Only on the old copy");
-    // It goes on as a copy Alpha doesn't know, which it refuses.
+    await change("Only on the old file");
+    // It goes on as a replica Alpha doesn't know, which it refuses.
     expect((await syncNow(admin, ids.a)).body.databases).toEqual([expect.objectContaining({ databaseId: id, error: expect.objectContaining({ failure: "refused" }) })]);
 
     // The way back the page offers: one button, and both are a conflict, everywhere.
     expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`)).body).toMatchObject({ joined: true });
     for (const one of [admin, adminA]) {
       const conflict = (await one.api("GET", `/api/v0/databases/${id}/documents/${doc}/conflict`)).body;
-      expect(conflict.versions.map((version: { document: { content: { title: string } } }) => version.document.content.title).sort()).toEqual(["Only on the old copy", "Seen by Alpha"]);
+      expect(conflict.versions.map((version: { document: { content: { title: string } } }) => version.document.content.title).sort()).toEqual(["Only on the old file", "Seen by Alpha"]);
       expect((await one.api("GET", `/api/v0/databases/${id}/suspects`)).body.suspects).toEqual([]);
     }
   });
@@ -1320,8 +1320,8 @@ describe("a new copy in place of this server's", () => {
     const restore = await adminA.api("POST", `/api/v0/server/backups/${set}/restore`, { databaseId: id });
     expect(restore.status).toBe(409);
     expect(restore.body.error).toMatchObject({ code: "RESTORE_REFUSED", details: { holders: [{ serverId: b.server.peers.serverId, name: "Beta" }] } });
-    expect(restore.body.error.message).toBe("Other servers hold this database (Beta): put back in place, this copy would be one that went back. Get a new copy from one of them, then recover from this backup.");
-    // Instead: a new copy, then recover from the set.
+    expect(restore.body.error.message).toBe("Other servers hold this database (Beta): put back in place, this backup would be a replica that went back. Get a new replica from one of them, then recover from this backup.");
+    // Instead: a new replica, then recover from the set.
     expect((await adminA.api("POST", `/api/v0/server/databases/${id}/new-copy`)).body.delivery).toBe("waiting");
     await syncNow(adminB, a.server.peers.serverId);
     const recovered = await adminA.api("POST", `/api/v0/databases/${id}/recover`, { set });
@@ -1345,7 +1345,7 @@ describe("restoring a whole server that syncs", () => {
     expect(check.lines).toContainEqual(expect.stringMatching(/^The server synced with other servers: restoring it needs --alone, /));
     const refused = scriptedIo();
     expect(await main(["restore", "--data", into, "--from", from], refused)).toBe(1);
-    expect(refused.errors.join(" ")).toContain("This server synced with other servers. Restored, each of its copies would be one they don't know");
+    expect(refused.errors.join(" ")).toContain("This server synced with other servers. Restored, each of its replicas would be one they don't know");
     expect(existsSync(join(into, "server.cromdb"))).toBe(false);
     const alone = scriptedIo();
     expect(await main(["restore", "--data", into, "--from", from, "--alone"], alone)).toBe(0);
@@ -1379,7 +1379,7 @@ describe("rounds that fail", () => {
     expect(Date.parse(back.body.nextAt) - Date.parse(back.body.lastAttemptAt)).toBeLessThan(61_000);
   });
 
-  it("show the fewest days left before a copy may go stale, counted from its last sync in", async () => {
+  it("show the fewest days left before a replica may go stale, counted from its last sync in", async () => {
     const { a, b, adminA, adminB } = await pair();
     const ids = { a: a.server.peers.serverId, b: b.server.peers.serverId };
     const serverA = async () => (await adminB.api("GET", "/api/v0/server/servers")).body.servers.find((server: { serverId: string }) => server.serverId === ids.a);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atRisk, copiesHere, exposures, exposureText, namesText, type CatalogEntry } from "../src/screens/server/lost.ts";
+import { atRisk, heldHere, exposures, exposureText, namesText, type CatalogEntry } from "../src/screens/server/lost.ts";
 import type { ServerEntry, View } from "../src/screens/server/servers.ts";
 
 const server = (serverId: string, name: string, extra: Partial<ServerEntry> = {}): ServerEntry => ({
@@ -46,8 +46,8 @@ const entry = (databaseId: string, name: string, holders: string[], home: string
 const CATALOG = [entry("d-1", "Sales", ["a", "b"], "a"), entry("d-2", "Notes", ["a"], "a"), entry("d-3", "Paging", ["c"], "c"), entry("d-4", "Rota", ["b", "c"], "b")];
 
 describe("what the When a server is lost page says", () => {
-  it("lists the copies here with the other servers that hold each", () => {
-    expect(copiesHere(VIEW, CATALOG).map((copy) => [copy.entry.name, copy.others.map((other) => other.name)])).toEqual([
+  it("lists the replicas here with the other servers that hold each", () => {
+    expect(heldHere(VIEW, CATALOG).map((copy) => [copy.entry.name, copy.others.map((other) => other.name)])).toEqual([
       ["Sales", ["office-2"]],
       ["Notes", []],
     ]);

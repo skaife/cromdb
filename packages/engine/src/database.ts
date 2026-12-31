@@ -214,7 +214,7 @@ export interface SyncState {
 }
 
 /**
- * Access lists another copy of the database had, which aren't in use here,
+ * Access lists another replica of the database had, which aren't in use here,
  * for an admin to look at: from Database.accessDifferences.
  */
 export interface AccessDifference {
@@ -417,7 +417,7 @@ function entryIdentityAt(adapter: StorageAdapter, seq: number): string | undefin
  * doesn't. Not for a storage that takes no writes anyway (a backup, or one
  * rewound or retired): it is only read, and a backup's log was made anew. A
  * bookmark of an identity this storage had before is from before it took its
- * present one, with nothing kept since: a stop in between, not an old copy.
+ * present one, with nothing kept since: a stop in between, not an old file.
  */
 function bookmarkMismatch(adapter: StorageAdapter, bookmark: Bookmark): Mismatch | undefined {
   const instanceId = adapter.getLocal(INSTANCE_ID_KEY);
@@ -718,7 +718,7 @@ export interface DatabaseInspection extends DatabaseDescription {
 /**
  * As describeDatabase, with where its change log ends, and compared with a
  * bookmark if one is given (see Session.openDatabase). For a server that must
- * know whether an old copy was put in place before it opens it, or raises it.
+ * know whether an old file was put in place before it opens it, or raises it.
  * Writes nothing. TypeError if bookmark isn't what Database.bookmark returned.
  */
 export function inspectDatabase(adapter: StorageAdapter, bookmark?: Bookmark): DatabaseInspection | undefined {
@@ -1175,7 +1175,7 @@ export class Database {
       if (mismatch !== undefined && (adopt !== true || adapter.getLocal(INSTANCE_ID_KEY) === undefined)) {
         throw new CromDBError(
           "REWIND_DETECTED",
-          `This storage isn't where its bookmark says it was: ${mismatch.why}. An old copy was likely put in its place. Nothing was written. ` +
+          `This storage isn't where its bookmark says it was: ${mismatch.why}. An old file was likely put in its place. Nothing was written. ` +
             "Open it with { adopt: true } and the bookmark to go on as a new replica, or make a new replica from a ticket and recover from this one",
         );
       }
@@ -1206,7 +1206,7 @@ export class Database {
             ? adoptBackup(adapter, opened, lists, now().toISOString())
             : adoptOldCopy(adapter, opened, lists, now().toISOString(), mismatch.forked);
       }
-      // A backup, or a copy that went back or was retired, is only read:
+      // A backup, or a replica that went back or was retired, is only read:
       // opening it writes nothing, not even its engine's level.
       if (!isBlocked(readBlocks(adapter))) {
         if (opened.level >= 2) {
@@ -1563,7 +1563,7 @@ export class Database {
    *
    * The registration is written first, on its own. If a later step fails it
    * stays (a replica that never came up) and the target is left empty: the
-   * whole copy runs in one target transaction, with this replica's
+   * whole write runs in one target transaction, with this replica's
    * transaction nested inside it so this side commits first.
    */
   async createReplica(target: StorageAdapter, options: { name?: string } = {}): Promise<void> {
@@ -1608,7 +1608,7 @@ export class Database {
         target.setLocal(peerKey(this.instanceId), formatPeerPosition(sourceSeq, timestamp));
         this.#adapter.setLocal(peerKey(replicaId), formatPeerPosition(target.lastSeq(), timestamp));
         if (level >= PURGE_LEVEL) {
-          // The copy holds everything this replica held, and lacks what it lacks.
+          // The new replica holds everything this replica held, and lacks what it lacks.
           target.setLocal(KNOWLEDGE_KEY, JSON.stringify(maxMerge(this.#knowledge(), { [this.instanceId]: sourceSeq }, replicaId)));
           target.setLocal(HORIZONS_KEY, JSON.stringify(this.#horizons()));
           this.#adapter.setLocal(KNOWLEDGE_KEY, JSON.stringify(maxMerge(this.#knowledge(), { [replicaId]: target.lastSeq() })));
@@ -1801,7 +1801,7 @@ export class Database {
    * that it is one of this database's replicas. Admin only.
    *
    * Only a registration that another replica active here wrote, for a ticket:
-   * false for one a storage wrote for itself (an adopted backup, or a copy
+   * false for one a storage wrote for itself (an adopted backup, or a replica
    * that went on after it went back), which stays unknown until it joins with
    * a ticket. Also false when the replica is known already, retired or not,
    * and for a hello without a registration, as engines before 0.9.0 send.
@@ -2235,7 +2235,7 @@ export class Database {
   }
 
   /**
-   * Throws READ_ONLY if this replica takes no writes: a backup, a copy whose
+   * Throws READ_ONLY if this replica takes no writes: a backup, a replica whose
    * log went back, a retired replica (all for good), or a stale one (until a
    * pull brings it up to date).
    */
@@ -2257,7 +2257,7 @@ export class Database {
     if (backup !== undefined) {
       throw new CromDBError(
         "READ_ONLY",
-        `This is a backup of replica ${JSON.stringify(backup.of)}, made at its position ${backup.lastSeq}, and takes no writes. Adopt it (openDatabase with { adopt: true }) if it is the only copy left, or recover from it into a new replica`,
+        `This is a backup of replica ${JSON.stringify(backup.of)}, made at its position ${backup.lastSeq}, and takes no writes. Adopt it (openDatabase with { adopt: true }) if it is the only replica left, or recover from it into a new replica`,
       );
     }
     if (rewound !== undefined) {
@@ -2280,7 +2280,7 @@ export class Database {
     if (backup !== undefined) {
       throw new CromDBError(
         "SYNC_MISMATCH",
-        `This is a backup of replica ${JSON.stringify(backup.of)}, made at its position ${backup.lastSeq}, and doesn't sync. Adopt it if it is the only copy left, or recover from it into a new replica`,
+        `This is a backup of replica ${JSON.stringify(backup.of)}, made at its position ${backup.lastSeq}, and doesn't sync. Adopt it if it is the only replica left, or recover from it into a new replica`,
       );
     }
     if (rewound !== undefined) {
@@ -2302,7 +2302,7 @@ export class Database {
     });
     return new CromDBError(
       "REWIND_DETECTED",
-      `Replica ${JSON.stringify(detectedBy)} knows this replica's change log as far as ${knownOfMe}, but it has only ${lastSeq}: this replica was restored from an old copy, or copied. It takes no more writes and doesn't sync. Make a new replica from a ticket and recover from this one`,
+      `Replica ${JSON.stringify(detectedBy)} knows this replica's change log as far as ${knownOfMe}, but it has only ${lastSeq}: this replica was restored from an old file, or copied. It takes no more writes and doesn't sync. Make a new replica from a ticket and recover from this one`,
     );
   }
 
@@ -2580,7 +2580,7 @@ export class Database {
   /**
    * Where this replica's change log is now: plain JSON, to keep outside the
    * storage, in a place that isn't put back together with it. Given to
-   * Session.openDatabase the next time, it shows whether an old copy of the
+   * Session.openDatabase the next time, it shows whether an old file of the
    * storage was put in its place meanwhile.
    *
    * It names only what is committed, so a bookmark a crash leaves behind is
@@ -2616,7 +2616,7 @@ export class Database {
   }
 
   /**
-   * Access lists another copy of this database had that aren't in use here,
+   * Access lists another replica of this database had that aren't in use here,
    * oldest first (see AccessDifference). Local to this replica. Admin only.
    */
   async accessDifferences(): Promise<readonly AccessDifference[]> {
@@ -2689,12 +2689,12 @@ export class Database {
    * every stored row, this replica's own local state (its IDs, conflict
    * policy, what it knows of other replicas, purge horizons, and whether it
    * is stale), and a mark saying whose backup it is and how far its change
-   * log went. Read in one transaction, so the copy is consistent. Admin
+   * log went. Read in one transaction, so the backup is consistent. Admin
    * only, level 4 and above.
    *
    * A backup can be opened and read, but takes no writes (READ_ONLY) and
    * doesn't sync (SYNC_MISMATCH). Use it one of two ways: adopt it
-   * (openDatabase with { adopt: true }) when it is the only copy left, or
+   * (openDatabase with { adopt: true }) when it is the only replica left, or
    * recover from it into a new replica made from a ticket. The adapter's
    * markBackup makes the file one CromDB 0.7.0 and earlier refuse to open.
    * Its change log is made again, so its purge times start from now.
@@ -2757,7 +2757,7 @@ export class Database {
   }
 
   /**
-   * Compares every document version on old, another copy of this database
+   * Compares every document version on old, an old file or a backup of this database
    * (a replica's file that went back, or got stuck stale, or was retired; or
    * a backup), with what this replica holds, and keeps each version only old
    * has as a suspect, in this replica's local quarantine: never replicated,
@@ -2766,19 +2766,19 @@ export class Database {
    *
    * Only user documents are compared: changes to the ACL, settings or
    * registrations made only on old are not recovered. A version with the
-   * clock of one here but other content is a suspect too: a copy that went
+   * clock of one here but other content is a suspect too: a replica that went
    * back and was then written to holds such versions. Recovering again from
-   * the same copy finds only versions it hasn't compared before, so nothing
+   * the same file finds only versions it hasn't compared before, so nothing
    * discarded comes back; engines before 0.8.2 compared clocks alone, so a
    * version they took for known is compared again. Suspects still waiting on
    * old for someone to decide are compared like its other versions, so none
    * is lost when a replica is replaced again before that. Admin only, both at
-   * level 4 or higher; old must hold this database, and not be a copy of this
+   * level 4 or higher; old must hold this database, and not be a file of this
    * replica (SYNC_MISMATCH). The adapter needs the suspect methods
    * (NOT_SUPPORTED otherwise).
    *
    * The usual order: make a new replica from a ticket, pull it up to date,
-   * recover from the old copy, retire the old copy's instance ID, then go
+   * recover from the old file, retire the old file's instance ID, then go
    * through the suspects.
    */
   async recover(old: StorageAdapter): Promise<RecoverResult> {
@@ -2786,13 +2786,13 @@ export class Database {
       throw new TypeError("recover takes a storage adapter");
     }
     if (old === this.#adapter) {
-      throw new CromDBError("SYNC_MISMATCH", "recover takes another copy of this database, not this replica's own storage");
+      throw new CromDBError("SYNC_MISMATCH", "recover takes an old file or a backup of this database, not this replica's own storage");
     }
     const description = describeDatabase(old);
     const { rows, waiting } = old.transaction(() => ({ rows: old.allDocuments(), waiting: old.suspects?.("pending", undefined, Number.MAX_SAFE_INTEGER) ?? [] }));
     const recoveredAt = this.#now().toISOString();
     return this.#adapter.transaction(() => {
-      this.#requireAdmin("recover from another copy");
+      this.#requireAdmin("recover from an old file");
       this.#requireNotBlocked();
       if (this.#adapter.putSuspect === undefined || this.#adapter.getSuspect === undefined || this.#adapter.suspects === undefined) {
         throw new CromDBError("NOT_SUPPORTED", "This storage adapter can't keep suspects (putSuspect, getSuspect and suspects), which recover needs");
@@ -2801,13 +2801,13 @@ export class Database {
         throw new CromDBError("NOT_SUPPORTED", `Recovering needs a database at level ${PURGE_LEVEL} or higher; this one is at level ${this.#level}`);
       }
       if (description === undefined || description.databaseId !== this.databaseId) {
-        throw new CromDBError("SYNC_MISMATCH", "The old copy doesn't hold this database");
+        throw new CromDBError("SYNC_MISMATCH", "The old file doesn't hold this database");
       }
       if (description.instanceId === this.instanceId) {
-        throw new CromDBError("SYNC_MISMATCH", "The old copy is a copy of this replica itself; recover into a new replica");
+        throw new CromDBError("SYNC_MISMATCH", "The old file is this replica's own; recover into a new replica");
       }
       if (description.level !== this.#level) {
-        throw new CromDBError("NOT_SUPPORTED", `The old copy is at level ${description.level}, and this replica at level ${this.#level}`);
+        throw new CromDBError("NOT_SUPPORTED", `The old file is at level ${description.level}, and this replica at level ${this.#level}`);
       }
       const byPrimary = new Map<string, DocumentEnvelope[]>();
       for (const row of rows) {
@@ -2823,7 +2823,7 @@ export class Database {
         }
         byPrimary.set(primaryId, versions);
       }
-      /** For a version that waited on old, the copy it came from there. */
+      /** For a version that waited on old, the replica it came from there. */
       const from = new Map<DocumentEnvelope, string>();
       for (const suspect of waiting) {
         const versions = byPrimary.get(suspect.primaryId) ?? [];

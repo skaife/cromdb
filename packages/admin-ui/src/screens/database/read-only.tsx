@@ -1,4 +1,4 @@
-// A database whose copy here takes no changes: why, and what to do about
+// A database whose replica here takes no changes: why, and what to do about
 // it. The database page puts a banner across every tab, and the tabs read
 // the reason (useReadOnly) to disable what would change the database.
 
@@ -25,13 +25,13 @@ export function readOnlyReason(state: DatabaseState): string | undefined {
     case "ok":
       return undefined;
     case "stale":
-      return "This copy is stale: it takes no changes until it is resynced";
+      return "This replica is stale: it takes no changes until it is resynced";
     case "backup":
-      return "This copy is a backup: it takes no changes";
+      return "This replica is a backup: it takes no changes";
     case "rewound":
-      return "This copy went back: it is read-only for good";
+      return "This replica went back: it is read-only for good";
     case "retired":
-      return "This copy is retired: it is read-only for good";
+      return "This replica is retired: it is read-only for good";
   }
 }
 
@@ -43,7 +43,7 @@ export function StateBadge({ state }: { state: DatabaseState }) {
     case "stale":
       return <span className="badge amber">Stale</span>;
     case "backup":
-      return <span className="badge amber">Backup copy</span>;
+      return <span className="badge amber">Backup</span>;
     case "rewound":
       return <span className="badge red">Rewound: read-only for good</span>;
     case "retired":
@@ -52,11 +52,11 @@ export function StateBadge({ state }: { state: DatabaseState }) {
 }
 
 const RESTORE_THEN_RECOVER =
-  "To go on with this database, restore it from a backup (on the Backups tab), then recover from this copy: the restore keeps this file aside, and recovering brings forward what only it has, for you to accept or discard.";
+  "To go on with this database, restore it from a backup (on the Backups tab), then recover from this file: the restore keeps this file aside, and recovering brings forward what only it has, for you to accept or discard.";
 const NEW_COPY_THEN_RECOVER =
-  "Other servers hold this database: to go on with it here, get a new copy from one of them, then recover from this copy: its file is kept aside, and recovering brings forward what only it has, for you to accept or discard.";
+  "Other servers hold this database: to go on with it here, get a new replica from one of them, then recover from this file: its file is kept aside, and recovering brings forward what only it has, for you to accept or discard.";
 
-/** The banner across the database page, for a copy that takes no changes. */
+/** The banner across the database page, for a replica that takes no changes. */
 export function StateBanner({ database, onAdopted }: { database: Schemas["Database"]; onAdopted: () => void }) {
   const me = useMe();
   const [asking, setAsking] = useState(false);
@@ -104,36 +104,36 @@ export function StateBanner({ database, onAdopted }: { database: Schemas["Databa
     <div className={state === "rewound" || state === "retired" ? "banner danger" : "banner warning"} role="status">
       {state === "stale" ? (
         <p>
-          <strong>This copy is stale.</strong> A sync found it can&apos;t show it holds everything another copy purged, so it takes no changes until it is resynced. Reads
+          <strong>This replica is stale.</strong> A sync found it can&apos;t show it holds everything another replica purged, so it takes no changes until it is resynced. Reads
           work.{" "}
           {elsewhere
-            ? "Get a new copy from another server that holds it: this copy's file is kept aside, to recover from what only it had."
-            : "No other server holds this database, so nothing can resync it: its copy in a backup set can be restored instead."}
+            ? "Get a new replica from another server that holds it: this replica's file is kept aside, to recover from what only it had."
+            : "No other server holds this database, so nothing can resync it: a backup of it can be restored instead."}
         </p>
       ) : state === "backup" && elsewhere ? (
         <p>
-          <strong>This copy is a backup.</strong> Its file is a backup someone put in place. {reads} Other servers hold this database, so making it the live copy isn&apos;t
-          safe: get a new copy from one of them instead, then recover from this file.
+          <strong>This replica is a backup.</strong> Its file is a backup someone put in place. {reads} Other servers hold this database, so making it the live replica isn&apos;t
+          safe: get a new replica from one of them instead, then recover from this file.
         </p>
       ) : state === "backup" ? (
         <>
           <p>
-            <strong>This copy is a backup.</strong> Its file is a backup someone put in place. {reads} It can be made the live copy, with a new identity, but only safely when no
-            other copy of it is in use.
+            <strong>This replica is a backup.</strong> Its file is a backup someone put in place. {reads} It can be made the live replica, with a new identity, but only safely when no
+            other replica of the database is in use.
           </p>
           {me.serverAdmin ? (
             <button type="button" className="button small-button" onClick={() => setAsking(true)}>
-              Make this the live copy…
+              Make this the live replica…
             </button>
           ) : null}
         </>
       ) : state === "rewound" ? (
         <p>
-          <strong>This copy went back.</strong> A sync found its change log went back: it was restored or copied, so it is read-only for good. {reads} {then}
+          <strong>This replica went back.</strong> A sync found its change log went back: it was restored or copied, so it is read-only for good. {reads} {then}
         </p>
       ) : (
         <p>
-          <strong>This copy is retired.</strong> Its own replica was retired, so it is read-only for good. {reads} {then}
+          <strong>This replica is retired.</strong> Its own replica was retired, so it is read-only for good. {reads} {then}
         </p>
       )}
       {elsewhere ? newCopy : null}
@@ -144,15 +144,15 @@ export function StateBanner({ database, onAdopted }: { database: Schemas["Databa
       )}
       {asking ? (
         <ConfirmDialog
-          title="Make this backup the live copy?"
-          confirmLabel={busy ? "Making it the live copy…" : "Make it the live copy"}
+          title="Make this backup the live replica?"
+          confirmLabel={busy ? "Making it the live replica…" : "Make it the live replica"}
           danger
           busy={busy}
           onConfirm={() => void adopt()}
           onCancel={() => setAsking(false)}
         >
           <p>
-            It gets a new identity, the copy it was a backup of is retired in it, and it takes changes again. Do this only if no other copy of it is in use: one that is would
+            It gets a new identity, the replica it was a backup of is retired in it, and it takes changes again. Do this only if no other replica of the database is in use: one that is would
             no longer be recognised by it.
           </p>
         </ConfirmDialog>

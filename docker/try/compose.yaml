@@ -90,8 +90,8 @@ services:
       - try-beta-backups:/backups
     stop_grace_period: 60s
 
-  # The Family Shopping example app, two copies of one build: one talks to
-  # Alpha, one to Beta. Each copy is on the same site as its server
+  # The Family Shopping example app, one build served twice: one talks to
+  # Alpha, one to Beta. Each app is on the same site as its server
   # (localhost with localhost, 127.0.0.1 with 127.0.0.1), so the browser
   # sends that server's login cookie with the app's calls. Built here from
   # examples/shopping-list with its own lockfile: the packages from npm.

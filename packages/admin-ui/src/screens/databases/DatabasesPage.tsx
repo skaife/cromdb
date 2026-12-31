@@ -210,7 +210,7 @@ export function DatabasesPage() {
       </div>
       {adding === undefined ? null : (
         <ConfirmDialog title={`Add "${adding.name}" to this server?`} confirmLabel="Add" busy={busy} onCancel={() => setAdding(undefined)} onConfirm={() => void addHere(adding)}>
-          <p>This server gets its own copy from {adding.holders.map((holder) => holder.name).join(" or ")}, and syncs it from then on. Its access lists stay as they are, changed on its home, {adding.home.name}.</p>
+          <p>This server gets its own replica from {adding.holders.map((holder) => holder.name).join(" or ")}, and syncs it from then on. Its access lists stay as they are, changed on its home, {adding.home.name}.</p>
         </ConfirmDialog>
       )}
       {linking === undefined ? null : (

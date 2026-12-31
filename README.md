@@ -11,11 +11,11 @@ An embeddable, replicated, offline-first document database with vector-clock con
 > each other, conflicts that are detected, kept, and resolved by
 > people or apps rather than silently merged, purging deleted
 > documents, with replicas that fell too far behind refused as stale,
-> backups, retiring replicas, catching a copy restored from an old
-> file, and recovering what only an old copy had.
+> backups, retiring replicas, catching a replica restored from an old
+> file, and recovering what only an old file had.
 >
 > Not yet: a network transport; editing the ACL or raising the level
-> of a database that has replicas; and restoring copies safely in a
+> of a database that has replicas; and putting an old file back in a
 > database with more than one replica (see Backup and recovery, and
 > Known issues).
 > Don't rely on CromDB for data you can't afford to lose. The API may
@@ -68,7 +68,7 @@ Then open http://localhost:4000. It runs on this machine only, with no login. Se
 
 CromDB is a database you embed in your application, not a separate server. It stores schemaless JSON documents, using SQLite underneath.
 
-Each copy of a database (a replica) can be edited on its own, including while offline. Replicas then sync with each other. When two replicas edit the same document, both versions are kept until someone decides between them.
+A database can be in several places at once. In each it is a replica, which can be edited on its own, including while offline. Replicas then sync with each other. When two replicas edit the same document, both versions are kept until someone decides between them.
 
 Documents can have a parent through a `parentId` field. Stored documents are never rewritten to fit a new schema, so older documents stay exactly as they were written.
 
@@ -224,7 +224,14 @@ The full programs are in [packages/engine/examples/](packages/engine/examples/).
 
 ### Replicas and sync
 
-Each copy of a database is a replica, with its own storage. An admin makes a new replica with `createReplica` when both are in one process, or with a ticket when the new replica is on another machine (see below). Replicas are edited independently and exchange changes with `pullFrom` (one way) or `sync` (both ways), as often or as rarely as suits the app.
+These words are used throughout:
+
+- **Database**: the documents themselves, with one database ID, wherever they are.
+- **Replica**: that same database in one location, with its own storage and its own instance ID.
+- **Swarm**: all the replicas of one database. (It has nothing to do with Docker Swarm.)
+- **Copy**: a different database, with a database ID of its own, which may or may not look the same. A replica is never called a copy.
+
+Each replica has its own storage. An admin makes a new replica with `createReplica` when both are in one process, or with a ticket when the new replica is on another machine (see below). Replicas are edited independently and exchange changes with `pullFrom` (one way) or `sync` (both ways), as often or as rarely as suits the app.
 
 Changes travel as batches of plain JSON (`exportChanges` and `applyChanges`), so they can be carried over any transport. CromDB doesn't include a network transport yet, but an app can carry the batches itself. The receiver asks `syncPosition` how far it has got with the source, the source exports the changes after that, and the receiver applies them, repeating while the result's `hasMore` is true:
 
@@ -311,7 +318,7 @@ Replicas sync only at the same level. CromDB 0.3.0 and earlier can't open or syn
 
 Deleting a document leaves a tombstone, so the deletion reaches every replica. In a level-4 database (see Levels), `db.purge()` removes the tombstones this replica recorded more than `purgeAfterDays` ago, except those in a conflict, and drops change entries that a later entry for the same document makes unnecessary. It is admin only and runs only when called; the engine has no timers. `purgeAfterDays` is a database setting, 90 by default and 1 to 3650: `db.getSettings()` reads it, and an admin changes it with `db.saveSettings({ purgeAfterDays })`. Settings replicate. If two admins change them on two replicas before those sync, every replica ends with the larger value, even when one admin had lowered a value the other's change still has. Saving the settings again, on any replica, sets the value on all of them. Engine 0.8.1 and earlier could leave replicas holding different values after such changes; saving again fixes that, and from engine 0.8.2 each replica also settles it the first time 0.8.2 or later opens it.
 
-A replica that kept an old copy of a purged document must not hand it back. So replicas tell each other, with each hello and batch, how far they hold each other's changes and how far each has purged. A pull is refused with `STALE_REPLICA` when the replica pulling can't show it holds everything below the purge horizon of the replica it pulls from, which that replica can no longer send, or when the replica it pulls from can't show the same for the puller's own purges. The check doesn't prove a deletion is missing. It proves only that it can't be shown present. Deletions above a horizon haven't been purged and sync as usual. So a refusal may turn out unnecessary, but a pull it lets through can't bring back a purged document. A replica that keeps pulling, directly or through other replicas, within `purgeAfterDays` is never refused.
+A replica that kept an old version of a purged document must not hand it back. So replicas tell each other, with each hello and batch, how far they hold each other's changes and how far each has purged. A pull is refused with `STALE_REPLICA` when the replica pulling can't show it holds everything below the purge horizon of the replica it pulls from, which that replica can no longer send, or when the replica it pulls from can't show the same for the puller's own purges. The check doesn't prove a deletion is missing. It proves only that it can't be shown present. Deletions above a horizon haven't been purged and sync as usual. So a refusal may turn out unnecessary, but a pull it lets through can't bring back a purged document. A replica that keeps pulling, directly or through other replicas, within `purgeAfterDays` is never refused.
 
 A replica refused because it is behind is stale: `db.syncState()` says so. It can still be read, but it takes no writes (`READ_ONLY`) until a pull from a replica that hasn't purged that far brings it up to date. Otherwise, make a new replica from a ticket in its place, and recover what only the stale one had (see Backup and recovery). `db.replicas()` shows `knownThrough` for each other replica: how far this replica holds that one's changes.
 
@@ -323,25 +330,25 @@ These work on level-4 databases.
 
 **Backups.** `db.backup(target)` copies the replica into an empty storage adapter: every stored document, and the replica's own state. A backup can be opened and read, but it takes no writes (`READ_ONLY`) and doesn't sync (`SYNC_MISMATCH`), so it can never write under the replica's identity. `db.syncState()` shows `backupOf`. A backup file can't be opened by CromDB 0.7.0 or earlier. There are two ways to use one:
 
-- If it is the only copy of the database left, adopt it: `session.openDatabase(adapter, { adopt: true })` gives it a new instance ID, retires the replica it is a backup of, and makes it writable. Replicas still in use don't know the adopted one and refuse it, so adopt only when no other copy is in use.
+- If it is all that is left of the database, adopt it: `session.openDatabase(adapter, { adopt: true })` gives it a new instance ID, retires the replica it is a backup of, and makes it writable. Replicas still in use don't know the adopted one and refuse it, so adopt only when no other replica is in use.
 - Otherwise, make a new replica from a ticket, and recover from the backup (below).
 
-**Copies that went back.** A replica restored from an old file, a virtual machine snapshot, or a copied file has a change log that went back, and its later writes would reuse what other replicas already have. Replicas tell each other, in each hello, how far they know each other's change logs and the last few entries they saw, so a replica that went back is caught at its next sync with one that saw more of it: it refuses with `REWIND_DETECTED`, and from then on the copy takes no writes and doesn't sync. `db.syncState()` shows `rewound`. The other replicas refuse it with `REWIND_DETECTED` too. Replace it: make a new replica from a ticket, recover from the old copy, and retire its instance ID.
+**Replicas that went back.** A replica restored from an old file, a virtual machine snapshot, or a duplicate of its file has a change log that went back, and its later writes would reuse what other replicas already have. Replicas tell each other, in each hello, how far they know each other's change logs and the last few entries they saw, so a replica that went back is caught at its next sync with one that saw more of it: it refuses with `REWIND_DETECTED`, and from then on the replica takes no writes and doesn't sync. `db.syncState()` shows `rewound`. The other replicas refuse it with `REWIND_DETECTED` too. Replace it: make a new replica from a ticket, recover from the old file, and retire its instance ID.
 
-**Restoring copies with several replicas isn't ready for real use yet.** CromDB's own way back is safe: `db.backup`, then adopt or recover, always gives the copy in use a new identity. A copy that went back by other means isn't: a database file, or a virtual machine or disk snapshot, restored in place. Two replicas that share one identity, from a ticket opened twice, are the same risk. Until such a copy is caught, the writes it makes can reuse what other replicas already hold for different versions of the same documents. A replica that syncs with it before it is caught, and doesn't already hold those versions, takes the copy's. That replica isn't caught itself. From then on it and the other replicas hold different versions of those documents, silently: no conflict is shown, no error is given, and sync doesn't bring them together. So, in a database with more than one replica:
+**Putting old files back with several replicas isn't ready for real use yet.** CromDB's own way back is safe: `db.backup`, then adopt or recover, always gives the replica in use a new identity. A replica that went back by other means isn't: a database file, or a virtual machine or disk snapshot, restored in place. Two replicas that share one identity, from a ticket opened twice, are the same risk. Until such a replica is caught, the writes it makes can reuse what other replicas already hold for different versions of the same documents. A replica that syncs with it before it is caught, and doesn't already hold those versions, takes the copy's. That replica isn't caught itself. From then on it and the other replicas hold different versions of those documents, silently: no conflict is shown, no error is given, and sync doesn't bring them together. So, in a database with more than one replica:
 
 - Don't restore a database file or a snapshot in place. Use `db.backup`, adopt and recover.
 - Treat backup and restore as not ready for real use yet. A fix is planned.
 
 **Retiring.** `db.retireReplica(instanceId)`, admin only, retires another replica for good: every replica that learns of it, through sync, refuses that replica, and the replica itself, once it pulls its own retirement, takes no writes and doesn't sync. If two admins write the same registration at once, retired wins. `db.replicas()` shows a retired replica's `status` as `"retired"`, once the retirement has reached that replica. Retire a replica only once the replicas it introduced have synced with others, since until then only it can vouch for them.
 
-**Recovering.** On a new replica, `db.recover(oldAdapter)`, admin only, compares every document version on an old copy (one that went back, got stuck stale, was retired, or a backup) with what this replica holds, and keeps each version only the old copy had as a suspect, on this replica only: suspects never replicate. Nothing is written to any document, and the old copy is only read. `db.suspects()` lists them, each with a reason:
+**Recovering.** On a new replica, `db.recover(oldAdapter)`, admin only, compares every document version on an old file (one that went back, got stuck stale, was retired, or a backup) with what this replica holds, and keeps each version only the old file had as a suspect, on this replica only: suspects never replicate. Nothing is written to any document, and the old file is only read. `db.suspects()` lists them, each with a reason:
 
 - `"absent"`: the document isn't on this replica. It may never have got here, or it may have been deleted and purged, so accepting it can bring back a document someone deleted.
-- `"concurrent"`: the document is here, and this version isn't superseded by what is here. From 0.8.2 this includes a version with the vector clock of one here but other content, as a copy that went back and was then written to holds; before, it was counted as known and not shown.
-- `"deleted"`: the old copy deleted the document, which is live here.
+- `"concurrent"`: the document is here, and this version isn't superseded by what is here. From 0.8.2 this includes a version with the vector clock of one here but other content, as a replica that went back and was then written to holds; before, it was counted as known and not shown.
+- `"deleted"`: the old file deleted the document, which is live here.
 
-A person decides each one. `suspect.accept({ ifVersion: suspect.current })` writes it as a new version that supersedes everything this replica holds of the document, with the access that write would need, and it syncs like any other write. `acceptWithContent` writes content the person merged instead. `discard()` drops it. `db.suspect(key)` finds one pending suspect by its `key`, or returns undefined once it has been decided. Recovering again from the same copy offers only versions it hasn't compared before, so a discarded suspect never comes back. If you recovered from a copy that went back with an engine before 0.8.2, recover from it again. One case still can't be seen: a document the copy changed fewer times after it went back than the replica it was copied from had. Its version counts as known. Changes to the ACL, settings and replicas made only on the old copy aren't recovered.
+A person decides each one. `suspect.accept({ ifVersion: suspect.current })` writes it as a new version that supersedes everything this replica holds of the document, with the access that write would need, and it syncs like any other write. `acceptWithContent` writes content the person merged instead. `discard()` drops it. `db.suspect(key)` finds one pending suspect by its `key`, or returns undefined once it has been decided. Recovering again from the same file offers only versions it hasn't compared before, so a discarded suspect never comes back. If you recovered from a replica that went back with an engine before 0.8.2, recover from it again. One case still can't be seen: a document the copy changed fewer times after it went back than the replica it was copied from had. Its version counts as known. Changes to the ACL, settings and replicas made only on the old file aren't recovered.
 
 **Storage space.** `adapter.spaceUsage()` returns `{ totalBytes, freeBytes }`, so an app can compact only when enough is free.
 
@@ -371,17 +378,17 @@ Two problems come from getting data back: restoring and recovering. A
 power cut could cause the first one too, in 0.8.1 and earlier. Both are
 planned to be fixed in a later release of the engine.
 
-- **A copy that went back.** A database file, a Docker volume or a
+- **A replica that went back.** A database file, a Docker volume or a
   virtual machine snapshot put back in place outside CromDB, or a replica
   ticket opened twice, can write versions that another replica already
   holds under the same vector clock. Replicas that sync with it before it
   is caught can then hold different versions of the same documents, with
   no conflict shown. CromDB's own backup and restore aren't affected: a
-  restored copy always takes a new identity. With more than one replica,
+  restored replica always takes a new identity. With more than one replica,
   never put a file, volume or snapshot back in place (see
   [Backup and recovery](#backup-and-recovery)).
   In 0.8.1 and earlier, a power cut or a crash of the operating system
-  could do the same to a copy nobody touched: its last commits could be
+  could do the same to a replica nobody touched: its last commits could be
   lost after another replica had pulled them. A crash of the app alone
   couldn't. From 0.8.2 a commit is on the disk before the write returns
   (see [Storage](#storage)). To check two replicas that may differ already,
@@ -396,7 +403,7 @@ planned to be fixed in a later release of the engine.
 ## Limitations
 
 - A stale replica can't be brought back by itself: pull into it from a replica that hasn't purged as far, or replace it with a new replica and recover from it.
-- A copy restored from an old file or a snapshot is caught at its next sync with a replica that saw more of its log. A replica that syncs with it before then can end up holding different versions of some documents than the others, for good and without a conflict being shown. With more than one replica, don't restore files or snapshots in place; use backup, adopt and recover (see Backup and recovery). A fix is planned.
+- A replica restored from an old file or a snapshot is caught at its next sync with a replica that saw more of its log. A replica that syncs with it before then can end up holding different versions of some documents than the others, for good and without a conflict being shown. With more than one replica, don't restore files or snapshots in place; use backup, adopt and recover (see Backup and recovery). A fix is planned.
 - A replica only one retired replica knows about can't be accepted by the others: introduce it again from a replica they know.
 - Backup and recover read the whole database into memory, as sync and purge do.
 - No network transport (see Replicas and sync).

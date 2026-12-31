@@ -193,7 +193,7 @@ describe("staleness", () => {
     return { a, b, c, id: doc.id };
   }
 
-  it("refuses the classic resurrection: an old replica's copy of a purged document never comes back", async () => {
+  it("refuses the classic resurrection: an old replica's version of a purged document never comes back", async () => {
     const { a, c, id } = await purgedWhileAway();
     expect((await c.db.get(id))?.deleted).toBe(false);
 
@@ -267,7 +267,7 @@ describe("staleness", () => {
     expect((await b.db.replicas()).find((replica) => replica.instanceId === a.db.instanceId)?.knownThrough).toBe(first.toSeq);
     hours(24 * 3);
     expect((await a.db.purge()).tombstones).toBe(1);
-    // So b can't claim to have the purged deletion, and its old copy can't come back.
+    // So b can't claim to have the purged deletion, and its old file can't come back.
     await expectCode(b.db.pullFrom(a.db), "STALE_REPLICA");
     await expectCode(a.db.pullFrom(b.db), "STALE_REPLICA");
     expect(await a.db.get(doc.id)).toBeUndefined();

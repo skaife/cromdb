@@ -199,7 +199,7 @@ export class EngineSystem implements RecoverySystem {
     const note = (outcome: Outcome) => {
       if (outcome === "rewound" || (outcome !== "ok" && worst === "ok")) worst = outcome;
     };
-    // pick chooses what happens next: the restored copy pulls first, the
+    // pick chooses what happens next: the restored replica pulls first, the
     // others pull from it first, or nothing yet (it may write before anyone
     // syncs with it).
     if (pick % 3 === 2) {

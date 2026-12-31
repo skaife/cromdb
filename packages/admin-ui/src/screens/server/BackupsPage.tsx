@@ -63,14 +63,14 @@ export function skippedWarning(why: string | undefined): string {
   return `Warning - Skipped: ${why === undefined || why.trim() === "" ? "unknown" : why}`;
 }
 
-const STATE_WORD: Record<NonNullable<SkippedDatabase["state"]>, string> = { backup: "a backup copy", rewound: "rewound", retired: "retired" };
+const STATE_WORD: Record<NonNullable<SkippedDatabase["state"]>, string> = { backup: "a backup", rewound: "rewound", retired: "retired" };
 
 /** A reason inside parentheses, without its last full stop. */
 const inParentheses = (reason: string) => `(${reason.trim().replace(/\.$/, "") || "unknown"})`;
 
 /** Why new sets skip a database, and what is kept of it. */
 export function skippedDatabaseWarning(database: SkippedDatabase): string {
-  const until = database.cause === "read-only" ? "until a backup includes it again, once it is restored or gets a new copy" : database.cause === "unavailable" ? "until it is fixed" : "until a backup includes it again";
+  const until = database.cause === "read-only" ? "until a backup includes it again, once it is restored or gets a new replica" : database.cause === "unavailable" ? "until it is fixed" : "until a backup includes it again";
   const kept = database.kept === 0 ? "No backup set holds it." : database.kept === 1 ? `Its last backup is kept ${until}.` : `Its last ${database.kept} backups are kept ${until}.`;
   const what =
     database.cause === "read-only"
@@ -227,7 +227,7 @@ function BackupsBody({
             ))}
           </ul>
           <p className="muted small">
-            The newest backup skipped these databases, so the sets with their last backups are kept until a backup includes them again. A read-only one goes on once it is restored from one of its kept sets, then recovered from the copy the restore keeps aside; the guide&apos;s &quot;A copy that takes no changes&quot; shows how.
+            The newest backup skipped these databases, so the sets with their last backups are kept until a backup includes them again. A read-only one goes on once it is restored from one of its kept sets, then recovered from the file the restore keeps aside; the guide&apos;s &quot;A replica that takes no changes&quot; shows how.
           </p>
         </section>
       )}
@@ -374,7 +374,7 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
     }
   };
 
-  // A database other servers hold isn't put back in place: it gets a new copy from one of them, then is recovered from this set.
+  // A database other servers hold isn't put back in place: it gets a new replica from one of them, then is recovered from this set.
   const newCopy = async (database: Detail["contents"][number]) => {
     setRestoring(true);
     try {
@@ -386,8 +386,8 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
           data.joined
             ? `"${database.name}" here has joined ${data.fromName} again with all it holds. Now ${recover}`
             : data.delivery === "now"
-            ? `A new copy of "${database.name}" from ${data.fromName} is in place. Now ${recover}`
-            : `A new copy of "${database.name}" was asked of ${data.fromName}: it comes in that server's next sync with this one. Then ${recover}`,
+            ? `A new replica of "${database.name}" from ${data.fromName} is in place. Now ${recover}`
+            : `A new replica of "${database.name}" was asked of ${data.fromName}: it comes in that server's next sync with this one. Then ${recover}`,
         recoverAt: `/databases/${encodeURIComponent(database.databaseId)}/backups`,
       });
       onRestored();
@@ -407,7 +407,7 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
         Restore from {name}
       </h2>
       <p className="small">
-        Restoring puts the set&apos;s copy of a database in place of the database as it is now, while the server keeps running. What was written to it since the backup isn&apos;t in the copy, and its access lists are as they were then. The file as it is now is kept aside for 30 days. To put the whole server back, use the restore command with the server stopped; the guide shows how.
+        Restoring puts the set&apos;s backup of a database in place of the database as it is now, while the server keeps running. What was written to it since the backup isn&apos;t in the backup, and its access lists are as they were then. The file as it is now is kept aside for 30 days. To put the whole server back, use the restore command with the server stopped; the guide shows how.
       </p>
       {loaded.kind === "failed" ? (
         <p role="alert" className="error">
@@ -442,8 +442,8 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
                   <td>{database.onServer ? "Yes" : "No: restoring adds it"}</td>
                   <td>
                     {database.otherHolders.length > 0 ? (
-                      <button type="button" className="button small-button" disabled={restoring} aria-label={`Get a new copy, then recover: ${database.name}`} onClick={() => setAsking(database)}>
-                        Get a new copy, then recover…
+                      <button type="button" className="button small-button" disabled={restoring} aria-label={`Get a new replica, then recover: ${database.name}`} onClick={() => setAsking(database)}>
+                        Get a new replica, then recover…
                       </button>
                     ) : (
                       <button type="button" className="button small-button" disabled={restoring} aria-label={`Restore ${database.name}`} onClick={() => setAsking(database)}>
@@ -479,15 +479,15 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
       </div>
       {asking === undefined ? null : asking.otherHolders.length > 0 ? (
         <ConfirmDialog
-          title={`Get a new copy of "${asking.name}", then recover from ${name}?`}
-          confirmLabel={restoring ? "Getting a new copy…" : "Get a new copy"}
+          title={`Get a new replica of "${asking.name}", then recover from ${name}?`}
+          confirmLabel={restoring ? "Getting a new replica…" : "Get a new replica"}
           busy={restoring}
           onConfirm={() => void newCopy(asking)}
           onCancel={() => setAsking(undefined)}
         >
           <p>
             {asking.otherHolders.map((server) => server.name).join(", ")} {asking.otherHolders.length === 1 ? "holds" : "hold"} &quot;{asking.name}&quot; too. Put back in place,
-            this backup would be a copy that went back, which they refuse. So this server gets a new copy from{" "}
+            this backup would be a replica that went back, which they refuse. So this server gets a new replica from{" "}
             {asking.otherHolders.length === 1 ? asking.otherHolders[0]?.name : "one of them"}, and keeps its own file aside for 30 days.
           </p>
           <p>Then recover from this backup ({finished}) on the database&apos;s Backups tab, to accept or discard what only the backup has.</p>
@@ -503,7 +503,7 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
         >
           {asking.onServer ? (
             <p>
-              &quot;{asking.name}&quot; goes back to how it was when this backup finished, {finished}. What was written to it since then won&apos;t be in it, and its access lists go back to how they were then too: check them after restoring. The file as it is now is kept aside for 30 days. People using it see the restored copy at once.
+              &quot;{asking.name}&quot; goes back to how it was when this backup finished, {finished}. What was written to it since then won&apos;t be in it, and its access lists go back to how they were then too: check them after restoring. The file as it is now is kept aside for 30 days. People using it see the restored database at once.
             </p>
           ) : (
             <p>The server doesn&apos;t have &quot;{asking.name}&quot;. Restoring adds it, as it was when this backup finished, {finished}.</p>

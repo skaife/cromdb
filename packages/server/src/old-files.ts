@@ -18,10 +18,10 @@ export interface OldFile {
   /** The file's last change when it was found, and the last this server knew of. */
   readonly fileChangeAt: string | null;
   readonly lastKnownAt: string;
-  /** Since a new copy took its place: when, and the name the old file is kept under in databases/replaced. */
+  /** Since a new replica took its place: when, and the name the old file is kept under in databases/replaced. */
   readonly newCopyAt: string | null;
   readonly replaced: string | null;
-  /** Since the file joined the other servers' copies, with a ticket from one that couldn't tell whether it was too old: until the first sync shows it isn't. */
+  /** Since the file joined the other servers' replicas, with a ticket from one that couldn't tell whether it was too old: until the first sync shows it isn't. */
   readonly joinedAt: string | null;
 }
 
