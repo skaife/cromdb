@@ -263,6 +263,19 @@ describe("detecting conflicts", () => {
         { weight: 5, arbitrary: fc.record({ kind: fc.constant("sync" as const), from: replica, to: replica }) },
       );
 
+      // A partial resolve, the rarest case: about one batch of 100 random
+      // programs in a thousand has none. bob resolves the conflict on replica
+      // 1 without seeing the private version there, and then alice settles
+      // it. It leaves no conflict and needs no second writer key, so it adds
+      // to neither of the other two counts.
+      const partial: Op[] = [
+        { kind: "edit", replica: 0, n: 1, private: true },
+        { kind: "edit", replica: 1, n: 2, private: false },
+        { kind: "sync", from: 0, to: 1 },
+        { kind: "resolve", replica: 1, asBob: true, pick: 0, byDeleting: false },
+        { kind: "resolve", replica: 1, asBob: false, pick: 0, byDeleting: false },
+      ];
+
       let runs = 0;
       // How often the hard cases came up, so the property can't pass vacuously.
       const seen = { conflictAtEnd: 0, writerKey: 0, partialResolve: 0 };
@@ -359,12 +372,13 @@ describe("detecting conflicts", () => {
             seen.writerKey++;
           }
         }),
-        { numRuns: 100 },
+        // The fixed program runs first and counts as a run, then 100 random ones.
+        { numRuns: 101, examples: [[partial]] },
       );
       if (process.env["CROMDB_STATS"] === "1") {
         console.log(`${count} replicas`, seen);
       }
-      expect(runs).toBe(100);
+      expect(runs).toBe(101);
       expect(seen.conflictAtEnd).toBeGreaterThan(5);
       expect(seen.writerKey).toBeGreaterThan(5);
       expect(seen.partialResolve).toBeGreaterThan(0);
