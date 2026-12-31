@@ -12,12 +12,12 @@ An embeddable, replicated, offline-first document database with vector-clock con
 > people or apps rather than silently merged, purging deleted
 > documents, with replicas that fell too far behind refused as stale,
 > backups, retiring replicas, catching a replica restored from an old
-> file, and recovering what only an old file had.
+> file, going on with it and joining it to the other replicas again,
+> and recovering what only an old file had.
 >
 > Not yet: a network transport; editing the ACL or raising the level
-> of a database that has replicas; and putting an old file back in a
-> database with more than one replica (see Backup and recovery, and
-> Known issues).
+> of a database that has replicas; and noticing every old file that was
+> put back (see Backup and recovery, and Known issues).
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
 >
@@ -333,12 +333,42 @@ These work on level-4 databases.
 - If it is all that is left of the database, adopt it: `session.openDatabase(adapter, { adopt: true })` gives it a new instance ID, retires the replica it is a backup of, and makes it writable. Replicas still in use don't know the adopted one and refuse it, so adopt only when no other replica is in use.
 - Otherwise, make a new replica from a ticket, and recover from the backup (below).
 
-**Replicas that went back.** A replica restored from an old file, a virtual machine snapshot, or a duplicate of its file has a change log that went back, and its later writes would reuse what other replicas already have. Replicas tell each other, in each hello, how far they know each other's change logs and the last few entries they saw, so a replica that went back is caught at its next sync with one that saw more of it: it refuses with `REWIND_DETECTED`, and from then on the replica takes no writes and doesn't sync. `db.syncState()` shows `rewound`. The other replicas refuse it with `REWIND_DETECTED` too. Replace it: make a new replica from a ticket, recover from the old file, and retire its instance ID.
+**Replicas that went back.** A replica restored from an old file, a virtual machine snapshot, or a duplicate of its file has a change log that went back, and its later writes would reuse what other replicas already have. Replicas tell each other, in each hello, how far they know each other's change logs and the last few entries they saw, so a replica that went back is caught at its next sync with one that saw more of it: it refuses with `REWIND_DETECTED`, and from then on the replica takes no writes and doesn't sync. `db.syncState()` shows `rewound`. The other replicas refuse it with `REWIND_DETECTED` too. Bookmarks (below) notice it earlier, before it writes anything. Replace a replica that was caught only by a sync: make a new replica from a ticket, recover from the old file, and retire its instance ID.
 
-**Putting old files back with several replicas isn't ready for real use yet.** CromDB's own way back is safe: `db.backup`, then adopt or recover, always gives the replica in use a new identity. A replica that went back by other means isn't: a database file, or a virtual machine or disk snapshot, restored in place. Two replicas that share one identity, from a ticket opened twice, are the same risk. Until such a replica is caught, the writes it makes can reuse what other replicas already hold for different versions of the same documents. A replica that syncs with it before it is caught, and doesn't already hold those versions, takes the copy's. That replica isn't caught itself. From then on it and the other replicas hold different versions of those documents, silently: no conflict is shown, no error is given, and sync doesn't bring them together. So, in a database with more than one replica:
+**Bookmarks.** Nothing inside an old file shows that it is old, so keep a bookmark outside it. `db.bookmark()` says where the replica's change log is, as plain JSON. Make one before other replicas pull from this one and one before closing, and keep the latest somewhere that isn't put back together with the file. Give it to the next opening: if an old file was put in the replica's place, that refuses with `REWIND_DETECTED` and writes nothing.
 
-- Don't restore a database file or a snapshot in place. Use `db.backup`, adopt and recover.
-- Treat backup and restore as not ready for real use yet. A fix is planned.
+```ts
+try {
+  await alice.openDatabase(adapter, { bookmark });
+} catch (error) {
+  if (!(error instanceof CromDBError) || error.code !== "REWIND_DETECTED") throw error;
+  // An old file was put in its place. Go on with it, under a new instance ID.
+  const old = await alice.openDatabase(adapter, { bookmark, adopt: true });
+  await old.create({ text: "on the old file" });
+}
+```
+
+With `adopt: true`, as above, the file keeps its content and takes writes at once, and its new changes can't be mistaken for those that were lost. Without a bookmark nothing is checked, and only a later sync may show it. After replacing the storage on purpose (a restore, an adopted backup, a new replica), open it once without the old bookmark. `inspectDatabase(adapter, bookmark)` makes the same check without opening the database.
+
+**Joining again.** The other replicas refuse a file that went on this way until it joins them:
+
+```ts
+// A replica in use gives a ticket, and its hello.
+const ticket = await office.registerReplica({ name: "Laptop" });
+const peer = await office.syncHello();
+
+// The old file joins with what it holds, and the next sync does the rest.
+const joined = await alice.openDatabase(adapter, { replicaOf: ticket, adopt: true, peer });
+await sync(joined, office);
+```
+
+An old file that is put back rejoins the swarm as a new replica. What only it held goes out, what it lacked comes in, and documents changed on both sides become ordinary conflicts. The access lists are the other replicas'; `db.accessDifferences()` shows how its own differed. A file that was away longer than deletions are kept is refused with `STALE_REPLICA`, and one written to after it went back, before that was noticed, with `REWIND_DETECTED`. Nothing is written then: make a new replica from the ticket, which is still unused, and recover from the file. A file last used by engine 0.8.2 or earlier may count as too old sooner, because it lacks a record this needs. Joining is for a file that takes its replica's place, not for a duplicate of a file still in use: the identities it had are retired everywhere.
+
+The whole program is in [packages/engine/examples/old-file.ts](packages/engine/examples/old-file.ts).
+
+**One clock, two contents.** When a sync brings a version with the same vector clock as the one here but other content, which happens after an old file was written to unnoticed, each replica keeps its own and lists the other among `db.suspects()`, with `sameClock` true. Accepting or discarding it on one replica settles it on all of them.
+
+**What a bookmark can't show.** A whole machine put back, with the bookmark on it; a machine resumed from a snapshot with its memory; and one file or ticket used twice, by two replicas at once. See [Known issues](#known-issues).
 
 **Retiring.** `db.retireReplica(instanceId)`, admin only, retires another replica for good: every replica that learns of it, through sync, refuses that replica, and the replica itself, once it pulls its own retirement, takes no writes and doesn't sync. If two admins write the same registration at once, retired wins. `db.replicas()` shows a retired replica's `status` as `"retired"`, once the retirement has reached that replica. Retire a replica only once the replicas it introduced have synced with others, since until then only it can vouch for them.
 
@@ -358,7 +388,7 @@ A person decides each one. `suspect.accept({ ifVersion: suspect.current })` writ
 
 ### Conflicts
 
-Each document carries a vector clock, so replicas can tell an edit that follows another from two edits made independently. Independent edits are never silently merged or dropped. Every replica picks the same version as the primary, the one `get` and `find` return, and keeps the others as conflict versions.
+Each document carries a vector clock, so replicas can tell an edit that follows another from two edits made independently. Independent edits are never silently merged or dropped. The one exception is an old file put back without being noticed: see [Known issues](#known-issues). Every replica picks the same version as the primary, the one `get` and `find` return, and keeps the others as conflict versions.
 
 A person or the app resolves the conflict: `conflict()` lists the versions, and `resolveWith`, `resolveWithContent` or `resolveByDeleting` writes one version that replaces them. `find({ inConflict: true })` lists documents waiting for a decision. Saving a document that is still in conflict works, and its result has `editedThroughConflict: true`, so the app can prompt the user to resolve it. A resolve call reports the same way: it is true when versions the user can't read are left in conflict.
 
@@ -374,26 +404,34 @@ CromDB's own failures throw `CromDBError`, whose `code` says what went wrong, su
 
 ## Known issues
 
-Two problems come from getting data back: restoring and recovering. A
-power cut could cause the first one too, in 0.8.1 and earlier. Both are
-planned to be fixed in a later release of the engine.
+- **An old file nobody noticed.** A replica whose file went back (an old
+  file, volume or snapshot put back in place, or one ticket or file used by
+  two replicas) can write versions with vector clocks other replicas already
+  hold for other versions. With a bookmark (see
+  [Backup and recovery](#backup-and-recovery)) this is noticed at the next
+  opening, before anything is written, and every version is kept. Without
+  one, or in the cases a bookmark can't show, a document changed on both
+  sides ends up like this:
+  - Changed as many times after the file went back as it had been in what
+    was lost: the clocks are equal, both versions are kept, and a person
+    chooses (`sameClock`, above).
+  - Changed fewer times: the clock is lower, so the version counts as an
+    earlier one. A sync drops the old file's version, and `db.recover`
+    counts it as known.
+  - Changed more times: the clock is higher, so the old file's version
+    replaces the one the other replicas hold, with no conflict.
 
-- **A replica that went back.** A database file, a Docker volume or a
-  virtual machine snapshot put back in place outside CromDB, or a replica
-  ticket opened twice, can write versions that another replica already
-  holds under the same vector clock. Replicas that sync with it before it
-  is caught can then hold different versions of the same documents, with
-  no conflict shown. CromDB's own backup and restore aren't affected: a
-  restored replica always takes a new identity. With more than one replica,
-  never put a file, volume or snapshot back in place (see
-  [Backup and recovery](#backup-and-recovery)).
-  In 0.8.1 and earlier, a power cut or a crash of the operating system
-  could do the same to a replica nobody touched: its last commits could be
-  lost after another replica had pulled them. A crash of the app alone
-  couldn't. From 0.8.2 a commit is on the disk before the write returns
-  (see [Storage](#storage)). To check two replicas that may differ already,
-  make a backup of one and recover from it on the other: from 0.8.2, each
-  document that differs shows as a suspect.
+  In the last two cases nothing is reported: an edit is gone, and nobody is
+  told. If three different versions have one clock, the third may not be
+  shown. In a database below level 4, each replica keeps its own version in
+  the first case, and nothing is reported there either. CromDB's own backup,
+  adopt and recover aren't affected.
+
+  The case to watch for is a whole machine put back and then used offline:
+  the bookmark went back with the file, and no sync has shown yet that the
+  file is old. After putting back a whole machine, let it sync before anyone
+  saves on it. A sync with a replica that saw more of its log refuses with
+  `REWIND_DETECTED`, and then nothing is lost without a word.
 - **A suspect accepted late.** If a suspect from recovering is left
   undecided for longer than the database's purge time, and meanwhile the
   document is deleted and purged, accepting the suspect can bring the
@@ -403,7 +441,7 @@ planned to be fixed in a later release of the engine.
 ## Limitations
 
 - A stale replica can't be brought back by itself: pull into it from a replica that hasn't purged as far, or replace it with a new replica and recover from it.
-- A replica restored from an old file or a snapshot is caught at its next sync with a replica that saw more of its log. A replica that syncs with it before then can end up holding different versions of some documents than the others, for good and without a conflict being shown. With more than one replica, don't restore files or snapshots in place; use backup, adopt and recover (see Backup and recovery). A fix is planned.
+- An old file put back is noticed only with a bookmark kept outside it, or at a later sync with a replica that saw more of its log. Changes written before it is noticed can be dropped, or replace others, without a conflict being shown (see Known issues).
 - A replica only one retired replica knows about can't be accepted by the others: introduce it again from a replica they know.
 - Backup and recover read the whole database into memory, as sync and purge do.
 - No network transport (see Replicas and sync).

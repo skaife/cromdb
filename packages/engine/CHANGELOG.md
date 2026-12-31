@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0
+
+An old file of a replica that someone puts back in its place no longer has to cost anything: a bookmark notices it, the file goes on under a new instance ID, and it joins the other replicas again with everything it holds. No new level: 0.8.2 and 0.9.0 replicas sync both ways as before.
+
+- `db.bookmark()` says where a replica's change log is, as plain JSON to keep outside its storage (type `Bookmark`). `session.openDatabase(adapter, { bookmark })` refuses with `REWIND_DETECTED`, and writes nothing, if an old file was put in the storage's place since. `inspectDatabase(adapter, bookmark)` makes the same check without opening the database (type `DatabaseInspection`).
+- `openDatabase(adapter, { bookmark, adopt: true })` goes on with an old file: it keeps its content, gets a new instance ID and takes writes at once.
+- `openDatabase(adapter, { replicaOf: ticket, adopt: true, peer })` joins such a file to the replicas in use, with what it holds. What only it had goes out with the next syncs, what it lacked comes in, and documents changed on both sides become ordinary conflicts. A file that is too old, or that was written to before it was noticed, is refused (`STALE_REPLICA`, `REWIND_DETECTED`) with nothing written and the ticket unused.
+- When a sync brings a version with the same vector clock as the one here but other content, both are kept: the other is listed among `db.suspects()` with `sameClock` true, and accepting or discarding it on one replica settles it on all of them. Before, each replica kept its own and nothing said so.
+- `db.accessDifferences()` lists access lists another replica had that aren't in use here, and `db.dismissAccessDifferences()` forgets them (type `AccessDifference`).
+- A hello now carries the sender's own registration. `db.introducePeer(hello)` takes in a replica this one doesn't know, when the app has another reason to know it belongs to the database. It is accepted only if an active replica this one knows wrote the registration.
+- Suspects that still wait for a decision stay with a replica that joins again.
+- New in the README: the words database, replica, swarm and copy, bookmarks and joining again, exactly what can still go wrong when nobody notices an old file (Known issues), and `examples/old-file.ts`.
+
+To look out for: a replica on 0.8.2 or earlier can't take in a replica it doesn't know from its hello. If its only peer gets a new instance ID, it refuses that peer until it is upgraded or syncs with a replica that knows the new one.
+
 ## 0.8.2
 
 Three fixes: writes a power cut could take back, changes recover left out without saying so, and settings that could stay different on different replicas. No new level and no new format: 0.8.1 and 0.8.2 replicas sync both ways as before.

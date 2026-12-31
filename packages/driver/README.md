@@ -108,21 +108,40 @@ exactly, with `details.known` set to false, never renamed.
   only). Every replica that learns of it through sync refuses it, and it takes
   no writes and doesn't sync once it learns. `replicas.list` gives each
   replica's `status`, `active` or `retired`, and `introducedBy`.
+- **bookmark**: `sync.bookmark` says where a database's change log is, as
+  plain JSON to keep outside its storage. `database.inspect` looks at storage
+  without opening it for use or writing to it, and with a bookmark says
+  whether the storage went back since (`wentBack`), so whether someone put an
+  old file in its place. `database.adopt` with the bookmark goes on with such
+  storage under a new instance ID. Take a new bookmark before a peer exports,
+  so no peer holds a change the bookmark doesn't cover.
+- **join**: `database.join` opens storage that already holds the database as
+  a new replica of the swarm the ticket is from, keeping what it holds: its
+  changes go out and what it missed comes in with the next syncs. Pass `peer`,
+  the hello of the replica that gave the ticket, so storage that is too old
+  is refused at once (`STALE_REPLICA`) with nothing written. `sync.introduce`
+  takes in the new identity a peer's hello carries, for a replica this one
+  doesn't know; the caller vouches for it. `acl.differences` lists access
+  lists another replica had that aren't in use here, and
+  `acl.dismissDifferences` forgets them. A suspect with `sameClock` is a
+  version a sync brought that has the clock of the one here but other content.
 - **space**: `database.space` gives the storage's `totalBytes` and
   `freeBytes`, the space `database.compact` would give back. Like compact, it
   takes no principal.
 
 `sync.state` also says whether the replica is a backup (`backupOf`), went back
-(`rewound`: it was restored or copied, and a sync caught it) or is retired
+(`rewound`: an old file of it was put back, or its file is used twice, and a
+sync caught it) or is retired
 (`retired`). Those three are permanent: such a replica reads, but takes no
-writes and doesn't sync.
+writes and doesn't sync, until `database.join` gives a retired one a new
+identity.
 
 ## Capabilities and versions
 
 `driver.info` gives the interface version (0 for all of 0.x) and the
 driver's capabilities: `documents`, `conflicts`, `sync`, `acl`, `replicas`,
-`tickets`, `purge`, `compact`, `raise`, `backup`, `recover`, `retire` and
-`space`. An operation whose capability the
+`tickets`, `purge`, `compact`, `raise`, `backup`, `recover`, `retire`,
+`space`, `bookmark` and `join`. An operation whose capability the
 driver doesn't declare, or an unknown operation, is refused with
 `NOT_SUPPORTED`, which names it.
 

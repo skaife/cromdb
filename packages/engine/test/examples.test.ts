@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { main as basic } from "../examples/basic.js";
 import { main as conflicts } from "../examples/conflicts.js";
 import { main as customTransport } from "../examples/custom-transport.js";
+import { main as oldFile } from "../examples/old-file.js";
 import { main as replication } from "../examples/replication.js";
 
-const EXAMPLES = ["basic", "replication", "conflicts", "custom-transport"] as const;
+const EXAMPLES = ["basic", "replication", "conflicts", "custom-transport", "old-file"] as const;
 
 async function output(main: () => Promise<void>): Promise<string[]> {
   const lines: string[] = [];
@@ -103,6 +104,11 @@ describe("examples", () => {
   it("custom transport", async () => {
     const lines = await output(customTransport);
     expect(lines).toEqual(["syncing at level 4", "b applied 1 change(s) from a", "a applied 2 change(s) from b", "a has 2 documents, b has 2"]);
+  });
+
+  it("old file", async () => {
+    const lines = await output(oldFile);
+    expect(lines).toEqual(["office: after, before, on the old file", "laptop: after, before, on the old file"]);
   });
 
   it("every code block in the README comes from an example", () => {

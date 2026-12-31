@@ -30,7 +30,7 @@ export function OldFilesSection({ status }: { status: Status }) {
             <li>
               On the <Link to="/server/backups">Backups</Link> page, back up now, so what was saved here since is kept.
             </li>
-            <li>Set this server up anew and join it to the deployment again: the guide&apos;s &quot;Restoring a server that syncs&quot; shows how.</li>
+            <li>Set this server up anew and join it to the deployment again: the guide&apos;s &quot;Restoring when servers sync&quot; shows how.</li>
             <li>Add its databases, then recover each from that backup.</li>
           </ol>
         </>

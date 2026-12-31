@@ -2,6 +2,47 @@
 
 CromDB Server, the `@cromdb/server` package and the `ghcr.io/skaife/cromdb-server` image. Each release is tagged `server-vX.Y.Z`. While it is 0.x, a release may change settings or behavior; this file says what to look out for.
 
+## 0.8.0
+
+An old database file that someone puts back is noticed at the next start, and one button brings it up to date with everything that was saved in it.
+
+To look out for:
+
+- Back up with 0.7.1 before you upgrade, as always.
+- Several servers: update one at a time, and wait until each syncs again before the next. 0.7.1 and 0.8.0 servers sync with each other. Where every server is linked only to one in the middle, a 0.7.1 server refuses a database of that middle server after it got a new identity there, until it is updated too. Then it goes on by itself.
+- Keep the backups on another volume than the data, as the Docker guide's `compose.yaml` does. The server now keeps a small record there too, to notice a whole data volume put back.
+- Names in the API that called a replica or a backup a copy have changed, and the old ones are gone: see Breaking changes in the API below. Reading, saving and finding documents, conflicts, people and signing in are as before, so an app on `@cromdb/client` 0.1.0 that uses only those works as it is.
+- A database no longer waits for a first sync after every start. Only one whose file the server can't tell is the latest still waits. Changes to people and invitations wait as before.
+
+New:
+
+- The server notices an old file of a database put back, before it writes to it, and goes on with it: people can read and save. The Status page and the database's page say what was found and from when it is.
+- Bring it up to date, on the database's page, joins the file to the other servers' replicas again. What was saved in it goes out, what it lacked comes in, and a document changed on both sides is a conflict to settle. If the file is too old for that, a new replica takes its place and the file is kept for 30 days to recover from.
+- Get a new replica does the same for a replica that takes no changes: it keeps what the file holds when it can.
+- When two servers hold different versions of a document that look the same to a sync, each shows the other's to the database's admins on the Backups tab, and choosing on one server settles it on all. Access lists that differ this way are shown on the database's page.
+- The API has `listAccessDifferences`, `dismissAccessDifferences` and `oldFileDone`; a database has `oldFile`, a suspect `sameClock` and `fromName`, and the server's status what it found at its start.
+
+Breaking changes in the API, old name and new name:
+
+- `POST /api/v0/server/databases/{catalogId}/new-copy` is now `POST /api/v0/server/databases/{catalogId}/new-replica`, and its operation `getNewCopy` is `getNewReplica`.
+- A database's `newCopy` is now `newReplica`.
+- `thisCopy`, in a database's list of replicas, is now `thisReplica`.
+- `copies`, in a database's backups (`GET /api/v0/databases/{databaseId}/backups`), is now `backups`, and `ofThisCopy` in each is `ofThisReplica`.
+- The schema `NewCopyMade` in `openapi.json` is now `NewReplicaMade`.
+
+What servers send each other hasn't changed.
+
+Changed:
+
+- One set of words everywhere: a database, its replicas, the swarm (all the replicas of one database, nothing to do with Docker Swarm), a copy (a different database) and the deployment. What was called a server's copy of a database is now its replica. Get a new copy is now Get a new replica.
+
+Fixed:
+
+- Getting a second new replica of a database no longer drops versions that still wait for a decision on the Backups tab.
+- A server learns of another's new replica also when the server that made it isn't linked to it.
+
+Known limits: the server can't notice a whole machine put back, the data and backups volumes put back together, a machine resumed from a snapshot, or two running clones of one server. The [README](https://github.com/skaife/cromdb/blob/main/packages/server/README.md#known-issues-in-recovery) says what can go wrong then. This is engine 0.9.0 (see [its changes](https://github.com/skaife/cromdb/blob/main/packages/engine/CHANGELOG.md)).
+
 ## 0.7.1
 
 Fixes for changes a power cut could take back, for recovering, and for a database's settings on several servers, and clearer messages.

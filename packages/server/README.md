@@ -9,7 +9,7 @@
 > databases, synced with each other. Not for production use. Its shapes
 > may change before 1.0.
 
-CromDB Server will serve CromDB databases to people over HTTP, with logins
+CromDB Server serves CromDB databases to people over HTTP, with logins
 through an OpenID Connect provider such as Keycloak. It reaches every
 database, including its own, through a CromDB [driver](../driver/README.md)
 ([level 4](../driver-level-4/README.md)), never through the engine or SQLite
@@ -81,7 +81,9 @@ or [@cromdb/vue](https://github.com/skaife/cromdb/blob/main/packages/vue/README.
   deployment with how this one syncs with it (when the next try is, after
   failures, and the days left before a shared replica may go stale), Sync now,
   links, Remove, the directory's home, and what waits for a first sync
-  since the server started (see Servers that sync). A server waiting to join
+  since the server started (see Servers that sync). An old database file
+  that was put back is shown on Status and on the database's page, with one
+  button to bring it up to date (see An old file put back). A server waiting to join
   shows a waiting screen instead, with both servers' fingerprints. Leaving
   a screen with unsaved changes asks first. See The admin UI below.
 - `cromdb-server config list | get KEY | set KEY VALUE` reads and changes the
@@ -94,6 +96,9 @@ or [@cromdb/vue](https://github.com/skaife/cromdb/blob/main/packages/vue/README.
   `cromdb-server backup` for a stopped one; restoring one database while
   the server runs, and a whole server with `cromdb-server restore`; and
   recovering what only an old file of a database has (see Backups).
+- Noticing at a start that an old file of a database was put back, going on
+  with it, and bringing it up to date from another server with what was
+  saved in it (see An old file put back).
 - Retiring a replica of a database, for good (see The API).
 - One program at a time per data directory: the server and every command
   lock its database files while they run (see The data directory).
@@ -222,28 +227,54 @@ another server's changes of it, the fewest of them, red under 7. A replica
 that takes no changes for longer than that may miss deletions another replica
 has purged, and then it is stale.
 
-**After a start.** A server that was stopped may have been put back from an
-old file. So after a start, a database another server holds
-takes no changes until this server has synced it once with one of them
-(either server running the link): `503 SYNC_PENDING` with `Retry-After`,
-and its page says so. Reading works. The directory waits the same way for
-changes people make: invitations, enabling and disabling, server admins,
-and a first login of someone invited (logins of people the server knows
-work). A server alone, or one that has just joined, waits for nothing. A
-server admin can take changes at once (Take changes now, on the Servers
-page or the database's page, or `POST /api/v0/server/writes/take`),
-logged with who, when they know the server's replicas are as they were.
+**After a start.** A database takes changes from the first moment: the
+server knows from its bookmark whether the file is the latest (see An old
+file put back). (0.7.1 and earlier made every shared database wait for a
+first sync.) Two things wait until this server has synced once with another
+server that holds them, whichever of the two runs the link:
 
-**A bad replica.** A replica here that is stale, went back, or is a backup put in
-place gets a new replica from another server that holds the database: Get a
-new replica, on its page (server admins), or
-`POST /api/v0/server/databases/{id}/new-replica`. The other server retires
-this server's replica and makes a ticket, and the new replica takes its place;
-the old file is kept in `databases/replaced` for 30 days, to recover from
-(see Recovering). Over a link this server runs it is done at once; when the
-other server runs the link, it comes in that server's next round. This is
-also what to do on a database's home whose replica went bad: the home stays
-where it is, with its new replica.
+- The directory, for changes people make: invitations, enabling and
+  disabling, server admins, and a first login of someone invited. Logins of
+  people the server knows work.
+- A database whose bookmark is missing or damaged, if another server holds
+  it. Reading works, and its page says so.
+
+A change meanwhile answers `503 SYNC_PENDING` with `Retry-After`. A server
+alone, or one that has just joined, waits for nothing. If no other server
+can be reached, a server admin who knows that nobody put an old file back
+can take changes at once (Take changes now, on the Servers page or the
+database's page, or `POST /api/v0/server/writes/take`), logged with who.
+
+**One version on each side.** Two servers can hold different versions of a
+document that look the same to a sync, after an old file was put back and
+written to without being noticed. When a sync brings such a version, each
+server keeps its own in use and shows the other to the database's admins, on
+the Backups tab. Choosing on one server settles it on all of them. Access
+lists that differ this way are shown on the database's page, naming the
+other server, and Keep this server's lists on the database's home settles
+them.
+
+**Whom this protects against.** Only let servers you trust into a
+deployment:
+
+- A server of the deployment that runs deliberately altered software is not
+  protected against. It holds the databases it was given, and the others
+  believe what it says about them.
+- A server that hasn't heard yet that another server or a replica was
+  removed can't act on it. It takes changes from that replica until the news
+  arrives, and what it took stays.
+
+**A bad replica.** A replica here that is stale, went back, was retired, or
+is a backup put in place is brought up to date from another server that
+holds the database: Bring it up to date or Get a new replica, on its page
+(server admins), or `POST /api/v0/server/databases/{id}/new-replica`. The other
+server retires the identity this replica had and makes a ticket. If the file
+can, it joins the others again with everything it holds. If it can't (see
+When a file is too old), a new replica takes its place, and the old file is
+kept in `databases/replaced` for 30 days, to recover from (see Recovering).
+Over a link this server runs it is done at once; when the other server runs
+the link, it comes in that server's next round. This is also what to do on a
+database's home whose replica went bad: the home stays where it is.
 
 **Removing a server.** Remove, on the Servers page, is for a server that is
 gone for good, never for one that is only offline. It is permanent: the
@@ -443,9 +474,10 @@ that went on without it.
 
 ### Restoring when servers sync
 
-A restored replica has a new instance ID, which the other servers don't know,
-and a data volume or a snapshot put back as it was holds replicas that went
-back, which they refuse for good. So once servers sync:
+A restored replica has a new instance ID, which the other servers don't
+know. And in a whole data volume or a snapshot put back as it was, the
+replica of the directory went back too, and the other servers refuse it for
+good. So once servers sync:
 
 - **One database other servers hold:** on the Backups page, its row in a
   set offers Get a new replica, then recover, instead of Restore (`POST
@@ -463,7 +495,67 @@ back, which they refuse for good. So once servers sync:
   back from its set. Its changes then wait for a sync that can't come: take
   changes now on its Servers page, and remove the servers that are gone.
 - Never put an old volume or a snapshot of a server back once it syncs with
-  others: its replicas went back, and every one of them is refused.
+  others: its replica of the directory is refused, and the server has to be
+  set up anew. One database file is another matter: see An old file put back.
+
+### An old file put back
+
+Someone may put an old file of one database back into `databases/`, from a
+file backup of the machine, say. The server notices at its next start,
+before it writes anything to the file.
+
+**How it notices.** For each database the server keeps a bookmark: how far
+its changes had come. It is saved every few seconds while the database
+changes, and always before a change leaves for another server. One bookmark
+is in the data directory's `bookmarks` folder, and a second, saved about once
+a minute, in the backups folder's `bookmarks`, so a whole data directory put
+back is noticed too. Keep the backups on another volume than the data. If a
+bookmark can't be saved, the Status page says so.
+
+**What happens then.** The server goes on with the old file under a new
+identity, so nothing saved in it can be mistaken for something the lost
+file held. People can read and save. Nothing syncs with the other servers
+until the replica is brought up to date. The log, the Status page and the
+database's page say what was found, with the time of the file's last change
+and of the last change this server knew of.
+
+**What the button does.** Bring it up to date, on the database's page
+(server admins), joins the file to the other servers' replicas again as a
+new replica of the swarm. What was saved in the old file goes out to the
+others, and what it lacked comes in. A document changed on both sides becomes
+an ordinary conflict. The access lists are the ones the other servers have;
+if the file's were different, the page shows how. There is nothing else to
+do. If the other server runs the link, this happens in its next round.
+
+**When a file is too old.** A file can't join when it was away longer than
+deletions are kept (Purge deletions after, on the Settings tab), or when it
+was written to after it went back without that being noticed, and another
+server then refused it. The same button then puts a new replica in its place
+and keeps the old file for 30 days. One step is left: on the database's
+Backups tab, choose Recover from this file and decide each suspect. Then
+choose Done with the old file. A file last used by 0.7.1 or earlier may
+count as too old sooner, because it lacks a record this needs.
+
+**When no other server holds the database.** The server goes on with the old
+file, and everything works. If there is a backup from after the file's last
+change, recover from it on the Backups tab, then choose Done with the old
+file.
+
+**What is lost.** Changes that were only in the newer file, and had reached
+no other server and no backup, went with that file.
+
+**What isn't noticed:**
+
+- A whole machine put back, or the data and the backups put back together:
+  the bookmarks went back with the files.
+- A machine resumed from a snapshot with its memory: the server never
+  started, so it never looked.
+- Two running clones of one server: each has its own files and bookmarks,
+  and both go on under one identity. Never run a clone of a server that is
+  still in use.
+
+Another server may still catch these at a sync. See Known issues in recovery
+for what can go wrong before that.
 
 ### Recovering
 
@@ -500,24 +592,31 @@ it gets a new replica instead (`409 ADOPT_REFUSED`).
 
 ### Known issues in recovery
 
-Two problems come from restoring and recovering. A power cut could cause
-the first one too, in 0.7.0 and earlier. Both are planned to be fixed in a
-later release of the engine.
+- **An old file nobody noticed.** The server notices an old file put back at
+  its start, and then no version is lost: see An old file put back. In the
+  cases listed there under What isn't noticed, or after a server admin took
+  changes without waiting while an old file was in place, changes made in the
+  old state can use version stamps another server already holds for other
+  changes. What happens to a document that was changed on both sides then
+  depends on how many times:
+  - As many changes in the old state as were lost: both versions are kept,
+    and an admin chooses (see One version on each side).
+  - Fewer: the version from the old state counts as an earlier one and is
+    dropped when it syncs, without a word. Recovering from that file doesn't
+    show it either.
+  - More: it counts as a later one and takes the place of the other server's
+    version, without a word.
 
-- **A replica that went back.** A database file, a volume or a snapshot put
-  back in place outside CromDB can write versions that another server
-  already holds under the same version stamp. Servers that sync with it
-  before it is caught can then hold different versions of the same
-  documents, with no conflict shown. The server's own backups and restore
-  aren't affected: a restored replica always takes a new identity. Never put
-  an old volume or a snapshot of a server back once it syncs with others
-  (see Restoring when servers sync). A server holds its writes after a
-  start until it has synced, which catches most such replicas before they
-  write anything.
-  In 0.7.0 and earlier, a power cut or a crash of the machine could do the
-  same to a replica nobody touched: its last changes could be lost after
-  another server had them. From 0.7.1 a change is on the disk before the
-  server says it is saved.
+  If three different versions have one stamp, the third may not be shown.
+
+  The case to watch for is a whole machine put back and then used offline:
+  its bookmarks went back with it, so it takes changes from its start, and no
+  sync has shown yet that it is old. Never put a machine, a volume or a
+  snapshot of a server back once it syncs with others (see Restoring when
+  servers sync). If it happened anyway, let it sync before anyone saves on
+  it: keep people off it until its Servers page shows a sync with a server
+  that holds its databases. A server that saw later changes of it then
+  refuses it, and nothing is lost without a word.
 - **A suspect accepted late.** If a suspect is left undecided for longer
   than the database's purge time, and meanwhile the document is deleted
   and purged, accepting the suspect can bring the document back on this
@@ -548,6 +647,13 @@ now and copy the data directory somewhere safe (a newer server may convert
 the data at its first start, and an older one can't open it afterwards),
 check out the new `server-vX.Y.Z`
 tag, run `npm ci` and `npm run build`, and start it again.
+
+Update the servers of a deployment one at a time, and wait until each one
+syncs again (its row on the Servers page) before the next. 0.7.1 and 0.8.0
+servers sync with each other meanwhile. One thing waits: where every server
+is linked only to one in the middle, a 0.7.1 server refuses that middle
+server's database after it got a new identity (an old file put back, or a new
+replica), until it is updated to 0.8.0 itself. Then it goes on by itself.
 
 ### Releasing
 
@@ -773,7 +879,7 @@ Databases (`{db}` is the database's ID):
 - `POST /databases` (server admins): makes a database. You are its first
   admin, creator, writer and reader, and nobody else has access until you
   change its ACL. `cromdb-server` is an admin too, for syncing between
-  servers later.
+  servers and for maintenance.
 - `GET /databases/{db}`: one database, with what you may do in it. Both
   give its `state`: `ok`, or `stale`, `backup`, `rewound` or `retired` for
   a replica that takes no changes. Every route that would change such a
@@ -810,7 +916,11 @@ Databases (`{db}` is the database's ID):
   `POST /databases/{db}/recover`, `GET /databases/{db}/suspects`, and
   `POST .../suspects/{key}/accept`, `/accept-content` and `/discard` (see
   Recovering). `POST /databases/{db}/adopt` (server admins) makes a backup
-  put in place the live replica.
+  put in place the live replica. `POST /databases/{db}/old-file/done` (server
+  admins) ends the notice of an old file put back.
+- `GET /databases/{db}/access-differences` (the database's admins): access
+  lists another replica had that aren't in use here, and
+  `POST .../access-differences/dismiss` when they have been seen.
 
 Documents, in a database you can see:
 

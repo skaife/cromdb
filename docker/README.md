@@ -447,13 +447,34 @@ Restoring the database from one of those sets is the way back, or, when
 other servers hold it, a new replica from one of them. Once a backup
 includes it again, its old sets are removed as usual.
 
+### An old database file put back
+
+If someone puts an old file of a database back into the data volume, the
+server notices at its next start. It goes on with the file, so people can
+read and save, and the Status page and the database's page say so.
+
+- **Another server holds the database:** choose Bring it up to date on the
+  database's page. What was saved in the old file goes out to the others,
+  and what it lacked comes in. If the page then says one step is left, the
+  file was too old for that: recover from it on the Backups tab.
+- **No other server holds it:** recover from the newest backup set on the
+  Backups tab, then choose Done with the old file.
+
+The server keeps a record of how far each database had come in both volumes,
+so it can notice even the whole data volume put back, but not both volumes
+put back together, a whole machine put back, or a machine resumed from a
+snapshot. Never run two clones of one server. The server README's
+[An old file put back](../packages/server/README.md#an-old-file-put-back)
+says more.
+
 ### Copying the whole volume (one server only)
 
 This copies the volume `cromdb-data` as it is, and puts it back in place.
 That is right for a server on its own, and for moving one to another
 machine as long as the old one is never started again. Never put such an
 archive back once the server syncs with others: its replica of the directory
-would have gone back, and the other servers would refuse it for good. A
+would have gone back, and the other servers would refuse it for good. The
+Status page says so if it happens. A
 server that syncs is set up anew instead, and its databases recovered from
 its backup sets: the server README's
 [Restoring when servers sync](../packages/server/README.md#restoring-when-servers-sync)
@@ -519,6 +540,12 @@ An upgrade replaces the container. The data stays in the volume.
 While CromDB is 0.x, a new version may change settings or behavior; read
 its notes before upgrading.
 
+With several servers, update one at a time, and wait until each syncs again
+(the Servers page) before the next. Where every server is linked only to one
+in the middle, a 0.7.1 server refuses a database of that middle server after
+it got a new identity there, until it is updated too. Then it goes on by
+itself.
+
 To hear of a new version, turn on Updates in the admin UI's Settings. The
 server then asks GitHub about once a day whether a newer version is
 published, and the Status page says so, with these steps. It sends nothing
@@ -582,10 +609,15 @@ be reachable from it. Every server is listed on each one's Servers page,
 with how the last sync went. When a server can't be reached, it is tried
 less often, up to every 15 minutes, until it answers again.
 
-After a restart, a database another server holds takes no changes until
-the restarted server has synced it with one of them, which normally takes
-a few seconds; reading works meanwhile. If the other servers can't be
-reached, a server admin can take changes at once on the Servers page.
+After a restart, databases take changes at once. Changes to people and
+invitations wait until the restarted server has synced with another one,
+which normally takes a few seconds. If the other servers can't be reached, a
+server admin can take changes at once on the Servers page.
+
+**Only let servers you trust into a deployment.** One that runs deliberately
+altered software is not protected against. And a server that hasn't heard yet
+that another was removed takes changes from it until the news arrives; what
+it took stays.
 
 ### Proxies between servers
 
@@ -601,8 +633,8 @@ holds. A database on two servers is in the sets of both. Copy each
 server's sets somewhere else, as for one server (see [Backups](#backups)).
 
 Never put a server that syncs back from a set, or from an archive of its
-data volume, while other servers run: its replicas would be ones that went back,
-and the other servers refuse them for good. The server README's
+data volume, while other servers run: its replica of the directory would have
+gone back, and the other servers refuse it for good. The server README's
 [Restoring when servers sync](../packages/server/README.md#restoring-when-servers-sync)
 says what to do instead, for one database, for a whole server, and for
 when every server is gone.
@@ -634,25 +666,19 @@ each from the newest set on its Backups tab.
 
 ### Known issues in recovery
 
-Two problems come from restoring and recovering. A power cut could cause
-the first one too, in 0.7.0 and earlier. Both are planned to be fixed in a
-later release.
-
-- **A replica that went back.** An old `cromdb-data` volume, or a snapshot
-  of the machine, put back in place can write versions that
-  another server already holds under the same version stamp. Servers that
-  sync with it before it is caught can then hold different versions of
-  the same documents, with no conflict shown. Restoring from the server's
-  own backup sets isn't affected: a restored replica always takes a new
-  identity. Never put an old volume or a snapshot of a server back once it
-  syncs with others (see
+- **An old state nobody noticed.** The server notices an old database file
+  or an old data volume at its start. It can't notice both volumes put back
+  together, a whole machine put back, a machine resumed from a snapshot, or
+  two running clones of one server. Changes made in such a state can take the
+  place of another server's changes to the same documents, or be dropped,
+  without a word. The server README's
+  [Known issues in recovery](../packages/server/README.md#known-issues-in-recovery)
+  says exactly when. The case to watch for is a whole machine put back and
+  then used while it can't reach the other servers: after putting back a
+  whole machine, let it sync before anyone saves on it. Restoring from the server's own backup sets isn't
+  affected. Never put a volume or a snapshot of a server back once it syncs
+  with others (see
   [Copying the whole volume](#copying-the-whole-volume-one-server-only)).
-  A server holds its writes after a start until it has synced, which
-  catches most such replicas before they write anything.
-  In 0.7.0 and earlier, a power cut or a crash of the machine could do the
-  same to a replica nobody touched: its last changes could be lost after
-  another server had them. From 0.7.1 a change is on the disk before the
-  server says it is saved.
 - **A suspect accepted late.** If a suspect is left undecided for longer
   than the database's purge time, and meanwhile the document is deleted
   and purged, accepting the suspect can bring the document back on that
