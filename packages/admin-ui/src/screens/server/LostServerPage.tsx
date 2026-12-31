@@ -72,11 +72,11 @@ export function LostServerPage() {
   const here = heldHere(view, catalog);
   const others = exposures(view, catalog);
 
-  const getNewCopy = async (held: HeldHere) => {
+  const getNewReplica = async (held: HeldHere) => {
     setBusy(true);
     setMessage(undefined);
     try {
-      const { data } = await api("getNewCopy", { params: { catalogId: held.entry.databaseId } });
+      const { data } = await api("getNewReplica", { params: { catalogId: held.entry.databaseId } });
       setMessage({
         kind: "notice",
         text:
@@ -258,7 +258,7 @@ export function LostServerPage() {
           title={`Get a new replica of "${asking.entry.name}"?`}
           confirmLabel={busy ? "Getting a new replica…" : "Get a new replica"}
           busy={busy}
-          onConfirm={() => void getNewCopy(asking)}
+          onConfirm={() => void getNewReplica(asking)}
           onCancel={() => setAsking(undefined)}
         >
           <p>

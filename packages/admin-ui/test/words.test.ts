@@ -9,8 +9,8 @@ import { expect, it } from "vitest";
 
 const SRC = join(import.meta.dirname, "../src");
 
-/** Where the word is right: copying something by hand, and a field of the API. */
-const ALLOWED = [/ to copy\b/g, /Couldn't copy here; select the ID and copy it/g, /\bCopy the sets somewhere else\b/g, /^\s*Copy$/g, /\.copies\b/g, /\["copies"\]/g];
+/** Where the word is right: copying something by hand. */
+const ALLOWED = [/ to copy\b/g, /Couldn't copy here; select the ID and copy it/g, /\bCopy the sets somewhere else\b/g, /^\s*Copy$/g];
 
 /** The lines with "copy" or "copies" where it isn't. */
 function wrong(text: string): string[] {

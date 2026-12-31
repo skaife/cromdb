@@ -17,7 +17,7 @@ export function OldFilesSection({ status }: { status: Status }) {
   const { dataProblem, backupsProblem, unchecked } = status.bookmarks;
   const items: { key: string; body: ReactNode }[] = [];
 
-  if (directoryWentBack || oldFiles.some(({ oldFile }) => oldFile.found === "backups" && oldFile.newCopyAt === null)) {
+  if (directoryWentBack || oldFiles.some(({ oldFile }) => oldFile.found === "backups" && oldFile.newReplicaAt === null)) {
     items.push({
       key: "data",
       body: directoryWentBack ? (
@@ -46,7 +46,7 @@ export function OldFilesSection({ status }: { status: Status }) {
     items.push({
       key: databaseId,
       body:
-        oldFile.newCopyAt !== null ? (
+        oldFile.newReplicaAt !== null ? (
           <p>
             <strong>{name}: one step left after an old file was put back.</strong> It couldn&apos;t join the other servers again, so a new replica took its place: on{" "}
             <Link to={`${page(databaseId)}/backups`}>its Backups tab</Link>, recover from the file that was replaced, to bring over what was saved in it.

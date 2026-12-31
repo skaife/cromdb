@@ -237,7 +237,7 @@ logged with who, when they know the server's replicas are as they were.
 **A bad replica.** A replica here that is stale, went back, or is a backup put in
 place gets a new replica from another server that holds the database: Get a
 new replica, on its page (server admins), or
-`POST /api/v0/server/databases/{id}/new-copy`. The other server retires
+`POST /api/v0/server/databases/{id}/new-replica`. The other server retires
 this server's replica and makes a ticket, and the new replica takes its place;
 the old file is kept in `databases/replaced` for 30 days, to recover from
 (see Recovering). Over a link this server runs it is done at once; when the

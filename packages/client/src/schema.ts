@@ -80,7 +80,7 @@ export interface Schemas {
       serverId: string;
       name: string;
     })[];
-    newCopy: null | {
+    newReplica: null | {
       from: string;
       fromName: string;
       requestedAt: string;
@@ -123,7 +123,7 @@ export interface Schemas {
     instanceId: string;
     name?: string;
     createdAt: string;
-    thisCopy: boolean;
+    thisReplica: boolean;
     knownThrough?: number;
     status: "active" | "retired";
     introducedBy?: string;
@@ -343,12 +343,12 @@ export interface Schemas {
     freeBytes: number;
   };
   DatabaseBackups: {
-    copies: ({
+    backups: ({
       set: string;
       finishedAt: string;
       bytes: number;
       instanceId: string;
-      ofThisCopy: boolean;
+      ofThisReplica: boolean;
     })[];
     replaced: ({
       name: string;
@@ -500,7 +500,7 @@ export interface Schemas {
     found: "data" | "backups";
     fileChangeAt: string | null;
     lastKnownAt: string;
-    newCopyAt: string | null;
+    newReplicaAt: string | null;
     replaced: string | null;
   };
   ServerStatus: {
@@ -852,7 +852,7 @@ export interface Schemas {
   TicketReceived: {
     databaseId: string;
   };
-  NewCopyMade: {
+  NewReplicaMade: {
     from: string;
     fromName: string;
     delivery: "now" | "waiting";
@@ -933,7 +933,7 @@ export const OPERATIONS = {
   listCatalog: { method: "GET", path: "/api/v0/server/databases", ifMatch: false },
   addDatabaseToServer: { method: "POST", path: "/api/v0/server/databases/{catalogId}/add", ifMatch: false },
   addDatabaseHere: { method: "POST", path: "/api/v0/server/databases/{catalogId}/add-here", ifMatch: false },
-  getNewCopy: { method: "POST", path: "/api/v0/server/databases/{catalogId}/new-copy", ifMatch: false },
+  getNewReplica: { method: "POST", path: "/api/v0/server/databases/{catalogId}/new-replica", ifMatch: false },
   removeDatabaseFromServer: { method: "POST", path: "/api/v0/server/databases/{catalogId}/remove", ifMatch: false },
   moveDatabaseHome: { method: "POST", path: "/api/v0/server/databases/{catalogId}/home/move", ifMatch: false },
   takeOverDatabaseHome: { method: "POST", path: "/api/v0/server/databases/{catalogId}/home/take-over", ifMatch: false },
@@ -1576,13 +1576,13 @@ export interface Operations {
       503: Schemas["Error"];
     };
   };
-  getNewCopy: {
+  getNewReplica: {
     params: { catalogId: string; };
     query: Record<string, never>;
     body: undefined;
     ifMatch: false;
     responses: {
-      200: Schemas["NewCopyMade"];
+      200: Schemas["NewReplicaMade"];
       401: Schemas["Error"];
       403: Schemas["Error"];
       404: Schemas["Error"];

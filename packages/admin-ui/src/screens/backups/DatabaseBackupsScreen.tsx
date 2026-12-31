@@ -21,7 +21,7 @@ import { SuspectCard } from "./SuspectCard.tsx";
 
 type Backups = Schemas["DatabaseBackups"];
 type Suspect = Schemas["Suspect"];
-type Backup = Backups["copies"][number];
+type Backup = Backups["backups"][number];
 
 const PAGE = 20;
 
@@ -124,7 +124,7 @@ export function DatabaseBackupsScreen({ database, onChanged }: { database: Schem
       ) : (
         <>
           <h3 className="section-label">In the backup sets</h3>
-          {backups.value.copies.length === 0 ? (
+          {backups.value.backups.length === 0 ? (
             <p className="muted small">No backup set holds this database yet.</p>
           ) : (
             <div className="table-box plain" tabIndex={0} role="region" aria-label="Backups in the backup sets, scrollable">
@@ -140,7 +140,7 @@ export function DatabaseBackupsScreen({ database, onChanged }: { database: Schem
                   </tr>
                 </thead>
                 <tbody>
-                  {backups.value.copies.map((backup) => (
+                  {backups.value.backups.map((backup) => (
                     <tr key={backup.set}>
                       <th scope="row" className="row-name">
                         <span className="nowrap">{backup.set}</span>
@@ -154,7 +154,7 @@ export function DatabaseBackupsScreen({ database, onChanged }: { database: Schem
                               Restore…
                             </button>
                           ) : null}
-                          {backup.ofThisCopy ? (
+                          {backup.ofThisReplica ? (
                             <span className="muted small">A backup of this replica: nothing to recover</span>
                           ) : (
                             <button

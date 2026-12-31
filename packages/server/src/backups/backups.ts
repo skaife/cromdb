@@ -230,14 +230,14 @@ export class Backups {
         skipped.push({ databaseId, name, cause: "unavailable", state: null, reason: state.reason });
         continue;
       }
-      let copyState;
+      let replicaState;
       try {
-        copyState = readOnlyState(await driver.call("sync.state", { handle: state.handle, principal: SERVER_PRINCIPAL }));
+        replicaState = readOnlyState(await driver.call("sync.state", { handle: state.handle, principal: SERVER_PRINCIPAL }));
       } catch {
-        copyState = undefined;
+        replicaState = undefined;
       }
       skipped.push(
-        copyState === undefined ? { databaseId, name, cause: "other", state: null, reason: entry.reason } : { databaseId, name, cause: "read-only", state: copyState, reason: entry.reason },
+        replicaState === undefined ? { databaseId, name, cause: "other", state: null, reason: entry.reason } : { databaseId, name, cause: "read-only", state: replicaState, reason: entry.reason },
       );
     }
     const kept = protectedSets(

@@ -93,7 +93,7 @@ describe("one old file put back", () => {
     expect(await instanceOf(b.server, id)).not.toBe(was);
     const onOld = await writeDocument(admin, id, "Saved on the old file");
     const shown = await database(admin, id);
-    expect(shown).toMatchObject({ state: "ok", syncPending: false, oldFile: { found: "data", newCopyAt: null, replaced: null } });
+    expect(shown).toMatchObject({ state: "ok", syncPending: false, oldFile: { found: "data", newReplicaAt: null, replaced: null } });
     expect(Date.parse(shown.oldFile.fileChangeAt)).toBeLessThan(Date.parse(shown.oldFile.lastKnownAt));
     expect((await statusOf(admin)).databases).toMatchObject({ oldFiles: [{ databaseId: id, name: "Shared", shared: true }], rewound: [] });
     expect(b.logs).toContainEqual(expect.stringMatching(/^Database .+ \("Shared"\): an old file of it was put back \(its change log ends at \d+, but the bookmark was made at \d+\)\. Its last change is from .+ goes on with that file as instance /));
@@ -117,7 +117,7 @@ describe("one old file put back", () => {
     expect(await titleOf(admin, id, onOld)).toBe("Saved on the old file");
 
     // One button: it joins Alpha's replica again with all it holds.
-    const made = await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`);
+    const made = await admin.api("POST", `/api/v0/server/databases/${id}/new-replica`);
     expect(made.body).toMatchObject({ delivery: "now", joined: true, replaced: null });
     expect((await database(admin, id)).oldFile).toBeNull();
     expect((await statusOf(admin)).databases.oldFiles).toEqual([]);
@@ -565,7 +565,7 @@ describe.skipIf(process.platform === "win32")("a power cut at any step", () => {
     for (const shot of shots) {
       await onShot(shot, async (server, browser) => {
         expect(await instanceOf(server, id)).not.toBe(was);
-        expect((await database(browser, id)).oldFile, shot).toMatchObject({ found: "data", newCopyAt: null });
+        expect((await database(browser, id)).oldFile, shot).toMatchObject({ found: "data", newReplicaAt: null });
         expect(await titleOf(browser, id, doc)).toBe("First");
         await writeDocument(browser, id, "Works");
       });
@@ -599,7 +599,7 @@ describe.skipIf(process.platform === "win32")("a power cut at any step", () => {
     const { b, adminB, id, doc } = await pair(watch.options);
     const { shots, take } = camera(b);
     watch.watch(take);
-    expect((await adminB.api("POST", `/api/v0/server/databases/${id}/new-copy`)).status).toBe(200);
+    expect((await adminB.api("POST", `/api/v0/server/databases/${id}/new-replica`)).status).toBe(200);
     watch.watch(undefined);
     expect(shots.length).toBeGreaterThan(5);
     for (const shot of shots) {
@@ -627,7 +627,7 @@ describe.skipIf(process.platform === "win32")("a power cut at any step", () => {
     const { noticedAt } = (await database(admin, id)).oldFile;
     const { shots, take } = camera(b);
     watch.watch(take);
-    expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`)).body).toMatchObject({ joined: true });
+    expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-replica`)).body).toMatchObject({ joined: true });
     watch.watch(undefined);
     expect(shots.length).toBeGreaterThan(8);
     const seen = { before: 0, after: 0 };
@@ -639,7 +639,7 @@ describe.skipIf(process.platform === "win32")("a power cut at any step", () => {
         if ((await instanceOf(server, id)) === goesBy) {
           // Not yet: the same notice, and the button works again.
           seen.before++;
-          expect(shown.oldFile, shot).toMatchObject({ noticedAt, newCopyAt: null });
+          expect(shown.oldFile, shot).toMatchObject({ noticedAt, newReplicaAt: null });
         } else {
           seen.after++;
           expect(shown.oldFile, shot).toBeNull();
@@ -651,7 +651,7 @@ describe.skipIf(process.platform === "win32")("a power cut at any step", () => {
     // Stopped half way, and pressed again.
     await b.restart();
     admin = await adminOf(b);
-    expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`)).body).toMatchObject({ joined: true });
+    expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-replica`)).body).toMatchObject({ joined: true });
     expect(await titleOf(admin, id, later)).toBe("Seen by Alpha");
   });
 

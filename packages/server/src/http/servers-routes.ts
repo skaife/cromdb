@@ -10,7 +10,7 @@ import { isPlainHttpOffMachine } from "../settings.js";
 import { ApiError } from "./errors.js";
 import { peerErrors } from "./peer-routes.js";
 import type { Context, ResponseDoc, Route } from "./route.js";
-import { AddDatabase, CatalogEntry, CatalogList, DatabaseAdded, ErrorBody, HomeMove, Joining, LinkRequest, LinkSync, NewCopyMade, ServerRemoved, ServersView, TakeWrites, WritesTaken } from "./schemas.js";
+import { AddDatabase, CatalogEntry, CatalogList, DatabaseAdded, ErrorBody, HomeMove, Joining, LinkRequest, LinkSync, NewReplicaMade, ServerRemoved, ServersView, TakeWrites, WritesTaken } from "./schemas.js";
 
 const json = (description: string, schema: ResponseDoc["json"]): ResponseDoc => ({ description, json: schema });
 
@@ -420,15 +420,15 @@ export const SERVERS_ROUTES: readonly Route[] = [
   },
   {
     method: "post",
-    path: "/api/v0/server/databases/{catalogId}/new-copy",
-    operationId: "getNewCopy",
+    path: "/api/v0/server/databases/{catalogId}/new-replica",
+    operationId: "getNewReplica",
     summary:
       "Brings this server's replica of a database up to date with a ticket from another server that holds it: for one that is stale, went back, or is from an old file. The replica joins the others with all it holds: its changes go out, and what it missed comes in. One that can't (it was away longer than deletions are kept, or was written to after it went back before anyone noticed, or is a backup) is replaced with an empty replica that fills with what the others hold, and its file is kept aside for 30 days, to recover from (replaced). Over a link this server runs it is done at once; when only other servers run links to this one, in the next round of one of them.",
     tag: "administration",
     auth: "serverAdmin",
     pathParams: catalogId,
     responses: {
-      200: json("Made, or asked for.", NewCopyMade),
+      200: json("Made, or asked for.", NewReplicaMade),
       404: notFound("database held here"),
       409: json("NOT_ALLOWED: no other server holds it (restore it from a backup instead), or the other server refused. LINK_NEEDED: no link between this server and one that holds it (details.serverId).", ErrorBody),
       502: json("PEER_UNREACHABLE: the server asked can't be reached. PEER_FAILED: it answered with an error.", ErrorBody),
@@ -436,7 +436,7 @@ export const SERVERS_ROUTES: readonly Route[] = [
     handler: (context) =>
       peerErrors(async () => {
         const entry = catalogEntry(context);
-        return { status: 200, json: await context.services.peers.newCopy(entry.databaseId, actor(context)) };
+        return { status: 200, json: await context.services.peers.newReplica(entry.databaseId, actor(context)) };
       }),
   },
   {

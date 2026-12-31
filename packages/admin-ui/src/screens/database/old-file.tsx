@@ -48,7 +48,7 @@ export function OldFileBanner({ database, onChanged }: { database: Database; onC
     );
   }
   // One on its way has its own banner, and a replica that takes no changes says why.
-  if (oldFile === null || database.newCopy !== null || database.state !== "ok") return null;
+  if (oldFile === null || database.newReplica !== null || database.state !== "ok") return null;
   const backups = `/databases/${encodeURIComponent(database.databaseId)}/backups`;
   const shared = database.otherHolders.length > 0;
 
@@ -66,7 +66,7 @@ export function OldFileBanner({ database, onChanged }: { database: Database; onC
   };
   const bringUpToDate = () =>
     act(async () => {
-      const { data } = await api("getNewCopy", { params: { catalogId: database.databaseId } });
+      const { data } = await api("getNewReplica", { params: { catalogId: database.databaseId } });
       if (data.joined) setJoined(data.fromName);
     });
   const done = () =>
@@ -80,12 +80,12 @@ export function OldFileBanner({ database, onChanged }: { database: Database; onC
   ) : null;
 
   let body: ReactNode;
-  if (oldFile.newCopyAt !== null) {
+  if (oldFile.newReplicaAt !== null) {
     body = (
       <>
         <p>
           <strong>One step left after an old file was put back.</strong> The old file couldn&apos;t join the other servers again, so a new replica took its place{" "}
-          {moment(oldFile.newCopyAt)}. Everything works.
+          {moment(oldFile.newReplicaAt)}. Everything works.
         </p>
         <p>
           What was saved in the old file isn&apos;t here yet: recover it on the <Link to={backups}>Backups</Link> tab. The file is kept for 30 days.

@@ -89,7 +89,7 @@ async function site(name: string, join_: Site | undefined, options: Parameters<t
 
 const shown = async (on: Site, id: string) => (await on.admin().api("GET", `/api/v0/databases/${id}`)).body;
 const button = async (on: Site, id: string) => {
-  const made = await on.admin().api("POST", `/api/v0/server/databases/${id}/new-copy`);
+  const made = await on.admin().api("POST", `/api/v0/server/databases/${id}/new-replica`);
   expect(made.status, JSON.stringify(made.body)).toBe(200);
   return made.body;
 };
@@ -146,7 +146,7 @@ async function allSettled(sites: readonly Site[], id: string): Promise<Record<st
   const [first, ...rest] = await Promise.all(sites.map((one) => everything(one, id)));
   for (const other of rest) expect(other).toEqual(first);
   for (const one of sites) {
-    expect(await shown(one, id), one.name).toMatchObject({ state: "ok", syncPending: false, oldFile: null, newCopy: null });
+    expect(await shown(one, id), one.name).toMatchObject({ state: "ok", syncPending: false, oldFile: null, newReplica: null });
     expect(await suspectsOf(one, id), one.name).toEqual([]);
     const status = (await one.admin().api("GET", "/api/v0/server/status")).body.databases;
     expect([status.oldFiles, status.rewound], one.name).toEqual([[], []]);
@@ -184,7 +184,7 @@ describe("one button after an old file was put back", () => {
     await syncAll([beta], 2);
 
     await putBack();
-    expect((await shown(old, id)).oldFile).toMatchObject({ newCopyAt: null });
+    expect((await shown(old, id)).oldFile).toMatchObject({ newReplicaAt: null });
     // People work on: on the old file, and elsewhere.
     await change(old, id, a, "On the old file, where the lost change was");
     await change(old, id, b, "On the old file alone");
@@ -196,7 +196,7 @@ describe("one button after an old file was put back", () => {
     const made = await button(old, id);
     if (which === "Alpha") {
       expect(made).toMatchObject({ delivery: "waiting", joined: false, replaced: null });
-      expect((await shown(old, id)).newCopy).toMatchObject({ fromName: expect.any(String) });
+      expect((await shown(old, id)).newReplica).toMatchObject({ fromName: expect.any(String) });
     } else {
       expect(made).toMatchObject({ delivery: "now", fromName: "Alpha", joined: true, replaced: null });
       expect((await shown(old, id)).oldFile).toBeNull();
@@ -219,7 +219,7 @@ describe("one button after an old file was put back", () => {
     await change(old, id, b, "After all that");
     await syncAll([beta, gamma]);
     expect((await allSettled(all, id))[b]).toBe("After all that");
-    expect(old.test.server.databases.replacedCopies(id)).toEqual([]);
+    expect(old.test.server.databases.replacedFiles(id)).toEqual([]);
   });
 
   it("twenty edits on the old file, two of them on documents changed elsewhere: eighteen simply arrive, two are conflicts", async () => {
@@ -254,7 +254,7 @@ describe("one button after an old file was put back", () => {
     await change(gamma, id, doc, "On Gamma");
 
     // Alpha says no: Gamma's replica is better than Alpha's old file.
-    const refused = await beta.admin().api("POST", `/api/v0/server/databases/${id}/new-copy`);
+    const refused = await beta.admin().api("POST", `/api/v0/server/databases/${id}/new-replica`);
     expect([refused.status, refused.body.error.code]).toEqual([409, "NOT_ALLOWED"]);
     expect(refused.body.error.message).toBe("Alpha is using an old file of this database itself: bring that up to date first, on Alpha, or link this server to Gamma");
     expect((await shown(beta, id)).oldFile).not.toBeNull();
@@ -342,7 +342,7 @@ describe("one button after an old file was put back", () => {
     const made = await button(beta, id);
     expect(made).toMatchObject({ delivery: "now", joined: false, replaced: expect.stringMatching(/^databases\/replaced\//) });
     const after = await shown(beta, id);
-    expect(after).toMatchObject({ state: "ok", oldFile: { newCopyAt: expect.any(String) } });
+    expect(after).toMatchObject({ state: "ok", oldFile: { newReplicaAt: expect.any(String) } });
     await syncAll([beta, gamma]);
     expect(await everything(beta, id)).toEqual({ [kept]: "Kept" });
     const found = await beta.admin().api("POST", `/api/v0/databases/${id}/recover`, { replaced: after.oldFile.replaced });
@@ -379,7 +379,7 @@ describe("a ticket from a server that sends no hello with it", () => {
     await syncAll([beta, gamma]);
     const end = await allSettled(all, id);
     expect([end[doc], Object.keys(end).length]).toEqual(["On the old file", 2]);
-    expect(old.test.server.databases.replacedCopies(id)).toEqual([]);
+    expect(old.test.server.databases.replacedFiles(id)).toEqual([]);
   });
 
   it.each(["Alpha", "Beta"] as const)("%s's file was too old: the first sync shows it, and an empty replica comes without anyone asking again", async (which) => {
@@ -398,9 +398,9 @@ describe("a ticket from a server that sends no hello with it", () => {
     await change(old, id, kept, "On the old file");
     const made = await button(old, id);
     if (which === "Beta") expect(made).toMatchObject({ delivery: "now", joined: false, replaced: expect.any(String) });
-    for (let round = 0; round < 6 && (await shown(old, id)).oldFile?.newCopyAt == null; round++) await syncAll([beta, gamma], 1);
+    for (let round = 0; round < 6 && (await shown(old, id)).oldFile?.newReplicaAt == null; round++) await syncAll([beta, gamma], 1);
     const after = await shown(old, id);
-    expect(after).toMatchObject({ state: "ok", newCopy: null, oldFile: { newCopyAt: expect.any(String), replaced: expect.any(String) } });
+    expect(after).toMatchObject({ state: "ok", newReplica: null, oldFile: { newReplicaAt: expect.any(String), replaced: expect.any(String) } });
     await syncAll([beta, gamma]);
     for (const one of all) expect(await everything(one, id), one.name).toEqual({ [kept]: "Kept" });
     expect((await old.admin().api("POST", `/api/v0/databases/${id}/recover`, { replaced: after.oldFile.replaced })).body.suspects).toBe(2);

@@ -49,17 +49,17 @@ async function adminDatabase(context: Context, what: string): Promise<OpenDataba
 }
 
 /** This database's file in each backup set, newest set first. */
-function copiesInSets(context: Context, databaseId: string): { set: string; folder: string; file: ManifestFile; finishedAt: string }[] {
+function backupsInSets(context: Context, databaseId: string): { set: string; folder: string; file: ManifestFile; finishedAt: string }[] {
   const { backups } = context.services;
-  const copies = [];
+  const inSets = [];
   for (const summary of [...backups.list()].reverse()) {
     const found = backups.set(summary.name);
     const file = found?.manifest.files.find((entry) => entry.role === "database" && entry.databaseId === databaseId);
     if (found !== undefined && file !== undefined) {
-      copies.push({ set: summary.name, folder: found.folder, file, finishedAt: found.manifest.finishedAt });
+      inSets.push({ set: summary.name, folder: found.folder, file, finishedAt: found.manifest.finishedAt });
     }
   }
-  return copies;
+  return inSets;
 }
 
 async function countSuspects(context: Context, db: OpenDatabase): Promise<{ suspects: number; suspectsCapped: boolean; sameClock: number }> {
@@ -125,14 +125,14 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       return {
         status: 200,
         json: {
-          copies: copiesInSets(context, db.record.databaseId).map((copy) => ({
-            set: copy.set,
-            finishedAt: copy.finishedAt,
-            bytes: copy.file.bytes,
-            instanceId: copy.file.instanceId,
-            ofThisCopy: copy.file.instanceId === instanceId,
+          backups: backupsInSets(context, db.record.databaseId).map((backup) => ({
+            set: backup.set,
+            finishedAt: backup.finishedAt,
+            bytes: backup.file.bytes,
+            instanceId: backup.file.instanceId,
+            ofThisReplica: backup.file.instanceId === instanceId,
           })),
-          replaced: context.services.databases.replacedCopies(db.record.databaseId).reverse(),
+          replaced: context.services.databases.replacedFiles(db.record.databaseId).reverse(),
           ...(await countSuspects(context, db)),
         },
       };
@@ -163,18 +163,18 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       let source: string;
       let what: string;
       if (body.set !== undefined) {
-        const copy = copiesInSets(context, databaseId).find((entry) => entry.set === body.set);
-        if (copy === undefined) {
+        const backup = backupsInSets(context, databaseId).find((entry) => entry.set === body.set);
+        if (backup === undefined) {
           throw new ApiError("NOT_FOUND", `There is no backup set ${JSON.stringify(body.set)} holding this database`);
         }
         try {
-          await checkSet(copy.folder, (file) => file.path === copy.file.path);
+          await checkSet(backup.folder, (file) => file.path === backup.file.path);
         } catch (caught) {
           if (caught instanceof RestoreError) throw new ApiError("RECOVER_REFUSED", caught.message);
           throw caught;
         }
-        source = join(copy.folder, ...copy.file.path.split("/"));
-        what = `its backup in the set ${copy.set}`;
+        source = join(backup.folder, ...backup.file.path.split("/"));
+        what = `its backup in the set ${backup.set}`;
       } else {
         const name = body.replaced ?? "";
         const path = context.services.databases.replacedPath(databaseId, name);

@@ -8,7 +8,7 @@ import { Routed } from "./routed.tsx";
 
 const ADA = { personId: "p-ada", displayName: "Ada Admin", email: "ada@example.com", serverAdmin: true, serverName: "office-1" };
 const full = { visible: true, read: true, write: true, create: true, admin: true };
-const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newCopy: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } };
+const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newReplica: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } };
 const BASE = "/api/v0/databases/d-1";
 const CARDS = { people: [{ personId: "p-ada", displayName: "Ada Admin" }] };
 
@@ -32,9 +32,9 @@ const doc = (id: string, content: Record<string, unknown>, extra: Record<string,
 });
 
 const BACKUPS = {
-  copies: [
-    { set: "2026-11-27T03-00-00Z", finishedAt: "2026-11-27T03-00-05Z", bytes: 81_920, instanceId: "i-old", ofThisCopy: false },
-    { set: "2026-11-28T03-00-00Z", finishedAt: "2026-11-28T03-00-05Z", bytes: 90_112, instanceId: "i-new", ofThisCopy: true },
+  backups: [
+    { set: "2026-11-27T03-00-00Z", finishedAt: "2026-11-27T03-00-05Z", bytes: 81_920, instanceId: "i-old", ofThisReplica: false },
+    { set: "2026-11-28T03-00-00Z", finishedAt: "2026-11-28T03-00-05Z", bytes: 90_112, instanceId: "i-new", ofThisReplica: true },
   ],
   replaced: [{ name: "f.cromdb.2026-11-28T09-00-00Z", keptAt: "2026-11-28T09:00:00.000Z", bytes: 98_304 }],
   suspects: 2,
@@ -247,8 +247,8 @@ describe("a replica that takes no changes", () => {
         [`GET ${BASE}/replicas`]: {
           body: {
             replicas: [
-              { instanceId: "i-here", createdAt: "2026-11-12T10:00:00Z", thisCopy: true, status: "retired" },
-              { instanceId: "i-there", createdAt: "2026-11-13T10:00:00Z", thisCopy: false, status: "active" },
+              { instanceId: "i-here", createdAt: "2026-11-12T10:00:00Z", thisReplica: true, status: "retired" },
+              { instanceId: "i-there", createdAt: "2026-11-13T10:00:00Z", thisReplica: false, status: "active" },
             ],
             stale: false,
             purgedThrough: 0,
@@ -296,9 +296,9 @@ describe("retiring a replica", () => {
       [`GET ${BASE}/replicas`]: () => ({
         body: {
           replicas: [
-            { instanceId: "i-here", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisCopy: true, status: "active" },
-            { instanceId: "i-hub", name: "hub", createdAt: "2026-11-13T10:00:00Z", thisCopy: false, status: retired ? "retired" : "active", introducedBy: "i-here" },
-            { instanceId: "i-leaf", name: "leaf", createdAt: "2026-11-14T10:00:00Z", thisCopy: false, status: "active", introducedBy: "i-hub" },
+            { instanceId: "i-here", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisReplica: true, status: "active" },
+            { instanceId: "i-hub", name: "hub", createdAt: "2026-11-13T10:00:00Z", thisReplica: false, status: retired ? "retired" : "active", introducedBy: "i-here" },
+            { instanceId: "i-leaf", name: "leaf", createdAt: "2026-11-14T10:00:00Z", thisReplica: false, status: "active", introducedBy: "i-hub" },
           ],
           stale: false,
           purgedThrough: 0,

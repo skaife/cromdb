@@ -18,7 +18,7 @@ export function syncPendingReason(database: Database): string | undefined {
 }
 
 /** Who a new replica would come from, in words: the one other holder, or "another server". */
-export function newCopySource(database: Database): string {
+export function newReplicaSource(database: Database): string {
   const [only, ...more] = database.otherHolders;
   return only !== undefined && more.length === 0 ? only.name : "another server";
 }
@@ -30,21 +30,21 @@ export function SyncBanner({ database, onChanged }: { database: Database; onChan
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
 
-  if (database.newCopy !== null && database.oldFile !== null && database.oldFile.newCopyAt === null && database.state === "ok") {
+  if (database.newReplica !== null && database.oldFile !== null && database.oldFile.newReplicaAt === null && database.state === "ok") {
     return (
       <div className="banner warning" role="status">
         <p>
-          <strong>The old file of this database is being brought up to date.</strong> {database.newCopy.fromName} was asked {formatMoment(database.newCopy.requestedAt)}, and does it at its
+          <strong>The old file of this database is being brought up to date.</strong> {database.newReplica.fromName} was asked {formatMoment(database.newReplica.requestedAt)}, and does it at its
           next sync with this server. There is nothing more to do; people can go on reading and saving.
         </p>
       </div>
     );
   }
-  if (database.newCopy !== null) {
+  if (database.newReplica !== null) {
     return (
       <div className="banner warning" role="status">
         <p>
-          <strong>A new replica is on its way.</strong> It was asked of {database.newCopy.fromName} {formatMoment(database.newCopy.requestedAt)}, and comes in that server&apos;s next
+          <strong>A new replica is on its way.</strong> It was asked of {database.newReplica.fromName} {formatMoment(database.newReplica.requestedAt)}, and comes in that server&apos;s next
           sync with this one. Until then this replica stays as it is.
         </p>
       </div>
@@ -104,19 +104,19 @@ export function SyncBanner({ database, onChanged }: { database: Database; onChan
 }
 
 /** "Get a new replica from ...", for server admins, for a database other servers hold. */
-export function NewCopyButton({ database, onDone }: { database: Database; onDone: (text: string) => void }) {
+export function NewReplicaButton({ database, onDone }: { database: Database; onDone: (text: string) => void }) {
   const me = useMe();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
-  if (!me.serverAdmin || database.otherHolders.length === 0 || database.newCopy !== null) return null;
-  const source = newCopySource(database);
+  if (!me.serverAdmin || database.otherHolders.length === 0 || database.newReplica !== null) return null;
+  const source = newReplicaSource(database);
 
   const get = async () => {
     setBusy(true);
     setProblem(undefined);
     try {
-      const { data } = await api("getNewCopy", { params: { catalogId: database.databaseId } });
+      const { data } = await api("getNewReplica", { params: { catalogId: database.databaseId } });
       setAsking(false);
       onDone(
         data.joined

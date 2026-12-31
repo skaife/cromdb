@@ -145,7 +145,7 @@ function Replicas({ list, database, onRetired, servers }: { list: List; database
               <tr key={replica.instanceId}>
                 <th scope="row" className="who">
                   <span title={replica.instanceId}>{replicaName(replica)}</span>
-                  {replica.thisCopy ? <span className="muted small"> (this replica)</span> : null}
+                  {replica.thisReplica ? <span className="muted small"> (this replica)</span> : null}
                   {servers.has(replica.instanceId) && servers.get(replica.instanceId) !== replicaName(replica) ? (
                     <span className="muted small"> on {servers.get(replica.instanceId)}</span>
                   ) : null}
@@ -153,17 +153,17 @@ function Replicas({ list, database, onRetired, servers }: { list: List; database
                 <td>
                   {replica.status === "retired" ? (
                     <span className="badge grey">Retired</span>
-                  ) : replica.thisCopy && list.stale ? (
+                  ) : replica.thisReplica && list.stale ? (
                     <span className="badge amber">Stale: needs a resync</span>
                   ) : (
                     <span className="badge green">Active</span>
                   )}
                 </td>
-                <td>{replica.thisCopy ? <span className="muted">n/a</span> : (replica.knownThrough ?? 0) > 0 ? "Yes" : "Not yet"}</td>
+                <td>{replica.thisReplica ? <span className="muted">n/a</span> : (replica.knownThrough ?? 0) > 0 ? "Yes" : "Not yet"}</td>
                 <td>{formatDay(replica.createdAt)}</td>
                 {database.access.admin ? (
                   <td>
-                    {replica.thisCopy || replica.status === "retired" ? null : replica.heldBy !== undefined ? (
+                    {replica.thisReplica || replica.status === "retired" ? null : replica.heldBy !== undefined ? (
                       <span className="muted small">
                         {replica.heldBy.name}&apos;s replica
                         {replica.heldBy.serverId === database.home?.serverId

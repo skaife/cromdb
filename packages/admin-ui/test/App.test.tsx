@@ -12,8 +12,8 @@ const IVY = { personId: "p-ivy", displayName: "Ivy Invited", email: "ivy@example
 const full = { visible: true, read: true, write: true, create: true, admin: true };
 const DATABASES = {
   databases: [
-    { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newCopy: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
-    { databaseId: "d-2", name: "Suggestions box", createdAt: "2026-11-15T10:00:00Z", createdBy: "p-carol", access: { visible: true, read: false, write: false, create: true, admin: false }, state: "ok", syncPending: false, otherHolders: [], newCopy: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
+    { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newReplica: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
+    { databaseId: "d-2", name: "Suggestions box", createdAt: "2026-11-15T10:00:00Z", createdBy: "p-carol", access: { visible: true, read: false, write: false, create: true, admin: false }, state: "ok", syncPending: false, otherHolders: [], newReplica: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
   ],
   unavailable: [{ databaseId: "d-3", name: "Old inventory", reason: "Level 2 database; this server hosts level 4 only" }],
 };
@@ -141,7 +141,7 @@ describe("the Databases list", () => {
       "GET /api/v0/databases": { body: { databases: [], unavailable: [] } },
       "POST /api/v0/databases": (request) => ({
         status: 201,
-        body: { databaseId: "d-new", name: (request.body as { name: string }).name, createdAt: "2026-11-21T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newCopy: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
+        body: { databaseId: "d-new", name: (request.body as { name: string }).name, createdAt: "2026-11-21T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newReplica: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } },
       }),
     });
     await userEvent.click(await screen.findByRole("button", { name: "New database" }));

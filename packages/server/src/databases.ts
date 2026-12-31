@@ -483,7 +483,7 @@ export class Databases {
   }
 
   /** The files restores replaced for this database, kept in databases/replaced, oldest first. */
-  replacedCopies(databaseId: string): { name: string; keptAt: string; bytes: number }[] {
+  replacedFiles(databaseId: string): { name: string; keptAt: string; bytes: number }[] {
     const file = this.#byId.get(databaseId)?.record.file;
     if (file === undefined) return [];
     const folder = join(this.#paths.databases, "replaced");
@@ -493,20 +493,20 @@ export class Databases {
     } catch {
       return [];
     }
-    const copies = [];
+    const files = [];
     for (const name of names.sort()) {
       const match = REPLACED_NAME.exec(name);
       const stamp = match?.[2];
       if (match?.[1] !== file || stamp === undefined) continue;
       const keptAt = `${stamp.slice(0, 13)}:${stamp.slice(14, 16)}:${stamp.slice(17, 19)}.000Z`;
-      copies.push({ name, keptAt, bytes: statSync(join(folder, name)).size });
+      files.push({ name, keptAt, bytes: statSync(join(folder, name)).size });
     }
-    return copies;
+    return files;
   }
 
   /** The path of a file a restore replaced for this database, or undefined if it has no such file. */
   replacedPath(databaseId: string, name: string): string | undefined {
-    return this.replacedCopies(databaseId).some((copy) => copy.name === name) ? join(this.#paths.databases, "replaced", name) : undefined;
+    return this.replacedFiles(databaseId).some((file) => file.name === name) ? join(this.#paths.databases, "replaced", name) : undefined;
   }
 
   /**

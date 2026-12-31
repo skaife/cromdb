@@ -23,11 +23,11 @@ export function noPurgeReason(sync: SyncState): string | undefined {
   return undefined;
 }
 
-export type CopyState = "ok" | "stale" | "backup" | "rewound" | "retired";
-export type ReadOnlyState = Extract<CopyState, "backup" | "rewound" | "retired">;
+export type ReplicaState = "ok" | "stale" | "backup" | "rewound" | "retired";
+export type ReadOnlyState = Extract<ReplicaState, "backup" | "rewound" | "retired">;
 
 /** This replica's state, from sync.state: the one that matters most when several hold. */
-export function stateOf(sync: SyncState): CopyState {
+export function stateOf(sync: SyncState): ReplicaState {
   if (sync.retired) return "retired";
   if (sync.rewound) return "rewound";
   if (sync.backupOf !== undefined) return "backup";

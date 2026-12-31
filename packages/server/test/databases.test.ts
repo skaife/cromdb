@@ -293,7 +293,7 @@ describe("databases", () => {
       // One server alone: nothing waits for a sync.
       syncPending: false,
       otherHolders: [],
-      newCopy: null,
+      newReplica: null,
       oldFile: null,
     });
     expect(response.headers.get("location")).toBe(base(id));
@@ -318,8 +318,8 @@ describe("databases", () => {
     const second = await newDatabase("Archive");
     expect((await ok(admin.api("GET", "/api/v0/databases"))).body).toEqual({
       databases: [
-        { databaseId: second, name: "Archive", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }), syncPending: false, otherHolders: [], newCopy: null, oldFile: null },
-        { databaseId: db, name: "Notes", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }), syncPending: false, otherHolders: [], newCopy: null, oldFile: null },
+        { databaseId: second, name: "Archive", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }), syncPending: false, otherHolders: [], newReplica: null, oldFile: null },
+        { databaseId: db, name: "Notes", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }), syncPending: false, otherHolders: [], newReplica: null, oldFile: null },
       ],
       unavailable: [],
     });
@@ -901,11 +901,11 @@ describe("database settings", () => {
 describe("replicas", () => {
   it("are listed, this replica marked, with how far this replica holds each other one's changes", async () => {
     const one = await ok(admin.api("GET", `${base(db)}/replicas`));
-    expect(one.body).toEqual({ replicas: [{ instanceId: expect.any(String), createdAt: expect.any(String), thisCopy: true, status: "active", heldBy: { serverId: expect.any(String), name: "Test <Server>" } }], stale: false, purgedThrough: 0 });
+    expect(one.body).toEqual({ replicas: [{ instanceId: expect.any(String), createdAt: expect.any(String), thisReplica: true, status: "active", heldBy: { serverId: expect.any(String), name: "Test <Server>" } }], stale: false, purgedThrough: 0 });
     await conflictOn(doc);
     const two = await ok(admin.api("GET", `${base(db)}/replicas`));
     expect(two.body.replicas).toHaveLength(2);
-    const [here, there] = [two.body.replicas.find((r: { thisCopy: boolean }) => r.thisCopy), two.body.replicas.find((r: { thisCopy: boolean }) => !r.thisCopy)];
+    const [here, there] = [two.body.replicas.find((r: { thisReplica: boolean }) => r.thisReplica), two.body.replicas.find((r: { thisReplica: boolean }) => !r.thisReplica)];
     expect(here.knownThrough).toBeUndefined();
     expect(there.knownThrough).toBeGreaterThan(0);
     expect(there).toMatchObject({ status: "active", introducedBy: here.instanceId });
@@ -915,9 +915,9 @@ describe("replicas", () => {
 
   it("are retired by the database's admins, for good, but never this replica", async () => {
     await conflictOn(doc);
-    const listed = (await ok(admin.api("GET", `${base(db)}/replicas`))).body.replicas as { instanceId: string; thisCopy: boolean }[];
-    const here = listed.find((r) => r.thisCopy)?.instanceId ?? "";
-    const there = listed.find((r) => !r.thisCopy)?.instanceId ?? "";
+    const listed = (await ok(admin.api("GET", `${base(db)}/replicas`))).body.replicas as { instanceId: string; thisReplica: boolean }[];
+    const here = listed.find((r) => r.thisReplica)?.instanceId ?? "";
+    const there = listed.find((r) => !r.thisReplica)?.instanceId ?? "";
     await ok(setAcl(db, { writers: [adminId, ivyId], readers: [adminId, ivyId] }));
     const denied = await ivy.api("POST", `${base(db)}/replicas/${there}/retire`);
     expect([denied.status, denied.body.error.code]).toEqual([403, "ACCESS_DENIED"]);

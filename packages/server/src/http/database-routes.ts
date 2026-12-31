@@ -54,14 +54,14 @@ function accessJson(access: Access) {
 
 /** An old file put back, as the API shows it. */
 export function oldFileJson({ noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced }: OldFile) {
-  return { noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced };
+  return { noticedAt, found, fileChangeAt, lastKnownAt, newReplicaAt: newCopyAt, replaced };
 }
 
 async function databaseJson(context: Context, database: OpenDatabase, access: Access) {
   const { record } = database;
   const old = access.admin || context.person?.person.serverAdmin === true ? context.services.databases.oldFile(record.databaseId) : undefined;
   const state = stateOf(await call(context, database, "sync.state", {}));
-  return { databaseId: record.databaseId, name: record.name, createdAt: record.createdAt, createdBy: record.createdBy, access: accessJson(access), state, home: context.services.peers.homeView(record.databaseId) ?? null, syncPending: context.services.peers.writesHeld(record.databaseId), otherHolders: context.services.peers.otherHolders(record.databaseId), newCopy: context.services.peers.copiesWanted().get(record.databaseId) ?? null, oldFile: old === undefined ? null : oldFileJson(old) };
+  return { databaseId: record.databaseId, name: record.name, createdAt: record.createdAt, createdBy: record.createdBy, access: accessJson(access), state, home: context.services.peers.homeView(record.databaseId) ?? null, syncPending: context.services.peers.writesHeld(record.databaseId), otherHolders: context.services.peers.otherHolders(record.databaseId), newReplica: context.services.peers.replicasWanted().get(record.databaseId) ?? null, oldFile: old === undefined ? null : oldFileJson(old) };
 }
 
 /** Refuses a change only the database's home may make, here 409 NOT_HOME. */
@@ -493,7 +493,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
             instanceId: replica.instanceId,
             ...(replica.name === undefined ? {} : { name: replica.name }),
             createdAt: replica.createdAt,
-            thisCopy: replica.instanceId === instanceId,
+            thisReplica: replica.instanceId === instanceId,
             ...(replica.knownThrough === undefined || replica.instanceId === instanceId ? {} : { knownThrough: replica.knownThrough }),
             status: replica.status,
             ...(replica.introducedBy === undefined ? {} : { introducedBy: replica.introducedBy }),

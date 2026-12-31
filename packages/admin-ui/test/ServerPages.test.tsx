@@ -371,13 +371,13 @@ describe("Status and Servers", () => {
   });
 
   it("shows old files put back, replicas another server refused, and bookmarks it can't keep, with what to do", async () => {
-    const old = { noticedAt: "2026-12-30T14:02:00.000Z", found: "backups", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newCopyAt: null, replaced: null };
+    const old = { noticedAt: "2026-12-30T14:02:00.000Z", found: "backups", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newReplicaAt: null, replaced: null };
     const databases = {
       ...STATUS.databases,
       oldFiles: [
         { databaseId: "d-1", name: "Sales tickets", shared: true, oldFile: old },
         { databaseId: "d-2", name: "Notes", shared: false, oldFile: old },
-        { databaseId: "d-3", name: "Done nearly", shared: true, oldFile: { ...old, newCopyAt: "2026-12-30T15:00:00.000Z", replaced: "x" } },
+        { databaseId: "d-3", name: "Done nearly", shared: true, oldFile: { ...old, newReplicaAt: "2026-12-30T15:00:00.000Z", replaced: "x" } },
       ],
       rewound: [{ databaseId: "d-4", name: "Ledger" }],
     };
@@ -642,7 +642,7 @@ describe("When a server is lost", () => {
     const fake = start("/server/servers/lost", {
       "GET /api/v0/server/servers": { body: SERVERS },
       "GET /api/v0/server/databases": { body: CATALOG },
-      "POST /api/v0/server/databases/d-1/new-copy": { body: { delivery: "now", from: "b", fromName: "office-2" } },
+      "POST /api/v0/server/databases/d-1/new-replica": { body: { delivery: "now", from: "b", fromName: "office-2" } },
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Get a new replica: Sales tickets" }));
@@ -650,7 +650,7 @@ describe("When a server is lost", () => {
     expect(dialog.textContent).toContain("If this server's replica can join office-2 again, it does, and keeps all it holds.");
     await user.click(within(dialog).getByRole("button", { name: "Get a new replica" }));
     expect(await screen.findByText(/^A new replica of "Sales tickets" from office-2 is in place\. The old file is kept for 30 days/)).toBeTruthy();
-    expect(fake.sent.filter((sent) => sent.method === "POST").map((sent) => sent.url)).toEqual(["/api/v0/server/databases/d-1/new-copy"]);
+    expect(fake.sent.filter((sent) => sent.method === "POST").map((sent) => sent.url)).toEqual(["/api/v0/server/databases/d-1/new-replica"]);
   });
 
   it("is linked from the Servers page", async () => {
@@ -790,7 +790,7 @@ describe("Backups", () => {
     const server = start("/server/backups", {
       "GET /api/v0/server/backups": { body: BACKUPS },
       [`GET /api/v0/server/backups/${SET.name}`]: { body: detail },
-      "POST /api/v0/server/databases/d-1/new-copy": { body: { from: "s-2", fromName: "office-2", delivery: "now", replaced: "databases/replaced/abc.cromdb.2026-11-22T09-00-00Z" } },
+      "POST /api/v0/server/databases/d-1/new-replica": { body: { from: "s-2", fromName: "office-2", delivery: "now", replaced: "databases/replaced/abc.cromdb.2026-11-22T09-00-00Z" } },
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: `Restore from ${SET.name}` }));
@@ -805,7 +805,7 @@ describe("Backups", () => {
       `A new replica of "Sales tickets" from office-2 is in place. Now recover "Sales tickets" from ${SET.name} on its Backups tab, to accept or discard what only the backup has. Go to its Backups tab`,
     );
     expect(within(status).getByRole("link", { name: "Go to its Backups tab" }).getAttribute("href")).toBe("/databases/d-1/backups");
-    expect(server.sent.filter((s) => s.method === "POST").map((s) => s.url)).toEqual(["/api/v0/server/databases/d-1/new-copy"]);
+    expect(server.sent.filter((s) => s.method === "POST").map((s) => s.url)).toEqual(["/api/v0/server/databases/d-1/new-replica"]);
   });
 
   it("restores a database from a set, after asking, and says what it kept aside", async () => {

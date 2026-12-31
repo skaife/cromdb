@@ -56,7 +56,7 @@ test("a database other servers hold gets a new replica, then is recovered, inste
   await row.getByRole("button", { name: `Get a new replica, then recover: ${SHARED}` }).click();
   const dialog = page.getByRole("alertdialog", { name: new RegExp(`^Get a new replica of "${SHARED}", then recover from `) });
   await expect(dialog).toContainText(`dev-server-2 holds "${SHARED}" too.`);
-  await checkScreen(page, info, "backups-new-copy", watched);
+  await checkScreen(page, info, "backups-new-replica", watched);
   await dialog.getByRole("button", { name: "Cancel" }).click();
 });
 
@@ -117,7 +117,7 @@ test("a database the server can't check takes no changes until a sync, and a sta
   await second.getByRole("button", { name: "Get a new replica from dev-server…" }).click();
   const dialog = second.getByRole("alertdialog", { name: "Get a new replica from dev-server?" });
   await expect(dialog).toContainText("If this replica can join dev-server again, it does, and keeps all it holds.");
-  await checkScreen(second, info, "database-stale-new-copy", watched);
+  await checkScreen(second, info, "database-stale-new-replica", watched);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await second.context().close();
 });
@@ -126,7 +126,7 @@ test("an old file put back shows on the database's page and on Server status, wi
   const second = await secondPage(browser);
   const watched = await watch(second);
   await logInSecond(second);
-  const old = { noticedAt: "2026-12-30T14:02:00.000Z", found: "data", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newCopyAt: null as string | null, replaced: null as string | null };
+  const old = { noticedAt: "2026-12-30T14:02:00.000Z", found: "data", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newReplicaAt: null as string | null, replaced: null as string | null };
   let change: (database: Record<string, unknown>) => Record<string, unknown> = (database) => ({ ...database, oldFile: old });
   await rewrite(second, /^\/api\/v0\/databases\/[^/]+$/, (database) => change(database));
   const id = await openShared(second);
@@ -135,16 +135,16 @@ test("an old file put back shows on the database's page and on Server status, wi
   await expect(second.getByRole("button", { name: "Bring it up to date" })).toBeVisible();
   await checkScreen(second, info, "database-old-file", watched);
 
-  change = (database) => ({ ...database, oldFile: old, newCopy: { from: "x", fromName: "dev-server", requestedAt: "2026-12-30T14:20:00.000Z" } });
+  change = (database) => ({ ...database, oldFile: old, newReplica: { from: "x", fromName: "dev-server", requestedAt: "2026-12-30T14:20:00.000Z" } });
   await second.reload();
   await expect(second.getByText("The old file of this database is being brought up to date.")).toBeVisible();
   await expect(second.getByRole("button", { name: "Bring it up to date" })).toHaveCount(0);
   await checkScreen(second, info, "database-old-file-waiting", watched);
 
-  change = (database) => ({ ...database, oldFile: { ...old, newCopyAt: "2026-12-30T14:20:00.000Z", replaced: "x" } });
+  change = (database) => ({ ...database, oldFile: { ...old, newReplicaAt: "2026-12-30T14:20:00.000Z", replaced: "x" } });
   await second.reload();
   await expect(second.getByText("One step left after an old file was put back.")).toBeVisible();
-  await checkScreen(second, info, "database-old-file-new-copy", watched);
+  await checkScreen(second, info, "database-old-file-new-replica", watched);
 
   change = (database) => ({ ...database, oldFile: old, otherHolders: [] });
   await second.reload();
@@ -215,7 +215,7 @@ test("When a server is lost shows the databases at risk, the replicas here, and 
   await here.getByRole("button", { name: `Get a new replica: ${SHARED}` }).click();
   const dialog = second.getByRole("alertdialog", { name: `Get a new replica of "${SHARED}"?` });
   await expect(dialog).toContainText("If this server's replica can join dev-server again, it does, and keeps all it holds.");
-  await checkScreen(second, info, "servers-lost-new-copy", watched);
+  await checkScreen(second, info, "servers-lost-new-replica", watched);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await second.context().close();
 });

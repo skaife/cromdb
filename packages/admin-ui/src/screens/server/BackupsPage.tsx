@@ -375,10 +375,10 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
   };
 
   // A database other servers hold isn't put back in place: it gets a new replica from one of them, then is recovered from this set.
-  const newCopy = async (database: Detail["contents"][number]) => {
+  const newReplica = async (database: Detail["contents"][number]) => {
     setRestoring(true);
     try {
-      const { data } = await api("getNewCopy", { params: { catalogId: database.databaseId } });
+      const { data } = await api("getNewReplica", { params: { catalogId: database.databaseId } });
       const recover = `recover "${database.name}" from ${name} on its Backups tab, to accept or discard what only the backup has.`;
       setOutcome({
         ok: true,
@@ -482,7 +482,7 @@ function RestoreFrom({ name, onClose, onRestored }: { name: string; onClose: () 
           title={`Get a new replica of "${asking.name}", then recover from ${name}?`}
           confirmLabel={restoring ? "Getting a new replica…" : "Get a new replica"}
           busy={restoring}
-          onConfirm={() => void newCopy(asking)}
+          onConfirm={() => void newReplica(asking)}
           onCancel={() => setAsking(undefined)}
         >
           <p>

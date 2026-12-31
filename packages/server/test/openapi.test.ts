@@ -20,6 +20,26 @@ function openApiSchema(): Record<string, unknown> {
   return JSON.parse(text.replaceAll('"$dynamicRef": "#meta"', '"$ref": "#/$defs/schema"')) as Record<string, unknown>;
 }
 
+const COPY_IN_NAME = /copy(?!right)|copies/i;
+
+/** A description's texts (what people read), and everything else in it: the keys and the other strings. */
+function wordsOf(value: unknown): { texts: string[]; names: string[] } {
+  const texts: string[] = [];
+  const names: string[] = [];
+  const walk = (item: unknown, key = ""): void => {
+    if (typeof item === "string") (key === "summary" || key === "description" ? texts : names).push(item);
+    else if (Array.isArray(item)) for (const one of item) walk(one);
+    else if (typeof item === "object" && item !== null) {
+      for (const [name, one] of Object.entries(item)) {
+        names.push(name);
+        walk(one, name);
+      }
+    }
+  };
+  walk(value);
+  return { texts, names };
+}
+
 describe("openapi.json", () => {
   it("is a valid OpenAPI 3.1 document", () => {
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
@@ -46,17 +66,20 @@ describe("openapi.json", () => {
     expect(refs.length).toBeGreaterThan(10);
   });
 
-  // A copy is a different database (see the README, "Words"). Names of
-  // fields, routes and operations aren't texts, and keep what they had.
-  it("calls no replica, backup or old file a copy in its texts", () => {
-    const texts: string[] = [];
-    const walk = (value: unknown, key = ""): void => {
-      if (typeof value === "string" && (key === "summary" || key === "description")) texts.push(value);
-      else if (typeof value === "object" && value !== null) for (const [name, item] of Object.entries(value)) walk(item, name);
-    };
-    walk(document);
+  // A copy is a different database (see the README, "Words"), and the API
+  // has none: no text or name in it says copy.
+  it("calls no replica, backup or old file a copy, in its texts or its names", () => {
+    const { texts, names } = wordsOf(document);
     expect(texts.length).toBeGreaterThan(100);
     expect(texts.filter((text) => /\bcop(y|ies)\b/i.test(text))).toEqual([]);
+    // Paths, operations, schemas, fields, parameters, and the values a field can have.
+    for (const known of ["/api/v0/server/databases/{catalogId}/new-replica", "getNewReplica", "NewReplicaMade", "newReplica", "thisReplica", "rewound"]) expect(names).toContain(known);
+    expect(names.filter((name) => COPY_IN_NAME.test(name))).toEqual([]);
+  });
+
+  it("notices a name that does", () => {
+    const { names } = wordsOf({ paths: { "/new-copy": { post: { operationId: "getNewCopy", schema: { properties: { newCopyAt: {}, copies: { enum: ["copy"] }, copyright: {} } } } } } });
+    expect(names.filter((name) => COPY_IN_NAME.test(name))).toEqual(["/new-copy", "getNewCopy", "newCopyAt", "copies", "copy"]);
   });
 
   it("documents every route's responses, sorted, with a body or a header where the route gives one", () => {

@@ -97,7 +97,7 @@ async function writeThenRestore(notes: Notes): Promise<{ replaced: string; later
 }
 
 /** Retires this server's own replica of the database, from another replica, as a peer would. */
-async function retireThisCopy(databaseId: string): Promise<void> {
+async function retireThisReplica(databaseId: string): Promise<void> {
   const { driver } = t.server.databases;
   const handle = (t.server.databases.get(databaseId) as { handle: string }).handle;
   const { ticket } = await driver.call("replicas.register", { handle, principal: SERVER });
@@ -119,7 +119,7 @@ describe("a database's backups", () => {
     const before = await admin.api("GET", `${base(databaseId)}/backups`);
     expect(before.status).toBe(200);
     expect(before.body).toEqual({
-      copies: [{ set, finishedAt: expect.any(String), bytes: expect.any(Number), instanceId: expect.any(String), ofThisCopy: true }],
+      backups: [{ set, finishedAt: expect.any(String), bytes: expect.any(Number), instanceId: expect.any(String), ofThisReplica: true }],
       replaced: [],
       suspects: 0,
       suspectsCapped: false,
@@ -128,7 +128,7 @@ describe("a database's backups", () => {
 
     const { replaced } = await writeThenRestore(notes);
     const after = await admin.api("GET", `${base(databaseId)}/backups`);
-    expect(after.body.copies).toEqual([{ ...before.body.copies[0], ofThisCopy: false }]);
+    expect(after.body.backups).toEqual([{ ...before.body.backups[0], ofThisReplica: false }]);
     expect(after.body.replaced).toEqual([{ name: replaced, keptAt: expect.any(String), bytes: expect.any(Number) }]);
     expect(Date.parse(after.body.replaced[0].keptAt)).toBeLessThanOrEqual(Date.now());
 
@@ -280,7 +280,7 @@ describe("suspects", () => {
   it("aren't decided on a replica that takes no changes", async () => {
     const s = await withSuspects();
     const { admin, databaseId } = s;
-    await retireThisCopy(databaseId);
+    await retireThisReplica(databaseId);
     for (const [what, body] of [
       ["accept", { ifVersion: s.changed.current }],
       ["accept-content", { ifVersion: s.changed.current, content: { title: "No" } }],
@@ -297,7 +297,7 @@ describe("suspects", () => {
 describe("a replica that takes no changes", () => {
   it("is skipped by backups and by maintenance, saying why, not failing", async () => {
     const { admin, databaseId } = await withNotes();
-    await retireThisCopy(databaseId);
+    await retireThisReplica(databaseId);
     const started = await admin.api("POST", "/api/v0/server/backups");
     await t.server.backups.settled();
     expect(t.server.backups.last).toMatchObject({ ok: true, name: started.body.name });
@@ -337,7 +337,7 @@ describe("the backups of a replica that takes no changes", () => {
     await admin.login(h, h.users.admin);
     const [first] = await setNames(admin);
     const second = await backUp(admin);
-    await retireThisCopy(databaseId);
+    await retireThisReplica(databaseId);
     const after: string[] = [];
     for (let n = 0; n < 3; n++) after.push(await backUp(admin));
     // The two sets that hold Notes stay; of the three without it, only the newest two do.
@@ -359,7 +359,7 @@ describe("the backups of a replica that takes no changes", () => {
 
   it("are counted as none kept when no set holds it", async () => {
     const { admin, databaseId, set } = await withNotes();
-    await retireThisCopy(databaseId);
+    await retireThisReplica(databaseId);
     // Kept only once the newest set skipped it.
     expect((await admin.api("GET", "/api/v0/server/backups")).body.skippedDatabases).toEqual([]);
     await backUp(admin);

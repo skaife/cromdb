@@ -140,7 +140,7 @@ interface Database {
   createdBy: string; // a person ID
   access: { visible: boolean; read: boolean; write: boolean; create: boolean; admin: boolean };
   state: "ok" | "stale" | "backup" | "rewound" | "retired"; // anything but ok takes no changes
-  // Also home, syncPending, otherHolders and newCopy, about this server's
+  // Also home, syncPending, otherHolders and newReplica, about this server's
   // replica and the deployment's other servers, which the admin UI shows.
 }
 ```

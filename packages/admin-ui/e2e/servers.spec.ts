@@ -113,9 +113,9 @@ test("a database of the first server is added to the second, whose replica follo
   // The home keeps its replica: no Remove for it, and no raw Retire for a replica another server holds.
   await expect(second.getByText("The home: to remove it from dev-server, move the home to another server first.")).toBeVisible();
   await expect(second.getByRole("button", { name: "Remove from dev-server…" })).toHaveCount(0);
-  const homeCopy = second.getByRole("table", { name: "The replicas" }).getByRole("row").filter({ hasText: "on dev-server" });
-  await expect(homeCopy).toContainText("dev-server's replica, the home's");
-  await expect(homeCopy.getByRole("button")).toHaveCount(0);
+  const homeReplica = second.getByRole("table", { name: "The replicas" }).getByRole("row").filter({ hasText: "on dev-server" });
+  await expect(homeReplica).toContainText("dev-server's replica, the home's");
+  await expect(homeReplica.getByRole("button")).toHaveCount(0);
   await checkScreen(second, info, "replicas-second", watched);
   await second.getByRole("link", { name: "Access" }).click();
   await expect(second.getByText(/Access lists are changed only on the database's home server/)).toBeVisible();

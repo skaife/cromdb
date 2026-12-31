@@ -8,7 +8,7 @@ import { Routed } from "./routed.tsx";
 const ADA = { personId: "p-ada", displayName: "Ada Admin", email: "ada@example.com", serverAdmin: true, serverName: "office-1" };
 const full = { visible: true, read: true, write: true, create: true, admin: true };
 const readOnly = { visible: true, read: true, write: false, create: false, admin: false };
-const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newCopy: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } };
+const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newReplica: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } };
 const BASE = "/api/v0/databases/d-1";
 const ACL = {
   admins: ["p-ada", "cromdb-server"],
@@ -179,9 +179,9 @@ describe("the Replicas tab", () => {
       [`GET ${BASE}/replicas`]: {
         body: {
           replicas: [
-            { instanceId: "i-office", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisCopy: true, status: "active" },
-            { instanceId: "i-warehouse", name: "warehouse", createdAt: "2026-11-13T10:00:00Z", thisCopy: false, knownThrough: 12, status: "active" },
-            { instanceId: "i-0123456789abcdef", createdAt: "2026-11-14T10:00:00Z", thisCopy: false, knownThrough: 0, status: "retired" },
+            { instanceId: "i-office", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisReplica: true, status: "active" },
+            { instanceId: "i-warehouse", name: "warehouse", createdAt: "2026-11-13T10:00:00Z", thisReplica: false, knownThrough: 12, status: "active" },
+            { instanceId: "i-0123456789abcdef", createdAt: "2026-11-14T10:00:00Z", thisReplica: false, knownThrough: 0, status: "retired" },
           ],
           stale: false,
           purgedThrough: 0,
@@ -204,8 +204,8 @@ describe("the Replicas tab", () => {
       [`GET ${BASE}/replicas`]: {
         body: {
           replicas: [
-            { instanceId: "i-office", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisCopy: true },
-            { instanceId: "i-east", name: "branch-east", createdAt: "2026-08-02T10:00:00Z", thisCopy: false, knownThrough: 3 },
+            { instanceId: "i-office", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisReplica: true },
+            { instanceId: "i-east", name: "branch-east", createdAt: "2026-08-02T10:00:00Z", thisReplica: false, knownThrough: 3 },
           ],
           stale: true,
           staleSource: "i-east",
@@ -324,13 +324,13 @@ describe("a database other servers hold", () => {
     expect(server.sent.find((s) => s.url.endsWith("/writes/take"))?.body).toEqual({ databaseId: "d-1" });
   });
 
-  const OLD = { noticedAt: "2026-12-30T14:02:00.000Z", found: "data", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newCopyAt: null, replaced: null };
+  const OLD = { noticedAt: "2026-12-30T14:02:00.000Z", found: "data", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newReplicaAt: null, replaced: null };
 
   it("says an old file was put back in a few words, and one button brings it up to date", async () => {
     let oldFile: Record<string, unknown> | null = OLD;
     const server = start("/databases/d-1/documents", {
       "GET /api/v0/databases/d-1": () => ({ body: { ...DB, otherHolders: OTHERS, oldFile } }),
-      "POST /api/v0/server/databases/d-1/new-copy": () => {
+      "POST /api/v0/server/databases/d-1/new-replica": () => {
         oldFile = null;
         return { body: { from: "s-2", fromName: "office-2", delivery: "now", joined: true, replaced: null } };
       },
@@ -343,15 +343,15 @@ describe("a database other servers hold", () => {
     await userEvent.setup().click(within(banner).getByRole("button", { name: "Bring it up to date" }));
     expect((await screen.findByText("It is up to date.")).closest(".banner")?.textContent).toContain("What people saved here has gone to office-2");
     expect(screen.queryByText("An old file of this database was put back.")).toBeNull();
-    expect(server.sent.filter((s) => s.url.endsWith("/new-copy"))).toHaveLength(1);
+    expect(server.sent.filter((s) => s.url.endsWith("/new-replica"))).toHaveLength(1);
   });
 
   it("points to Backups when the old file couldn't join, and ends when the admin says so", async () => {
     let oldFile: Record<string, unknown> | null = OLD;
     start("/databases/d-1/documents", {
       "GET /api/v0/databases/d-1": () => ({ body: { ...DB, otherHolders: OTHERS, oldFile } }),
-      "POST /api/v0/server/databases/d-1/new-copy": () => {
-        oldFile = { ...OLD, newCopyAt: "2026-12-30T14:20:00.000Z", replaced: "x.cromdb.2026-12-30T14-20-00Z" };
+      "POST /api/v0/server/databases/d-1/new-replica": () => {
+        oldFile = { ...OLD, newReplicaAt: "2026-12-30T14:20:00.000Z", replaced: "x.cromdb.2026-12-30T14-20-00Z" };
         return { body: { from: "s-2", fromName: "office-2", delivery: "now", joined: false, replaced: "databases/replaced/x.cromdb.2026-12-30T14-20-00Z" } };
       },
       "POST /api/v0/databases/d-1/old-file/done": () => {
@@ -368,13 +368,13 @@ describe("a database other servers hold", () => {
   });
 
   it("says why the old file wasn't brought up to date, keeps the button, and says when it waits for the other server's sync", async () => {
-    let newCopy: Record<string, unknown> | null = null;
+    let newReplica: Record<string, unknown> | null = null;
     let refuse = true;
     start("/databases/d-1/documents", {
-      "GET /api/v0/databases/d-1": () => ({ body: { ...DB, otherHolders: OTHERS, oldFile: OLD, newCopy } }),
-      "POST /api/v0/server/databases/d-1/new-copy": () => {
+      "GET /api/v0/databases/d-1": () => ({ body: { ...DB, otherHolders: OTHERS, oldFile: OLD, newReplica } }),
+      "POST /api/v0/server/databases/d-1/new-replica": () => {
         if (refuse) return { status: 503, body: { error: { code: "PEER_UNREACHABLE", message: "office-2 can't be reached" } } };
-        newCopy = { from: "s-2", fromName: "office-2", requestedAt: "2026-12-30T14:20:00.000Z" };
+        newReplica = { from: "s-2", fromName: "office-2", requestedAt: "2026-12-30T14:20:00.000Z" };
         return { body: { from: "s-2", fromName: "office-2", delivery: "waiting", joined: false, replaced: null } };
       },
     });
@@ -423,7 +423,7 @@ describe("a database other servers hold", () => {
 
   it("says that documents have two versions a sync can't choose between", async () => {
     start("/databases/d-1/documents", {
-      "GET /api/v0/databases/d-1/backups": { body: { copies: [], replaced: [], suspects: 3, suspectsCapped: false, sameClock: 2 } },
+      "GET /api/v0/databases/d-1/backups": { body: { backups: [], replaced: [], suspects: 3, suspectsCapped: false, sameClock: 2 } },
     });
     expect((await screen.findByText("2 documents have two versions that a sync can't choose between.")).closest(".banner")?.textContent).toContain("Choose one on the Backups tab");
   });
@@ -448,7 +448,7 @@ describe("a database other servers hold", () => {
   it("offers a stale replica a new replica from the server that holds it, and says to recover", async () => {
     const server = start("/databases/d-1/documents", {
       "GET /api/v0/databases/d-1": { body: { ...DB, state: "stale", otherHolders: OTHERS } },
-      "POST /api/v0/server/databases/d-1/new-copy": { body: { from: "s-2", fromName: "office-2", delivery: "now", replaced: "databases/replaced/x.cromdb.2026-12-01T10-00-00Z" } },
+      "POST /api/v0/server/databases/d-1/new-replica": { body: { from: "s-2", fromName: "office-2", delivery: "now", replaced: "databases/replaced/x.cromdb.2026-12-01T10-00-00Z" } },
     });
     const banner = (await screen.findByText("This replica is stale.")).closest(".banner") as HTMLElement;
     expect(banner.textContent).toContain("Get a new replica from another server that holds it");
@@ -460,12 +460,12 @@ describe("a database other servers hold", () => {
     expect(
       await screen.findByText("A new replica from office-2 is in place. The old file is kept for 30 days: recover from it on the Backups tab to bring forward what only it had."),
     ).toBeTruthy();
-    expect(server.sent.filter((s) => s.url.endsWith("/new-copy")).map((s) => s.method)).toEqual(["POST"]);
+    expect(server.sent.filter((s) => s.url.endsWith("/new-replica")).map((s) => s.method)).toEqual(["POST"]);
   });
 
   it("says a new replica is on its way, and offers no other", async () => {
     start("/databases/d-1/documents", {
-      "GET /api/v0/databases/d-1": { body: { ...DB, state: "rewound", otherHolders: OTHERS, newCopy: { from: "s-2", fromName: "office-2", requestedAt: "2026-12-01T10:00:00Z" } } },
+      "GET /api/v0/databases/d-1": { body: { ...DB, state: "rewound", otherHolders: OTHERS, newReplica: { from: "s-2", fromName: "office-2", requestedAt: "2026-12-01T10:00:00Z" } } },
     });
     expect((await screen.findByText("A new replica is on its way.")).closest(".banner")?.textContent).toMatch(/It was asked of office-2 .+, and comes in that server's next sync with this one\./);
     expect(screen.getByText("This replica went back.").closest(".banner")?.textContent).toContain("Other servers hold this database: to go on with it here, get a new replica from one of them");
@@ -514,10 +514,10 @@ describe("a database whose home is another server", () => {
       [`GET ${BASE}/replicas`]: {
         body: {
           replicas: [
-            { instanceId: "i-1", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisCopy: true, status: "active", heldBy: { serverId: "s-1", name: "office-1" } },
-            { instanceId: "i-2", name: "office-2", createdAt: "2026-11-12T10:00:00Z", thisCopy: false, knownThrough: 4, status: "active", heldBy: { serverId: "s-2", name: "office-2" } },
-            { instanceId: "i-3", name: "laptop", createdAt: "2026-11-13T10:00:00Z", thisCopy: false, knownThrough: 0, status: "active" },
-            { instanceId: "i-4", name: "office-3", createdAt: "2026-11-14T10:00:00Z", thisCopy: false, knownThrough: 0, status: "active", heldBy: { serverId: "s-3", name: "office-3" } },
+            { instanceId: "i-1", name: "office-1", createdAt: "2026-11-12T10:00:00Z", thisReplica: true, status: "active", heldBy: { serverId: "s-1", name: "office-1" } },
+            { instanceId: "i-2", name: "office-2", createdAt: "2026-11-12T10:00:00Z", thisReplica: false, knownThrough: 4, status: "active", heldBy: { serverId: "s-2", name: "office-2" } },
+            { instanceId: "i-3", name: "laptop", createdAt: "2026-11-13T10:00:00Z", thisReplica: false, knownThrough: 0, status: "active" },
+            { instanceId: "i-4", name: "office-3", createdAt: "2026-11-14T10:00:00Z", thisReplica: false, knownThrough: 0, status: "active", heldBy: { serverId: "s-3", name: "office-3" } },
           ],
           stale: false,
           purgedThrough: 0,

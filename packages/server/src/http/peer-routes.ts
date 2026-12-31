@@ -237,7 +237,7 @@ export const PEER_ROUTES: readonly Route[] = [
     auth: "peer",
     responses: { 200: json("The tickets.", TicketList) },
     handler: (context) =>
-      peerErrors(async () => ({ status: 200, json: { tickets: await context.services.peers.ticketsFor(caller(context)), wanted: await context.services.peers.copiesWantedFrom(caller(context)) } })),
+      peerErrors(async () => ({ status: 200, json: { tickets: await context.services.peers.ticketsFor(caller(context)), wanted: await context.services.peers.replicasWantedFrom(caller(context)) } })),
   },
   {
     method: "post",

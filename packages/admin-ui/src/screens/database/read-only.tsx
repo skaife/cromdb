@@ -8,7 +8,7 @@ import type { Schemas } from "../../api/schema.ts";
 import { errorMessage } from "../../app/format.ts";
 import { useMe } from "../../app/session.ts";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
-import { NewCopyButton } from "./sync.tsx";
+import { NewReplicaButton } from "./sync.tsx";
 
 export type DatabaseState = Schemas["Database"]["state"];
 
@@ -74,8 +74,8 @@ export function StateBanner({ database, onAdopted }: { database: Schemas["Databa
   if (state === "ok") return null;
   const elsewhere = database.otherHolders.length > 0;
   const then = elsewhere ? NEW_COPY_THEN_RECOVER : RESTORE_THEN_RECOVER;
-  const newCopy = (
-    <NewCopyButton
+  const newReplica = (
+    <NewReplicaButton
       database={database}
       onDone={(text) => {
         setDone(text);
@@ -136,7 +136,7 @@ export function StateBanner({ database, onAdopted }: { database: Schemas["Databa
           <strong>This replica is retired.</strong> Its own replica was retired, so it is read-only for good. {reads} {then}
         </p>
       )}
-      {elsewhere ? newCopy : null}
+      {elsewhere ? newReplica : null}
       {message === undefined ? null : (
         <p role="alert" className="error">
           {message}
