@@ -251,8 +251,8 @@ export function ServersPage() {
             }
           >
             <p>
-              This server hasn't synced {heldText(view.writesHeld)} with another server since it started. If its copy went back (it was put back from a backup, or copied),
-              changes made here now may write over what the other servers have.
+              This server hasn't synced {heldText(view.writesHeld)} with another server since it started. If its copy went back (it was put back from a backup, or copied), the
+              other servers will refuse it, and changes made here now may be lost or have to be brought over by hand.
             </p>
             <p>Take changes now only if you know this server's copies are as they were when it stopped. This is logged with your name.</p>
           </ConfirmDialog>
@@ -393,7 +393,7 @@ export function ServersPage() {
         <div className="banner warning" role="status">
           <p>
             Changes to {heldText(view.writesHeld)} wait until this server has synced with another server that holds them, since it started. Then a copy that went back is found
-            before it writes over what the others have. Reading works.
+            before anything is changed in it. Reading works.
           </p>
           <button type="button" className="button small-button" disabled={busy} onClick={() => setAsking({ kind: "takeWrites" })}>
             Take changes now…

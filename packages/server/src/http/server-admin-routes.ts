@@ -22,6 +22,9 @@ import {
   type TlsFiles,
 } from "../settings.js";
 import { certificateValidUntil, loadTlsFiles, TlsError } from "../tls.js";
+import { SERVER_PRINCIPAL } from "../directory/directory.js";
+import { stateOf } from "../states.js";
+import { oldFileJson } from "./database-routes.js";
 import { ApiError } from "./errors.js";
 import type { Context, ResponseDoc, Route } from "./route.js";
 import { BackupList, BackupSetDetail, BackupStart, ClientSecretChange, DatabaseRestored, DatabaseRestoreRequest, ErrorBody, Restarting, ServerSettingsChange, ServerSettingsView, ServerStatus } from "./schemas.js";
@@ -378,6 +381,14 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
       const running = admin.running;
       const states = databases.list();
       const last = admin.maintenance.lastRun;
+      const { bookmarks, peers } = context.services;
+      const named = (databaseId: string) => ({ databaseId, name: databases.get(databaseId)?.record.name ?? databaseId });
+      const rewound = [];
+      for (const state of states) {
+        if (state.status !== "open") continue;
+        const sync = await databases.driver.call("sync.state", { handle: state.handle, principal: SERVER_PRINCIPAL }).catch(() => undefined);
+        if (sync !== undefined && stateOf(sync) === "rewound") rewound.push(named(state.record.databaseId));
+      }
       return {
         status: 200,
         json: {
@@ -390,6 +401,18 @@ export const SERVER_ADMIN_ROUTES: readonly Route[] = [
             unavailable: states.flatMap((state) =>
               state.status === "open" ? [] : [{ databaseId: state.record.databaseId, name: state.record.name, reason: state.reason, since: admin.startedAt.toISOString() }],
             ),
+            oldFiles: states.flatMap(({ record: { databaseId } }) => {
+              const old = databases.oldFile(databaseId);
+              return old === undefined ? [] : [{ ...named(databaseId), oldFile: oldFileJson(old), shared: peers.otherHolders(databaseId).length > 0 }];
+            }),
+            rewound,
+            directoryWentBack: await peers.directoryWentBack(),
+          },
+          bookmarks: {
+            dataProblem: bookmarks.problems.data,
+            inBackups: bookmarks.hasBackupsFolder,
+            backupsProblem: bookmarks.problems.backups,
+            unchecked: [...databases.unchecked].map(named),
           },
           maintenance: {
             lastRunAt: last?.lastRunAt ?? null,

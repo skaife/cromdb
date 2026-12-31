@@ -186,7 +186,7 @@ export const SERVERS_ROUTES: readonly Route[] = [
     handler: (context) =>
       peerErrors(async () => {
         const { databaseId } = context.body as { databaseId?: string };
-        return { status: 200, json: { released: context.services.peers.takeWrites(databaseId, actor(context)) } };
+        return { status: 200, json: { released: await context.services.peers.takeWrites(databaseId, actor(context)) } };
       }),
   },
   {

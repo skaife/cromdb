@@ -7,6 +7,7 @@ import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { RECOVERY_ROUTES } from "../src/http/recovery-routes.js";
+import type { Route } from "../src/http/route.js";
 import { fakeHarness, missingCoverage, ONLY_ON_FAULTS, startTestServer, type LoginHarness, type TestBrowser, type TestServer } from "./harness.js";
 import { expectExit, runMain, tempDir } from "./helpers.js";
 
@@ -20,9 +21,12 @@ let h: LoginHarness;
 beforeAll(async () => {
   h = await fakeHarness();
 });
+/** What only a database with an old file put back answers: old-files.test.ts checks those. */
+const ELSEWHERE = (route: Route, status: number) => route.operationId === "oldFileDone" && [204, 403, 404, 409].includes(status);
+
 afterAll(async () => {
   await h.close();
-  expect(missingCoverage(RECOVERY_ROUTES, ONLY_ON_FAULTS)).toEqual([]);
+  expect(missingCoverage(RECOVERY_ROUTES, (route, status) => ONLY_ON_FAULTS(route, status) || ELSEWHERE(route, status))).toEqual([]);
 });
 
 let t: TestServer;
@@ -435,6 +439,7 @@ describe("while a restore holds the database", () => {
         ["POST", `${base(databaseId)}/suspects/k/accept-content`, { content: {} }],
         ["POST", `${base(databaseId)}/suspects/k/discard`],
         ["POST", `${base(databaseId)}/adopt`],
+        ["POST", `${base(databaseId)}/old-file/done`],
       ] as [string, string, unknown?][]) {
         const response = await admin.api(method, path, body);
         expect([response.status, response.body.error?.code], `${method} ${path}`).toEqual([503, "DATABASE_RESTORING"]);

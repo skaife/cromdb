@@ -11,6 +11,8 @@ export interface DataPaths {
   readonly directory: string;
   /** One file per database the server serves; the server database lists which file holds which database. */
   readonly databases: string;
+  /** Where each database's file was when last looked at (bookmarks.ts): apart from the files, so one put back shows. */
+  readonly bookmarks: string;
 }
 
 export function dataPaths(dataDir: string): DataPaths {
@@ -20,6 +22,7 @@ export function dataPaths(dataDir: string): DataPaths {
     serverDb: join(root, "server.cromdb"),
     directory: join(root, "directory.cromdb"),
     databases: join(root, "databases"),
+    bookmarks: join(root, "bookmarks"),
   };
 }
 

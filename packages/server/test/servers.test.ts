@@ -13,6 +13,7 @@ import type { Route } from "../src/http/route.js";
 import { PEER_ROUTES } from "../src/http/peer-routes.js";
 import { SERVERS_ROUTES } from "../src/http/servers-routes.js";
 import { nextRoundMs } from "../src/peers/peers.js";
+import { adminOf, approveAll, newDatabase, syncNow, titleOf, until, writeDocument } from "./deployment.js";
 import { fakeHarness, missingCoverage, ONLY_ON_FAULTS, setupOutput, startTestServer, type LoginHarness, type TestBrowser, type TestServer } from "./harness.js";
 
 // Several servers syncing with each other: up to about 9 s for one test on
@@ -36,36 +37,11 @@ async function newServer(options: Parameters<typeof startTestServer>[1] = {}): P
   return server;
 }
 
-async function adminOf(server: TestServer): Promise<TestBrowser> {
-  const browser = server.browser();
-  expect((await browser.login(h, h.users.admin)).status).toBe(302);
-  return browser;
-}
-
-/** Waits until check passes, or fails after a while. */
-async function until(check: () => boolean | Promise<boolean>, what: string, ms = 25_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
 /** A second server set up to join a's deployment, started, with its join request waiting on a. */
 async function joining(a: TestServer, name: string, options: Parameters<typeof startTestServer>[1] = {}): Promise<TestServer> {
   const b = await newServer({ join: a.server.url, serverName: name, ...options });
   await until(() => b.server.joiner?.view().state === "waiting", `${name}'s request`);
   return b;
-}
-
-/** Approves every waiting join request on a, and waits for each joining server to finish. */
-async function approveAll(a: TestServer, admin: TestBrowser, ...servers: TestServer[]): Promise<void> {
-  const list = await admin.api("GET", "/api/v0/server/servers");
-  for (const request of list.body.joinRequests) {
-    const approved = await admin.api("POST", `/api/v0/server/join-requests/${request.requestId}/approve`);
-    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
-  }
-  for (const server of servers) await server.server.joined;
 }
 
 /** A deployment of a and b, b joined through a. */
@@ -77,8 +53,6 @@ async function pair(): Promise<{ a: TestServer; b: TestServer; adminA: TestBrows
   const adminB = await adminOf(b);
   return { a, b, adminA, adminB };
 }
-
-const syncNow = (browser: TestBrowser, serverId: string) => browser.api("POST", `/api/v0/server/servers/${serverId}/sync`);
 
 describe("joining a deployment", () => {
   it("shows both fingerprints on both servers, and joins once a server admin approves", async () => {
@@ -857,21 +831,6 @@ describe("one link per pair of servers", () => {
 // ---------------------------------------------------------------------------
 // Databases across servers
 
-async function newDatabase(browser: TestBrowser, name: string): Promise<string> {
-  const made = await browser.api("POST", "/api/v0/databases", { name });
-  expect(made.status).toBe(201);
-  return made.body.databaseId;
-}
-
-async function writeDocument(browser: TestBrowser, databaseId: string, title: string): Promise<string> {
-  const made = await browser.api("POST", `/api/v0/databases/${databaseId}/documents`, { content: { title } });
-  expect(made.status, JSON.stringify(made.body)).toBe(201);
-  return made.body.document?.id ?? made.body.id;
-}
-
-const titleOf = async (browser: TestBrowser, databaseId: string, documentId: string) =>
-  (await browser.api("GET", `/api/v0/databases/${databaseId}/documents/${documentId}`)).body?.content?.title as string | undefined;
-
 const catalogOf = async (browser: TestBrowser, databaseId: string) =>
   ((await browser.api("GET", "/api/v0/server/databases")).body.databases as { databaseId: string }[]).find((entry) => entry.databaseId === databaseId) as any;
 
@@ -1147,15 +1106,15 @@ describe("after a start", () => {
     return { a, b, adminA, admin, ids, id, doc };
   }
 
-  it("holds changes to a database other servers hold, and to the directory, until a first sync; reading and known logins work", async () => {
+  /** Removes b's bookmark of a database, as a damaged disk would: b can't tell whether its copy is the latest. */
+  const loseBookmark = (b: TestServer, id: string) => rmSync(join(b.dataDir, "bookmarks", `${id}.json`));
+
+  it("takes changes to a database at once, and holds those to the directory until a first sync; known logins work", async () => {
     const { b, admin, ids, id, doc } = await restartedPair();
-    expect(b.logs).toContain('Changes wait until this server reaches another server that holds them: the directory, "Shared"');
-    expect((await admin.api("GET", `/api/v0/databases/${id}`)).body.syncPending).toBe(true);
+    expect(b.logs).toContain("Changes wait until this server reaches another server that holds them: the directory");
+    expect((await admin.api("GET", `/api/v0/databases/${id}`)).body.syncPending).toBe(false);
     expect(await titleOf(admin, id, doc)).toBe("Before");
-    const write = await admin.api("POST", `/api/v0/databases/${id}/documents`, { content: { title: "Held" } });
-    expect(write.status).toBe(503);
-    expect(write.body.error).toMatchObject({ code: "SYNC_PENDING", details: { databaseId: id, directory: false } });
-    expect(write.headers.get("retry-after")).toBe("10");
+    await writeDocument(admin, id, "At once");
     const invite = await admin.api("POST", "/api/v0/invitations", { email: "pat@example.com" });
     expect(invite.status).toBe(503);
     expect(invite.body.error).toMatchObject({ code: "SYNC_PENDING", details: { directory: true } });
@@ -1167,16 +1126,30 @@ describe("after a start", () => {
     const view = await admin.api("GET", "/api/v0/server/servers");
     expect(view.body.writesHeld).toEqual([
       { databaseId: b.server.serverDb.identity.directoryDatabaseId, name: "Directory", directory: true, holders: [ids.a] },
-      { databaseId: id, name: "Shared", directory: false, holders: [ids.a] },
     ]);
-    // A round with a: both are taken again.
+    // A round with a: they are taken again.
     expect((await syncNow(admin, ids.a)).status).toBe(200);
     expect((await admin.api("GET", "/api/v0/server/servers")).body.writesHeld).toEqual([]);
     expect(b.logs).toContain("Changes to the directory are taken again: it synced with Alpha");
-    expect(b.logs).toContain('Changes to database "Shared" are taken again: it synced with Alpha');
-    await writeDocument(admin, id, "After");
     expect((await admin.api("POST", "/api/v0/invitations", { email: "pat@example.com" })).status).toBe(201);
     expect((await b.browser().login(h, h.users.invited)).status).toBe(302);
+  });
+
+  it("holds changes to a database whose bookmark is gone until a first sync; reading works", async () => {
+    const { b, ids, id, doc } = await restartedPair();
+    await b.restart(async () => loseBookmark(b, id));
+    const admin = await adminOf(b);
+    expect(b.logs).toContain('Changes wait until this server reaches another server that holds them: "Shared", the directory');
+    expect((await admin.api("GET", `/api/v0/databases/${id}`)).body.syncPending).toBe(true);
+    expect(await titleOf(admin, id, doc)).toBe("Before");
+    const write = await admin.api("POST", `/api/v0/databases/${id}/documents`, { content: { title: "Held" } });
+    expect(write.status).toBe(503);
+    expect(write.body.error).toMatchObject({ code: "SYNC_PENDING", details: { databaseId: id, directory: false } });
+    expect(write.headers.get("retry-after")).toBe("10");
+    expect((await syncNow(admin, ids.a)).status).toBe(200);
+    expect((await admin.api("GET", "/api/v0/server/servers")).body.writesHeld).toEqual([]);
+    expect(b.logs).toContain('Changes to database "Shared" are taken again: it synced with Alpha');
+    await writeDocument(admin, id, "After");
   });
 
   it("ends the wait on a hello from the server that runs the link, too", async () => {
@@ -1186,7 +1159,7 @@ describe("after a start", () => {
     await syncNow(adminB, ids.a);
     await adminB.api("POST", `/api/v0/server/databases/${id}/add-here`);
     // a, which doesn't run the link, starts again: b's round says hello to it.
-    await a.restart();
+    await a.restart(async () => loseBookmark(a, id));
     const admin = await adminOf(a);
     expect((await admin.api("GET", `/api/v0/databases/${id}`)).body.syncPending).toBe(true);
     // a listens on a new port now: b links to it there, and its round says hello.
@@ -1196,7 +1169,9 @@ describe("after a start", () => {
   });
 
   it("can be taken at once by a server admin, one database or all, logged", async () => {
-    const { b, admin, ids, id } = await restartedPair();
+    const { b, ids, id } = await restartedPair();
+    await b.restart(async () => loseBookmark(b, id));
+    const admin = await adminOf(b);
     const one = await admin.api("POST", "/api/v0/server/writes/take", { databaseId: id });
     expect(one.status).toBe(200);
     expect(one.body.released).toEqual([{ databaseId: id, name: "Shared", directory: false, holders: [ids.a] }]);
@@ -1321,10 +1296,9 @@ describe("a new copy in place of this server's", () => {
       copyFileSync(copy, live);
     });
     admin = await adminOf(b);
-    expect((await admin.api("POST", "/api/v0/server/writes/take", { databaseId: id })).status).toBe(200);
     await change("Only on the old copy");
-    // Alpha finds it went back and refuses it.
-    expect((await syncNow(admin, ids.a)).body.databases).toEqual([expect.objectContaining({ databaseId: id, error: expect.objectContaining({ code: "REWIND_DETECTED" }) })]);
+    // It goes on as a copy Alpha doesn't know, which it refuses.
+    expect((await syncNow(admin, ids.a)).body.databases).toEqual([expect.objectContaining({ databaseId: id, error: expect.objectContaining({ failure: "refused" }) })]);
 
     // The way back the page offers: a new copy, then recover from the old file.
     expect((await admin.api("POST", `/api/v0/server/databases/${id}/new-copy`)).status).toBe(200);

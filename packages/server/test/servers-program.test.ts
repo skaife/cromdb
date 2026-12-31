@@ -176,7 +176,7 @@ describe("three cromdb-server processes", () => {
     for (const server of [alpha, beta, gamma]) expect(server.output()).not.toMatch(/ failed|Error:/);
   }, 180_000);
 
-  it("hold a stopped server's changes until it syncs again, and take over the home of one that's lost", async () => {
+  it("take a restarted server's changes at once, hold its people's until it syncs, and take over the home of one that's lost", async () => {
     const alphaData = await setUp("Alpha");
     let alpha = await start("Alpha", alphaData);
     let onAlpha = await admin(alpha);
@@ -223,14 +223,15 @@ describe("three cromdb-server processes", () => {
     await stop(gamma);
     const whileDown = await write(onAlpha, shared, "While Gamma was down");
     // Alpha, the one server Gamma syncs with, stops too until Gamma's checks are done:
-    // a started server syncs at once, and that would take Gamma's changes again.
+    // a started server syncs at once, and that would end the wait for the directory.
     const alphaAddress = new URL(alpha.url).host;
     await stop(alpha);
     gamma = await start("Gamma", gammaData, address);
     onGamma = await admin(gamma);
-    // Back, Gamma holds its own changes to both databases until it has synced.
-    expect((await onGamma.api("GET", `/api/v0/databases/${shared}`)).body.syncPending).toBe(true);
-    const held = await onGamma.api("POST", `/api/v0/databases/${shared}/documents`, { content: { title: "Too soon" } });
+    // Back, with nobody to reach, Gamma takes changes to its databases; those to people wait until it has synced.
+    expect((await onGamma.api("GET", `/api/v0/databases/${shared}`)).body.syncPending).toBe(false);
+    const alone = await write(onGamma, shared, "Before any sync");
+    const held = await onGamma.api("POST", "/api/v0/invitations", { email: "pat@example.com" });
     expect(held.status).toBe(503);
     expect(held.body.error.code).toBe("SYNC_PENDING");
     alpha = await start("Alpha", alphaData, alphaAddress);
@@ -242,6 +243,7 @@ describe("three cromdb-server processes", () => {
     await sync(onGamma, ids.alpha);
     await sync(onBeta, ids.alpha);
     expect(await title(onBeta, shared, fromGamma)).toBe("Gamma is back");
+    expect(await title(onBeta, shared, alone)).toBe("Before any sync");
     expect(await title(onBeta, notes, gammaNote)).toBe("Written on Gamma");
 
     // Gamma is lost for good: removed on Alpha, which takes over the home of Gamma's notes.

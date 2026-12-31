@@ -678,6 +678,44 @@ export function describeDatabase(adapter: StorageAdapter): DatabaseDescription |
   });
 }
 
+/** What inspectDatabase returns. */
+export interface DatabaseInspection extends DatabaseDescription {
+  /** The change log's end. */
+  readonly lastSeq: number;
+  /** When the change there was made, by the clock of the replica that made it; null if it isn't there. */
+  readonly lastChangeAt: string | null;
+  /**
+   * How the storage differs from the bookmark given, or null if it is where
+   * the bookmark says, or further on (or no bookmark was given). forked: it
+   * was written to after it went back.
+   */
+  readonly wentBack: { readonly why: string; readonly forked: boolean } | null;
+}
+
+/**
+ * As describeDatabase, with where its change log ends, and compared with a
+ * bookmark if one is given (see Session.openDatabase). For a server that must
+ * know whether an old copy was put in place before it opens it, or raises it.
+ * Writes nothing. TypeError if bookmark isn't what Database.bookmark returned.
+ */
+export function inspectDatabase(adapter: StorageAdapter, bookmark?: Bookmark): DatabaseInspection | undefined {
+  const expected = bookmark === undefined ? undefined : parseBookmark(bookmark);
+  const described = describeDatabase(adapter);
+  if (described === undefined) {
+    return undefined;
+  }
+  return adapter.transaction(() => {
+    const lastSeq = adapter.lastSeq();
+    const mismatch = expected === undefined ? undefined : bookmarkMismatch(adapter, expected);
+    return Object.freeze({
+      ...described,
+      lastSeq,
+      lastChangeAt: (lastSeq === 0 ? undefined : changeEntryAt(adapter, lastSeq))?.timestamp ?? null,
+      wentBack: mismatch === undefined ? null : Object.freeze({ why: mismatch.why, forked: mismatch.forked }),
+    });
+  });
+}
+
 /** Throws INVALID_PRINCIPAL unless the session identifies its user the way a database at this level does. */
 function checkSessionKind(session: Session, level: number): void {
   if (session.kind === "anonymous") {

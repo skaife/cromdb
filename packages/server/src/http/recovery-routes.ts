@@ -185,6 +185,8 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       context.services.log(
         `Database ${databaseId} (${JSON.stringify(db.record.name)}) recovered from ${what} by ${personId(context)}: ${found.suspects} suspects, ${found.known} known, ${found.seen} seen before`,
       );
+      const old = context.services.databases.oldFile(databaseId);
+      if (old?.replaced != null && old.replaced === body.replaced) await context.services.databases.oldFileDone(databaseId, personId(context), "recovered from it after a new copy");
       return { status: 200, json: { suspects: found.suspects, known: found.known, seen: found.seen } };
     },
   },
@@ -284,6 +286,34 @@ export const RECOVERY_ROUTES: readonly Route[] = [
     handler: async (context) => {
       const db = await adminDatabase(context, "discard suspects");
       await run(context, db, "suspects.discard", { key: key(context) });
+      return { status: 204 };
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v0/databases/{databaseId}/old-file/done",
+    operationId: "oldFileDone",
+    summary:
+      "Ends the notice that an old file of the database was put back, once there is nothing left to do about it. Recovering from the old file after a new copy ends it too. Nothing in the database changes. For server admins.",
+    tag: "databases",
+    auth: "serverAdmin",
+    pathParams: databaseParam,
+    responses: {
+      204: { description: "The notice is gone." },
+      404: error(`NOT_FOUND: ${NO_DATABASE} Or it has no such notice.`),
+      409: error("NOT_ALLOWED: other servers hold the database and don't take changes from this copy: get a new copy first."),
+    },
+    worksReadOnly: true,
+    handler: async (context) => {
+      const { databases, peers } = context.services;
+      const { databaseId } = database(context).record;
+      const old = databases.oldFile(databaseId);
+      if (old === undefined) throw new ApiError("NOT_FOUND", "There is no old file to deal with for this database");
+      const holders = peers.otherHolders(databaseId);
+      if (old.newCopyAt === null && holders.length > 0) {
+        throw new ApiError("NOT_ALLOWED", `${holders.map((server) => server.name).join(" and ")} ${holders.length === 1 ? "doesn't" : "don't"} take changes from this copy: get a new copy first`, { holders });
+      }
+      await databases.oldFileDone(databaseId, personId(context), "marked as done");
       return { status: 204 };
     },
   },

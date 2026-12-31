@@ -365,6 +365,26 @@ const MUTANTS: readonly { readonly fault: string; readonly caughtBy: string; rea
     },
   },
   {
+    fault: "never says a file went back",
+    caughtBy: "database.inspect finds a file that went back, and database.adopt goes on with it as a new replica",
+    around: async (op, input, next) => (op === "database.inspect" ? { ...record(await next(op, input)), wentBack: null } : next(op, input)),
+  },
+  {
+    fault: "says every file with a bookmark went back",
+    caughtBy: "database.inspect finds a file that went back, and database.adopt goes on with it as a new replica",
+    around: async (op, input, next) =>
+      op === "database.inspect" && record(input)["bookmark"] !== undefined ? { ...record(await next(op, input)), wentBack: { why: "always", forked: false } } : next(op, input),
+  },
+  {
+    fault: "drops the bookmark database.adopt is given",
+    caughtBy: "database.inspect finds a file that went back, and database.adopt goes on with it as a new replica",
+    around: (op, input, next) => {
+      if (op !== "database.adopt") return next(op, input);
+      const { bookmark: _dropped, ...rest } = record(input);
+      return next(op, rest);
+    },
+  },
+  {
     fault: "database.close leaves the handle open",
     caughtBy: "database.close ends the handle",
     around: (op, input, next) => (op === "database.close" ? Promise.resolve({}) : next(op, input)),

@@ -1,7 +1,7 @@
 // One database: its name, the tabs (Documents, Access and Backups for its
 // admins, Replicas, Settings) and the tab's screen. A copy that takes no
 // changes gets a banner across every tab saying why, and the tabs disable
-// what would change it.
+// what would change it; so does one whose file is an old one put back.
 
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useParams } from "react-router";
@@ -15,6 +15,7 @@ import { DocumentsScreen } from "../documents/DocumentsScreen.tsx";
 import { ReplicasScreen } from "../replicas/ReplicasScreen.tsx";
 import { DatabaseSettingsScreen } from "../settings/DatabaseSettingsScreen.tsx";
 import { HomeBanner } from "./home.tsx";
+import { OldFileBanner } from "./old-file.tsx";
 import { readOnlyReason, ReadOnlyContext, StateBanner } from "./read-only.tsx";
 import { SyncBanner, syncPendingReason } from "./sync.tsx";
 
@@ -71,6 +72,7 @@ export function DatabasePage() {
       </nav>
       <h1 id="database-title">{database.name}</h1>
       <StateBanner database={database} onAdopted={() => setReloads(reloads + 1)} />
+      <OldFileBanner database={database} onChanged={() => setReloads(reloads + 1)} />
       <SyncBanner database={database} onChanged={() => setReloads(reloads + 1)} />
       <HomeBanner database={database} onChanged={() => setReloads(reloads + 1)} />
       <nav aria-label="Database" className="tabs">

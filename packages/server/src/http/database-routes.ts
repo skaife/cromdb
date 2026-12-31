@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto";
 import { DriverError, type AclData, type AclLists, type DocumentData, type Input, type OperationName, type Output } from "@cromdb/driver";
 import type { OpenDatabase } from "../databases.js";
+import type { OldFile } from "../old-files.js";
 import { SERVER_PRINCIPAL } from "../directory/directory.js";
 import { PeerError } from "../peers/peers.js";
 import { stateOf } from "../states.js";
@@ -51,10 +52,16 @@ function accessJson(access: Access) {
   return { visible: access.visible, read: access.read, write: access.write, create: access.create, admin: access.admin };
 }
 
+/** An old file put back, as the API shows it. */
+export function oldFileJson({ noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced }: OldFile) {
+  return { noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced };
+}
+
 async function databaseJson(context: Context, database: OpenDatabase, access: Access) {
   const { record } = database;
+  const old = access.admin || context.person?.person.serverAdmin === true ? context.services.databases.oldFile(record.databaseId) : undefined;
   const state = stateOf(await call(context, database, "sync.state", {}));
-  return { databaseId: record.databaseId, name: record.name, createdAt: record.createdAt, createdBy: record.createdBy, access: accessJson(access), state, home: context.services.peers.homeView(record.databaseId) ?? null, syncPending: context.services.peers.writesHeld(record.databaseId), otherHolders: context.services.peers.otherHolders(record.databaseId), newCopy: context.services.peers.copiesWanted().get(record.databaseId) ?? null };
+  return { databaseId: record.databaseId, name: record.name, createdAt: record.createdAt, createdBy: record.createdBy, access: accessJson(access), state, home: context.services.peers.homeView(record.databaseId) ?? null, syncPending: context.services.peers.writesHeld(record.databaseId), otherHolders: context.services.peers.otherHolders(record.databaseId), newCopy: context.services.peers.copiesWanted().get(record.databaseId) ?? null, oldFile: old === undefined ? null : oldFileJson(old) };
 }
 
 /** Refuses a change only the database's home may make, here 409 NOT_HOME. */
@@ -571,7 +578,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       200: json("The access lists; ETag is their new version.", Acl, { etag: true }),
       403: error("ACCESS_DENIED: you aren't an admin of this database, or you would lock yourself out."),
       404: notFound,
-      409: error("NOT_HOME: this server isn't the database's home, where its access lists are changed (details.home, homeName, homeUrl). READ_ONLY: this server's copy takes no changes now."),
+      409: error("NOT_HOME: this server isn't the database's home, where its access lists are changed (details.home, homeName, homeUrl). READ_ONLY: this server's copy takes no changes now. NOT_ALLOWED: an old file of the database was put back here and other servers hold it, so nothing would take the new lists: get a new copy first."),
     },
     handler: async (context) => {
       const db = database(context);
@@ -580,6 +587,10 @@ export const DATABASE_ROUTES: readonly Route[] = [
       }
       const lists = context.body as AclLists;
       requireHome(context, db.record.databaseId, "its access lists");
+      const old = context.services.databases.oldFile(db.record.databaseId);
+      if (old !== undefined && old.newCopyAt === null && context.services.peers.otherHolders(db.record.databaseId).length > 0) {
+        throw new ApiError("NOT_ALLOWED", "An old file of this database was put back on this server, and the other servers that hold it don't take changes from it: get a new copy first, then change the access lists");
+      }
       const problem = aclProblem(lists);
       if (problem !== undefined) {
         throw new ApiError("INVALID_INPUT", `The body at "${problem.path}" ${problem.problem}`, { path: problem.path });

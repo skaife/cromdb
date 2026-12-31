@@ -1,15 +1,17 @@
-// A real temporary 503: a server that has just started holds a database's
-// changes (SYNC_PENDING) until it has synced with another server that holds
-// it. The client tries the save again after Retry-After, so the person sees
+// A real temporary 503: a server that can't tell whether a database's file is
+// the one it had, because its bookmark is lost, holds the database's changes
+// (SYNC_PENDING) until it has synced with another server that holds it. The
+// client tries the save again after Retry-After, so the person sees
 // it saving, then saved, with nothing to do.
 //
 // Two servers of their own, started here (not the shared one): A with the
 // fake provider, and B, which joins A. The test app is served for B by a
 // second vite preview. A database of A's is added to B; then A stops, B
-// restarts (its writes now wait for A), the save is made on B, and A comes
-// back within the client's 30 s of trying.
+// restarts without its bookmarks (its writes now wait for A), the save is made
+// on B, and A comes back within the client's 30 s of trying.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -48,11 +50,13 @@ async function answering(url: string): Promise<void> {
     .toBe(200);
 }
 
+const dataDir = (name: "a" | "b", project: string): string => join(tmpdir(), `cromdb-vue-e2e-sync-${project}-${name}`);
+
 const devServer = (name: "a" | "b", project: string, fresh: boolean): string[] => [
   "../server/scripts/dev-server.ts",
   ...(fresh ? ["--fresh"] : []),
   "--data",
-  join(tmpdir(), `cromdb-vue-e2e-sync-${project}-${name}`),
+  dataDir(name, project),
   ...(name === "a"
     ? ["--public-url", A, "--listen", "127.0.0.1:5231", "--provider-port", String(PROVIDER), "--redirect", APP_B]
     : ["--join", A, "--server-name", "dev-server-2", "--public-url", APP_B, "--listen", "127.0.0.1:5232"]),
@@ -99,9 +103,12 @@ test("a save while the server waits to sync goes through once it has", async ({ 
   await expect(page.getByLabel("Notes")).toHaveValue("first");
   await page.getByLabel("Notes").fill("saved while held");
 
-  // A stops; B restarts, so its changes to the database wait for A.
+  // A stops; B restarts with its bookmarks lost, so its changes to the
+  // database wait for A.
   await stop(serverA);
   await stop(serverB);
+  rmSync(join(dataDir("b", project), "bookmarks"), { recursive: true });
+  rmSync(join(`${dataDir("b", project)}-backups`, "bookmarks"), { recursive: true });
   serverB = start(devServer("b", project, false));
   await answering(`${B}/api/v0/health`);
 

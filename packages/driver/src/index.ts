@@ -27,6 +27,7 @@ export {
   type FieldTypes,
   type FindFilter,
   type Input,
+  type Inspected,
   type Opened,
   type OperationName,
   type Operations,

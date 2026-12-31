@@ -86,6 +86,10 @@ export function createDriver(impl: DriverImplementation): Driver {
       });
     }
     validateInput(op, input);
+    // Refused, never ignored: a caller that gives one relies on it.
+    if (op === "database.adopt" && !declared.has("bookmark") && Object.hasOwn(input as object, "bookmark")) {
+      throw new DriverError("NOT_SUPPORTED", `${op} takes a bookmark only from a driver with the capability "bookmark"`, { operation: op, capability: "bookmark" });
+    }
     const handler = handlers[op] as ((input: unknown) => Promise<unknown>) | undefined;
     if (handler === undefined) {
       throw new DriverError("INTERNAL", `This driver declares "${capability}" but has no handler for ${op}`);

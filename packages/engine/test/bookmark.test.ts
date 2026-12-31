@@ -9,6 +9,7 @@ import type { Bookmark } from "../src/bookmark.js";
 import type { Database } from "../src/database.js";
 import { DAY_MS } from "../src/purge.js";
 import { Session } from "../src/session.js";
+import { inspectDatabase } from "../src/index.js";
 import { SqliteAdapter } from "../src/storage/sqlite-adapter.js";
 import { TestAdapter, expectCode } from "./helpers.js";
 
@@ -399,5 +400,32 @@ describe("a suspect accepted after its document was purged here", () => {
     await a.pullFrom(b);
     await b.pullFrom(a);
     expect([(await a.get<{ n: number }>(id))?.content.n, (await b.get<{ n: number }>(id))?.content.n]).toEqual([8, 8]);
+  });
+});
+
+describe("inspectDatabase", () => {
+  it("says where the change log ends and whether the storage went back, writing nothing", async () => {
+    const adapter = memory();
+    const db = await opened(adapter);
+    const doc = await db.create({ n: 1 });
+    const early = copyOf(adapter);
+    const forked = copyOf(adapter);
+    await db.create({ n: 2 });
+    const bookmark = await db.bookmark();
+    const plain = inspectDatabase(early);
+    expect(plain).toEqual({ databaseId: db.databaseId, instanceId: db.instanceId, level: 4, lastSeq: early.lastSeq(), lastChangeAt: doc.updatedAt.toISOString(), wentBack: null });
+    expect(Object.isFrozen(plain)).toBe(true);
+    const puts = early.puts.length;
+    expect(inspectDatabase(early, bookmark)?.wentBack).toEqual({ why: expect.stringContaining("its change log ends at"), forked: false });
+    expect(early.puts).toHaveLength(puts);
+    expect(inspectDatabase(adapter, bookmark)?.wentBack).toBeNull();
+    // Written to after it went back: at the bookmark's position is another change.
+    await (await opened(forked)).create({ n: 3 });
+    expect(inspectDatabase(forked, bookmark)?.wentBack).toMatchObject({ forked: true });
+  });
+
+  it("gives undefined for empty storage, and refuses what isn't a bookmark", () => {
+    expect(inspectDatabase(memory())).toBeUndefined();
+    expect(() => inspectDatabase(memory(), { seq: 1 } as unknown as Bookmark)).toThrow(TypeError);
   });
 });

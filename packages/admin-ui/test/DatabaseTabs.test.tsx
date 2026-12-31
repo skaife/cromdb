@@ -8,7 +8,7 @@ import { Routed } from "./routed.tsx";
 const ADA = { personId: "p-ada", displayName: "Ada Admin", email: "ada@example.com", serverAdmin: true, serverName: "office-1" };
 const full = { visible: true, read: true, write: true, create: true, admin: true };
 const readOnly = { visible: true, read: true, write: false, create: false, admin: false };
-const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newCopy: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } };
+const DB = { databaseId: "d-1", name: "Sales tickets", createdAt: "2026-11-12T10:00:00Z", createdBy: "p-ada", access: full, state: "ok", syncPending: false, otherHolders: [], newCopy: null, oldFile: null, home: { serverId: "s-1", name: "office-1", publicUrl: "https://office-1.example.org", here: true, state: "home", kind: "start", generation: 1, removed: false, waitingFor: [] } };
 const BASE = "/api/v0/databases/d-1";
 const ACL = {
   admins: ["p-ada", "cromdb-server"],
@@ -300,7 +300,7 @@ describe("the databases list's counts", () => {
 describe("a database other servers hold", () => {
   const OTHERS = [{ serverId: "s-2", name: "office-2" }];
 
-  it("says changes wait for a first sync, disables them, and lets a server admin take them now", async () => {
+  it("says changes wait for a sync, disables them, and lets a server admin take them now", async () => {
     let pending = true;
     const server = start("/databases/d-1/documents", {
       "GET /api/v0/databases/d-1": () => ({ body: { ...DB, otherHolders: OTHERS, syncPending: pending } }),
@@ -309,19 +309,67 @@ describe("a database other servers hold", () => {
         return { body: { released: [{ databaseId: "d-1", name: "Sales tickets", directory: false, holders: ["s-2"] }] } };
       },
     });
-    const banner = (await screen.findByText("Waiting for a first sync.")).closest(".banner") as HTMLElement;
-    expect(banner.textContent).toContain("so changes wait");
+    const banner = (await screen.findByText("Waiting for a sync.")).closest(".banner") as HTMLElement;
+    expect(banner.textContent).toContain("Changes wait until it has synced");
     expect(banner.textContent).toContain("Reading works.");
     // No New document while changes wait, and the empty list doesn't point to it.
     expect(await screen.findByText("There are no documents you can read yet.")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "New document" })).toBeNull();
     const user = userEvent.setup();
     await user.click(within(banner).getByRole("button", { name: "Take changes now…" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Take changes now, before a first sync?" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Take changes now, before a sync?" });
     await user.click(within(dialog).getByRole("button", { name: "Take changes now" }));
-    await waitFor(() => expect(screen.queryByText("Waiting for a first sync.")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Waiting for a sync.")).toBeNull());
     expect(await screen.findByRole("link", { name: "New document" })).toBeTruthy();
     expect(server.sent.find((s) => s.url.endsWith("/writes/take"))?.body).toEqual({ databaseId: "d-1" });
+  });
+
+  const OLD = { noticedAt: "2026-12-30T14:02:00.000Z", found: "data", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newCopyAt: null, replaced: null };
+
+  it("says an old file was put back, what works and what to do, and gets the new copy; then the step left", async () => {
+    let oldFile: Record<string, unknown> | null = OLD;
+    start("/databases/d-1/documents", {
+      "GET /api/v0/databases/d-1": () => ({ body: { ...DB, otherHolders: OTHERS, oldFile } }),
+      "POST /api/v0/server/databases/d-1/new-copy": () => {
+        oldFile = { ...OLD, newCopyAt: "2026-12-30T14:20:00.000Z", replaced: "x.cromdb.2026-12-30T14-20-00Z" };
+        return { body: { from: "s-2", fromName: "office-2", delivery: "now", replaced: "databases/replaced/x.cromdb.2026-12-30T14-20-00Z" } };
+      },
+      "POST /api/v0/databases/d-1/old-file/done": () => {
+        oldFile = null;
+        return { status: 204 };
+      },
+    });
+    const banner = (await screen.findByText("An old file of this database was put back.")).closest(".banner") as HTMLElement;
+    expect(banner.textContent).toContain("office-2 doesn't take changes from this copy, or send it any, until you get a new copy.");
+    expect(within(banner).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Get a new copy, below. It brings back everything that had reached office-2. The old file is kept.",
+      "On the Backups tab, recover from the old file, to bring over what was saved in it.",
+    ]);
+    // Nothing is refused: the documents can be changed.
+    expect(await screen.findByRole("link", { name: "New document" })).toBeTruthy();
+    const user = userEvent.setup();
+    await user.click(within(banner).getByRole("button", { name: "Get a new copy from office-2…" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Get a new copy" }));
+    expect(await screen.findByText("One step left after an old file was put back.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Done with the old file" }));
+    await waitFor(() => expect(screen.queryByText("One step left after an old file was put back.")).toBeNull());
+  });
+
+  it("on a server alone, says everything works after an old file was put back, and ends the notice", async () => {
+    let oldFile: Record<string, unknown> | null = { ...OLD, fileChangeAt: null };
+    const server = start("/databases/d-1/documents", {
+      "GET /api/v0/databases/d-1": () => ({ body: { ...DB, oldFile } }),
+      "POST /api/v0/databases/d-1/old-file/done": () => {
+        oldFile = null;
+        return { status: 204 };
+      },
+    });
+    const banner = (await screen.findByText("An old file of this database was put back.")).closest(".banner") as HTMLElement;
+    expect(banner.textContent).toContain("The file has no changes in it");
+    expect(banner.textContent).toContain("Everything works.");
+    await userEvent.setup().click(within(banner).getByRole("button", { name: "Done with the old file" }));
+    await waitFor(() => expect(screen.queryByText("An old file of this database was put back.")).toBeNull());
+    expect(server.sent.filter((s) => s.url.endsWith("/old-file/done"))).toHaveLength(1);
   });
 
   it("offers a stale copy a new copy from the server that holds it, and says to recover", async () => {

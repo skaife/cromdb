@@ -1,13 +1,21 @@
 // The databases the server serves: the registry in the server database, and
 // their open handles.
+//
+// Before a file is opened at a start, it is held against its bookmark
+// (bookmarks.ts). An old file someone put back goes on under a new identity,
+// so what is saved in it can't be mistaken for what it once held: nothing is
+// refused, and nothing is lost. Other servers that hold the database don't
+// take its changes until it gets a new copy; the server's pages say so.
 
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Driver, JsonObject } from "@cromdb/driver";
 import { adopt, checkSet, copyInto, RestoreError } from "./backups/restore.js";
+import type { Bookmarks, Verdict } from "./bookmarks.js";
 import { restrict, type DataPaths } from "./data-dir.js";
 import { SERVER_PRINCIPAL } from "./directory/directory.js";
+import { keepOldFile, oldFile, type OldFile } from "./old-files.js";
 import { openServerFile } from "./store/open.js";
 import { serverFile, type DatabaseRecord, type ServerDb } from "./store/server-db.js";
 
@@ -42,6 +50,18 @@ export interface DatabasesOptions {
   readonly log: (message: string) => void;
   /** false: a database file an older server made is left unavailable, not raised (see openServerFile). */
   readonly raise?: boolean;
+  /** Where the files' bookmarks are kept. Without them no file is checked (the backup command, which changes nothing). */
+  readonly bookmarks?: Bookmarks;
+  /** The time a file found put back is recorded with; the clock by default. */
+  readonly now?: () => Date;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function removeFile(path: string): void {
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(path + suffix, { force: true });
 }
 
 export class Databases {
@@ -50,6 +70,12 @@ export class Databases {
   readonly #serverDb: ServerDb;
   readonly #log: (message: string) => void;
   readonly #raise: boolean;
+  readonly #bookmarks: Bookmarks | undefined;
+  readonly #now: () => Date;
+  /** The databases whose bookmark is gone, so nothing here can tell whether the file is the latest: until settled. */
+  readonly #unsure = new Set<string>();
+  /** Those of them taken as they are since this start, with nobody to ask. */
+  readonly #unchecked = new Set<string>();
   readonly #byId = new Map<string, DatabaseState>();
   /** The databases a restore holds now: from the start of its turn to its end. */
   readonly #restoring = new Set<string>();
@@ -62,6 +88,8 @@ export class Databases {
     this.#serverDb = options.serverDb;
     this.#log = options.log;
     this.#raise = options.raise ?? true;
+    this.#bookmarks = options.bookmarks;
+    this.#now = options.now ?? (() => new Date());
   }
 
   /**
@@ -105,17 +133,145 @@ export class Databases {
     if (record.file.includes("/") || record.file.includes("\\") || !record.file.endsWith(".cromdb")) {
       return unavailable(`its file name ${JSON.stringify(record.file)} is not a .cromdb file in the databases folder`);
     }
+    const path = join(this.#paths.databases, record.file);
+    const what = `database ${JSON.stringify(record.name)}`;
+    const verdict = await this.#check(record, path);
     let opened: { handle: string; databaseId: string };
     try {
-      opened = await openServerFile(this.#driver, join(this.#paths.databases, record.file), `database ${JSON.stringify(record.name)}`, this.#log, { raise: this.#raise });
+      opened = verdict.kind === "old" ? await this.#goOnWithOld(record, path, what, verdict) : await openServerFile(this.#driver, path, what, this.#log, { raise: this.#raise });
     } catch (error) {
-      return unavailable(error instanceof Error ? error.message : String(error));
+      return unavailable(verdict.kind === "old" ? `an old file of it was put back, and it can't go on with that file: ${errorText(error)}` : errorText(error));
     }
     if (opened.databaseId !== record.databaseId) {
       await this.#driver.call("database.close", { handle: opened.handle });
       return unavailable(`its file holds database ${opened.databaseId}`);
     }
+    if (verdict.kind === "unsure") this.#unsure.add(record.databaseId);
+    else await this.#settle(record.databaseId, opened.handle);
     return { record, status: "open", handle: opened.handle };
+  }
+
+  /** Holds a database's file against its bookmarks, after finishing a replacement a stop interrupted. */
+  async #check(record: DatabaseRecord, path: string): Promise<Verdict> {
+    if (this.#bookmarks === undefined) return { kind: "good" };
+    const { databaseId } = record;
+    const unfinished = await this.#bookmarks.unfinished(databaseId);
+    if (unfinished?.aside != null) await this.#finishReplacing(record, path, unfinished.aside);
+    try {
+      return await this.#bookmarks.check(databaseId, path);
+    } catch {
+      // Opening it says what is wrong with it.
+      return { kind: "good" };
+    }
+  }
+
+  /**
+   * After a stop while a database's file was being replaced: if the new file
+   * isn't there or isn't finished, the one that was moved aside goes back.
+   */
+  async #finishReplacing(record: DatabaseRecord, path: string, aside: string): Promise<void> {
+    const kept = join(this.#paths.databases, "replaced", basename(aside));
+    if (!existsSync(kept)) return;
+    let finished = false;
+    if (existsSync(path)) {
+      try {
+        const { handle, instanceId } = await this.#driver.call("database.open", { storage: serverFile(path) });
+        finished = (await this.#driver.call("sync.state", { handle, principal: SERVER_PRINCIPAL })).backupOf === undefined;
+        await this.#driver.call("database.close", { handle });
+        const notice = this.oldFile(record.databaseId);
+        if (finished && notice !== undefined) await keepOldFile(this.#serverDb, { ...notice, instanceId, newCopyAt: this.#now().toISOString(), replaced: basename(aside) });
+      } catch {
+        finished = false;
+      }
+    }
+    if (finished) return;
+    removeFile(path);
+    renameSync(kept, path);
+    this.#log(`Database ${record.databaseId} (${JSON.stringify(record.name)}): replacing its file didn't finish before the server stopped; the file it had is back in place`);
+  }
+
+  /**
+   * Opens an old file someone put back as a new replica. What was found is
+   * written down first, so a stop anywhere in between loses no notice of it:
+   * the next start finds the file old again, or already going on.
+   */
+  async #goOnWithOld(record: DatabaseRecord, path: string, what: string, old: Extract<Verdict, { kind: "old" }>): Promise<{ handle: string; databaseId: string }> {
+    const bookmarks = this.#bookmarks as Bookmarks;
+    const { databaseId } = record;
+    const pending = oldFile(this.#serverDb, databaseId);
+    const notice: OldFile =
+      pending !== undefined && pending.instanceId === null && pending.was === old.instanceId
+        ? pending
+        : { databaseId, was: old.instanceId, instanceId: null, noticedAt: this.#now().toISOString(), found: old.by, fileChangeAt: old.fileChangeAt, lastKnownAt: old.lastKnownAt, newCopyAt: null, replaced: null };
+    await keepOldFile(this.#serverDb, notice);
+    let { bookmark } = old;
+    const { levels } = await this.#driver.call("driver.info", {});
+    if (old.level < levels.min) {
+      // Raising it writes to it, which could take it past the bookmark: from
+      // here on it counts as old wherever its change log is.
+      bookmark = await bookmarks.asOld(databaseId, old.instanceId, notice.lastKnownAt);
+      const raised = await openServerFile(this.#driver, path, what, this.#log);
+      await this.#driver.call("database.close", { handle: raised.handle });
+    }
+    const adopted = await this.#driver.call("database.adopt", { storage: serverFile(path), principal: SERVER_PRINCIPAL, bookmark });
+    this.#log(
+      `Database ${databaseId} (${JSON.stringify(record.name)}): an old file of it was put back (${old.why}). Its last change is from ${notice.fileChangeAt ?? "before its first"}, and this server knew of changes up to ${notice.lastKnownAt}. It goes on with that file as instance ${adopted.instanceId}; ${old.instanceId} is retired in it`,
+    );
+    return adopted;
+  }
+
+  /** The file open under handle is the database's: its bookmark starts there, and a notice about another file ends. */
+  async #settle(databaseId: string, handle: string): Promise<void> {
+    if (this.#bookmarks === undefined) return;
+    this.#unsure.delete(databaseId);
+    const notice = oldFile(this.#serverDb, databaseId);
+    if (notice !== undefined) {
+      const { instanceId } = await this.#driver.call("database.info", { handle });
+      if (notice.instanceId === null && instanceId !== notice.was) await keepOldFile(this.#serverDb, { ...notice, instanceId });
+      else if (notice.instanceId !== instanceId) await this.#serverDb.deleteRecord("oldFile", databaseId);
+    }
+    await this.#bookmarks.inPlace(databaseId, handle);
+  }
+
+  /** The databases nothing here can tell are the latest: their changes wait for another server that holds them, if there is one. */
+  get unsure(): ReadonlySet<string> {
+    return this.#unsure;
+  }
+
+  /** Those taken as they are since this start, as no other server holds them. */
+  get unchecked(): ReadonlySet<string> {
+    return this.#unchecked;
+  }
+
+  /** Takes a database whose bookmark was gone as it is: another server agrees with it, an admin says so, or (alone) there is nobody to ask. */
+  async takeAsIs(databaseId: string, alone = false): Promise<void> {
+    if (!this.#unsure.delete(databaseId)) return;
+    const state = this.#byId.get(databaseId);
+    if (state?.status !== "open") return;
+    if (alone) {
+      this.#unchecked.add(databaseId);
+      this.#log(`Database ${databaseId} (${JSON.stringify(state.record.name)}): its bookmark is missing or damaged, so this server can't tell whether its file is the latest. No other server holds it, so it goes on with the file as it is`);
+    }
+    await this.#settle(databaseId, state.handle);
+  }
+
+  /** The handle to take a database's bookmark from: none while its file is being replaced or in doubt. */
+  bookmarkHandle(databaseId: string): string | undefined {
+    const state = this.#byId.get(databaseId);
+    return state?.status === "open" && !this.#restoring.has(databaseId) && !this.#unsure.has(databaseId) ? state.handle : undefined;
+  }
+
+  /** What is known of an old file put back for this database, until it is dealt with. */
+  oldFile(databaseId: string): OldFile | undefined {
+    const notice = oldFile(this.#serverDb, databaseId);
+    return notice?.instanceId === null ? undefined : notice;
+  }
+
+  /** Ends the notice of an old file: it was recovered from, or a server admin says there is nothing left to do. */
+  async oldFileDone(databaseId: string, by: string, how: string): Promise<void> {
+    if (oldFile(this.#serverDb, databaseId) === undefined) return;
+    await this.#serverDb.deleteRecord("oldFile", databaseId);
+    this.#log(`Database ${databaseId}: the old file put back is dealt with (${how}, by ${by})`);
   }
 
   /**
@@ -177,6 +333,7 @@ export class Databases {
       await this.#serverDb.addDatabase(record);
       const state: OpenDatabase = { record, status: "open", handle: opened.handle };
       this.#byId.set(record.databaseId, state);
+      await this.#settle(record.databaseId, opened.handle);
       this.#log(`Database ${record.databaseId} (${JSON.stringify(record.name)}) created by ${personId} in ${file}`);
       return state;
     } catch (error) {
@@ -237,14 +394,14 @@ export class Databases {
     const setFile = file.file ?? file.path.slice("databases/".length);
     const fileName = before?.record.file ?? (existsSync(join(this.#paths.databases, setFile)) ? `${randomUUID()}.cromdb` : setFile);
     const live = join(this.#paths.databases, fileName);
+    const folder = join(this.#paths.databases, "replaced");
+    const replaced = existsSync(live) ? join(folder, `${fileName}.${options.now.toISOString().slice(0, 19).replaceAll(":", "-")}Z`) : undefined;
+    await this.#bookmarks?.replacing(databaseId, before?.status === "open" ? before.handle : undefined, replaced === undefined ? null : basename(replaced));
     if (before?.status === "open") {
       await this.#driver.call("database.close", { handle: before.handle });
     }
-    let replaced: string | undefined;
-    if (existsSync(live)) {
-      const folder = join(this.#paths.databases, "replaced");
+    if (replaced !== undefined) {
       mkdirSync(folder, { recursive: true });
-      replaced = join(folder, `${fileName}.${options.now.toISOString().slice(0, 19).replaceAll(":", "-")}Z`);
       renameSync(live, replaced);
     }
     let adopted: { handle: string; instanceId: string } | undefined;
@@ -265,6 +422,7 @@ export class Databases {
       }
       const state: OpenDatabase = { record, status: "open", handle: adopted.handle };
       this.#byId.set(databaseId, state);
+      await this.#settle(databaseId, adopted.handle);
       const kept = replaced === undefined ? undefined : `databases/replaced/${replaced.slice(join(this.#paths.databases, "replaced").length + 1)}`;
       this.#log(
         `Database ${databaseId} (${JSON.stringify(record.name)}) restored by ${options.by} from the backup ${manifest.name}: instance ${adopted.instanceId}, ${file.instanceId} retired${kept === undefined ? "" : `; the file it replaced is kept as ${kept}`}`,
@@ -282,6 +440,8 @@ export class Databases {
       }
       if (before !== undefined) {
         this.#byId.set(databaseId, await this.#openOne(before.record, this.#serverDb.identity.directoryDatabaseId));
+      } else {
+        await this.#bookmarks?.forget(databaseId, undefined).catch(() => undefined);
       }
       throw error;
     }
@@ -361,6 +521,7 @@ export class Databases {
           throw new Error(`Database ${databaseId} is not open`);
         }
         const path = join(this.#paths.databases, before.record.file);
+        await this.#bookmarks?.replacing(databaseId, before.handle, null);
         await this.#driver.call("database.close", { handle: before.handle });
         let adopted;
         try {
@@ -371,6 +532,7 @@ export class Databases {
         }
         const state: OpenDatabase = { record: before.record, status: "open", handle: adopted.handle };
         this.#byId.set(databaseId, state);
+        await this.#settle(databaseId, adopted.handle);
         this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) made the live copy by ${by}: its file was a backup of ${adopted.retired}, now retired; instance ${adopted.instanceId}`);
         return { state, instanceId: adopted.instanceId, retired: adopted.retired };
       } finally {
@@ -389,18 +551,27 @@ export class Databases {
       if (this.#byId.has(options.databaseId)) throw new Error(`Database ${options.databaseId} is on this server already`);
       const file = `${randomUUID()}.cromdb`;
       const path = join(this.#paths.databases, file);
-      const opened = await this.#driver.call("database.createFromTicket", { storage: serverFile(path), principal: SERVER_PRINCIPAL, ticket: options.ticket });
+      await this.#bookmarks?.replacing(options.databaseId, undefined, null);
+      let opened: { handle: string; databaseId: string };
+      try {
+        opened = await this.#driver.call("database.createFromTicket", { storage: serverFile(path), principal: SERVER_PRINCIPAL, ticket: options.ticket });
+      } catch (error) {
+        await this.#bookmarks?.forget(options.databaseId, undefined).catch(() => undefined);
+        throw error;
+      }
       try {
         if (opened.databaseId !== options.databaseId) throw new Error(`The ticket is for database ${opened.databaseId}, not ${options.databaseId}`);
         const record: DatabaseRecord = { databaseId: opened.databaseId, name: options.name, file, createdAt: options.createdAt, createdBy: options.createdBy, home: options.home };
         await this.#serverDb.addDatabase(record);
         const state: OpenDatabase = { record, status: "open", handle: opened.handle };
         this.#byId.set(record.databaseId, state);
+        await this.#settle(record.databaseId, opened.handle);
         this.#log(`Database ${record.databaseId} (${JSON.stringify(record.name)}) added to this server from a ticket, in ${file}`);
         return state;
       } catch (error) {
         await this.#driver.call("database.close", { handle: opened.handle }).catch(() => undefined);
-        for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(path + suffix, { force: true });
+        removeFile(path);
+        await this.#bookmarks?.forget(options.databaseId, undefined).catch(() => undefined);
         throw error;
       }
     });
@@ -432,25 +603,34 @@ export class Databases {
     if (before === undefined) throw new Error(`Database ${databaseId} isn't on this server`);
     const { file } = before.record;
     const live = join(this.#paths.databases, file);
-    if (before.status === "open") await this.#driver.call("database.close", { handle: before.handle });
     const folder = join(this.#paths.databases, "replaced");
-    mkdirSync(folder, { recursive: true });
     const kept = join(folder, `${file}.${options.now.toISOString().slice(0, 19).replaceAll(":", "-")}Z`);
+    await this.#bookmarks?.replacing(databaseId, before.status === "open" ? before.handle : undefined, basename(kept));
+    if (before.status === "open") await this.#driver.call("database.close", { handle: before.handle });
+    mkdirSync(folder, { recursive: true });
     if (existsSync(live)) renameSync(live, kept);
     for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(live + suffix, { force: true });
+    const notice = this.oldFile(databaseId);
     let opened: { handle: string; databaseId: string } | undefined;
     try {
       opened = await this.#driver.call("database.createFromTicket", { storage: serverFile(live), principal: SERVER_PRINCIPAL, ticket: options.ticket });
       if (opened.databaseId !== databaseId) throw new Error(`The ticket is for database ${opened.databaseId}, not ${databaseId}`);
       const state: OpenDatabase = { record: before.record, status: "open", handle: opened.handle };
       this.#byId.set(databaseId, state);
-      const replaced = `databases/replaced/${kept.slice(folder.length + 1)}`;
+      if (notice !== undefined) {
+        // What is left of it: recovering from the file kept.
+        const { instanceId } = await this.#driver.call("database.info", { handle: opened.handle });
+        await keepOldFile(this.#serverDb, { ...notice, instanceId, newCopyAt: options.now.toISOString(), replaced: basename(kept) });
+      }
+      await this.#settle(databaseId, opened.handle);
+      const replaced = `databases/replaced/${basename(kept)}`;
       this.#log(`Database ${databaseId} (${JSON.stringify(before.record.name)}) has a new copy from ${options.from}, by ${options.by}; the old file is kept as ${replaced}`);
       return { state, replaced };
     } catch (error) {
       if (opened !== undefined) await this.#driver.call("database.close", { handle: opened.handle }).catch(() => undefined);
-      for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(live + suffix, { force: true });
+      removeFile(live);
       if (existsSync(kept)) renameSync(kept, live);
+      if (notice !== undefined) await keepOldFile(this.#serverDb, notice);
       this.#byId.set(databaseId, await this.#openOne(before.record, this.#serverDb.identity.directoryDatabaseId));
       throw error;
     }
@@ -465,6 +645,7 @@ export class Databases {
     return this.#inTurn(async () => {
       const state = this.#byId.get(databaseId);
       if (state === undefined) return undefined;
+      const instanceId = state.status === "open" ? (await this.#driver.call("database.info", { handle: state.handle })).instanceId : undefined;
       if (state.status === "open") await this.#driver.call("database.close", { handle: state.handle });
       const folder = join(this.#paths.databases, "removed");
       mkdirSync(folder, { recursive: true });
@@ -473,6 +654,9 @@ export class Databases {
       if (existsSync(live)) renameSync(live, join(folder, kept));
       for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(live + suffix, { force: true });
       await this.#serverDb.removeDatabase(databaseId);
+      this.#unsure.delete(databaseId);
+      await this.#bookmarks?.forget(databaseId, instanceId);
+      await this.#serverDb.deleteRecord("oldFile", databaseId);
       this.#byId.delete(databaseId);
       return `databases/removed/${kept}`;
     });

@@ -19,6 +19,7 @@ import {
   SUPPORTED_LEVELS,
   VERSION,
   type Acl,
+  type Bookmark,
   type Database,
   type Document,
   type FindFilter as EngineFindFilter,
@@ -38,7 +39,7 @@ const PACKAGE = JSON.parse(readFileSync(new URL("../package.json", import.meta.u
 /** The cromdb version this driver is pinned to, from its package.json. */
 export const ENGINE_PIN = PACKAGE.dependencies["cromdb"] ?? "";
 
-const CAPABILITIES: readonly Capability[] = ["documents", "conflicts", "sync", "acl", "replicas", "tickets", "purge", "compact", "raise", "backup", "recover", "retire", "space"];
+const CAPABILITIES: readonly Capability[] = ["documents", "conflicts", "sync", "acl", "replicas", "tickets", "purge", "compact", "raise", "backup", "recover", "retire", "space", "bookmark"];
 
 export interface Level4DriverOptions {
   /** The clock every database opened through the driver uses, for tests. The engine's purge counts days by it. */
@@ -203,6 +204,7 @@ export function createLevel4Driver(options: Level4DriverOptions = {}): Driver {
       return handles.create(storage, principal, { replicaOf: ticket as unknown as ReplicaTicket });
     },
     "database.open": ({ storage }) => handles.open(storage),
+    "database.inspect": async ({ storage, bookmark }) => handles.inspect(storage, bookmark as unknown as Bookmark | undefined),
     "database.info": async ({ handle }) => {
       const { databaseId, instanceId, level } = handles.describe(handle);
       return { databaseId, instanceId, level };
@@ -221,7 +223,7 @@ export function createLevel4Driver(options: Level4DriverOptions = {}): Driver {
       await handles.backup(handle, principal, target);
       return {};
     },
-    "database.adopt": ({ storage, principal }) => handles.adopt(storage, principal),
+    "database.adopt": ({ storage, principal, bookmark }) => handles.adopt(storage, principal, bookmark as unknown as Bookmark | undefined),
     "database.recover": ({ handle, principal, from }) => handles.recover(handle, principal, from),
     "database.purge": ({ handle, principal }) =>
       handles.use(handle, principal, async (db) => {
@@ -246,6 +248,11 @@ export function createLevel4Driver(options: Level4DriverOptions = {}): Driver {
           rewound,
           retired,
         };
+      }),
+    "sync.bookmark": ({ handle, principal }) =>
+      handles.use(handle, principal, async (db) => {
+        const { instanceId, seq, entry } = await db.bookmark();
+        return { bookmark: { instanceId, seq, entry } };
       }),
 
     "documents.get": ({ handle, principal, id, ifVersion }) =>

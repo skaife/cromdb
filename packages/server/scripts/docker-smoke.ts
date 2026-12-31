@@ -189,7 +189,7 @@ async function smoke(): Promise<void> {
     const sets = () =>
       docker(["run", "--rm", "--entrypoint", "sh", "-v", `${backups}:/backups:ro`, image, "-c", 'cd /backups && for s in *; do echo "$s: $(cd "$s" && find . -type f | sort | tr "\\n" " ")"; done'])
         .stdout.split("\n")
-        .filter((line) => line !== "" && !line.startsWith("*"));
+        .filter((line) => line !== "" && !line.startsWith("*") && !line.startsWith("bookmarks: "));
 
     step(`starting ${image} on an empty volume, with a backups volume`);
     docker(["volume", "create", volume]);

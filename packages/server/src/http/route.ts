@@ -7,6 +7,7 @@ import type { LoginStates } from "../auth/login-states.js";
 import type { LogoutReturns } from "../auth/logout-returns.js";
 import type { OidcClient } from "../auth/oidc.js";
 import type { Backups } from "../backups/backups.js";
+import type { Bookmarks } from "../bookmarks.js";
 import type { Databases } from "../databases.js";
 import type { Deployment } from "../directory/deployment.js";
 import type { Directory, PersonEntry } from "../directory/directory.js";
@@ -82,6 +83,8 @@ export interface Services {
   readonly peers: Peers;
   /** The databases the server serves. */
   readonly databases: Databases;
+  /** Where each database's file was last seen, to notice an old one put back. */
+  readonly bookmarks: Bookmarks;
   readonly sessions: Sessions;
   readonly loginStates: LoginStates;
   /** Logouts on their way back to an app on another address. */
@@ -220,7 +223,7 @@ export function allResponses(route: Route): Readonly<Record<number, ResponseDoc>
     add(
       503,
       error(
-        "SYNC_PENDING: after a start, changes wait until this server has synced with another server that holds the database (or, for people and invitations, the directory); try again after Retry-After seconds, or a server admin takes writes at once on the Servers page.",
+        "SYNC_PENDING: for people and invitations after a start, and for a database whose copy the server can't tell is the latest: changes wait until this server has synced with another server that holds it; try again after Retry-After seconds, or a server admin takes writes at once on the Servers page.",
       ),
     );
   }

@@ -77,10 +77,11 @@ type Single = "identity" | "settings" | "secrets" | "maintenance" | "backup" | "
  * Local records kept by key, never replicated: join requests this server
  * received (by requestId), the links this server runs (peerLink, by linkId,
  * with the token it sends) and the tokens it accepts (peerToken, by linkId,
- * the token's hash only).
+ * the token's hash only). By databaseId: the identity a database's bookmark
+ * was last kept for (bookmarked), and an old file found put back (oldFile).
  */
-export type RecordKind = "joinRequest" | "peerLink" | "peerToken" | "outgoingTicket" | "syncSeen" | "copyWanted";
-const RECORD_KINDS: readonly RecordKind[] = ["joinRequest", "peerLink", "peerToken", "outgoingTicket", "syncSeen", "copyWanted"];
+export type RecordKind = "joinRequest" | "peerLink" | "peerToken" | "outgoingTicket" | "syncSeen" | "copyWanted" | "bookmarked" | "oldFile";
+const RECORD_KINDS: readonly RecordKind[] = ["joinRequest", "peerLink", "peerToken", "outgoingTicket", "syncSeen", "copyWanted", "bookmarked", "oldFile"];
 const RECORD_KEY: Readonly<Record<RecordKind, string>> = {
   joinRequest: "requestId",
   peerLink: "linkId",
@@ -88,6 +89,8 @@ const RECORD_KEY: Readonly<Record<RecordKind, string>> = {
   outgoingTicket: "ticketId",
   syncSeen: "databaseId",
   copyWanted: "databaseId",
+  bookmarked: "databaseId",
+  oldFile: "databaseId",
 };
 
 type Kind = Single | RecordKind | "database";

@@ -11,7 +11,7 @@ export const INTERFACE_VERSION = 0;
  * Named groups of operations a driver may support. Names are never renamed or
  * reused. Operations under "core" are in every driver.
  */
-export const CAPABILITIES = ["documents", "conflicts", "sync", "acl", "replicas", "tickets", "purge", "compact", "raise", "backup", "recover", "retire", "space"] as const;
+export const CAPABILITIES = ["documents", "conflicts", "sync", "acl", "replicas", "tickets", "purge", "compact", "raise", "backup", "recover", "retire", "space", "bookmark"] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
 // Shapes shared by many operations.
@@ -204,6 +204,17 @@ interface OnDatabase {
   readonly principal: Principal;
 }
 
+/** What database.inspect finds. */
+export interface Inspected {
+  readonly databaseId: string;
+  readonly instanceId: string;
+  readonly level: number;
+  readonly lastSeq: number;
+  readonly lastChangeAt: string | null;
+  /** forked: it was written to after it went back. */
+  readonly wentBack: { readonly why: string; readonly forked: boolean } | null;
+}
+
 /** Every operation's input and output. */
 export interface Operations {
   "driver.info": { input: Record<string, never>; output: DriverInfo };
@@ -219,6 +230,17 @@ export interface Operations {
   "database.info": {
     input: { readonly handle: string };
     output: { readonly databaseId: string; readonly instanceId: string; readonly level: number };
+  };
+  /**
+   * Looks at a database without opening it: its IDs and level (one the driver
+   * doesn't serve, too), where its change log ends and when that change was
+   * made. With a bookmark from sync.bookmark, also whether the storage went
+   * back since: wentBack is null when it is where the bookmark says or further
+   * on. Writes nothing, and closes the storage again.
+   */
+  "database.inspect": {
+    input: { readonly storage: Storage; readonly bookmark?: JsonObject };
+    output: Inspected;
   };
   "database.close": { input: { readonly handle: string }; output: Record<string, never> };
   /**
@@ -253,10 +275,12 @@ export interface Operations {
    * Opens a backup as a new replica, for when it is the only copy left: a new
    * instance ID, the replica it was a backup of retired, and writable. By an
    * admin of it. NOT_SUPPORTED for storage that isn't a backup. Replicas still
-   * in use don't know the new replica and refuse it.
+   * in use don't know the new replica and refuse it. With a bookmark (which
+   * needs the capability "bookmark"), also storage the bookmark shows went
+   * back: it goes on with what it holds.
    */
   "database.adopt": {
-    input: { readonly storage: Storage; readonly principal: Principal };
+    input: { readonly storage: Storage; readonly principal: Principal; readonly bookmark?: JsonObject };
     output: Opened & { readonly retired: string };
   };
   /**
@@ -276,6 +300,11 @@ export interface Operations {
     output: { readonly settings: DatabaseSettings };
   };
   "sync.state": { input: OnDatabase; output: SyncState };
+  /**
+   * Where the database's change log is, to keep outside its storage and give
+   * to database.inspect later. It names only what is committed.
+   */
+  "sync.bookmark": { input: OnDatabase; output: { readonly bookmark: JsonObject } };
   "documents.get": {
     input: OnDatabase & { readonly id: string; readonly ifVersion?: string };
     output: { readonly document: DocumentData | null };
@@ -402,6 +431,7 @@ export const OPERATION_CAPABILITY = {
   "database.createFromTicket": "tickets",
   "database.open": "core",
   "database.info": "core",
+  "database.inspect": "bookmark",
   "database.close": "core",
   "database.raise": "raise",
   "database.compact": "compact",
@@ -413,6 +443,7 @@ export const OPERATION_CAPABILITY = {
   "settings.get": "purge",
   "settings.save": "purge",
   "sync.state": "purge",
+  "sync.bookmark": "bookmark",
   "documents.get": "documents",
   "documents.create": "documents",
   "documents.save": "documents",

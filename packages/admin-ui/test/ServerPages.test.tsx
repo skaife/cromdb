@@ -42,7 +42,8 @@ const STATUS = {
   publicUrl: "https://office-1.example.org",
   versions: { server: "0.2.0", driver: "0.2.0", engine: "0.8.0" },
   startedAt: "2026-11-20T08:02:00.000Z",
-  databases: { available: 4, unavailable: [{ databaseId: "d-old", name: "Old inventory", reason: "level 2 database; this server opens level 4 only", since: "2026-11-20T08:02:00.000Z" }] },
+  databases: { available: 4, unavailable: [{ databaseId: "d-old", name: "Old inventory", reason: "level 2 database; this server opens level 4 only", since: "2026-11-20T08:02:00.000Z" }], oldFiles: [] as unknown[], rewound: [] as unknown[], directoryWentBack: false },
+  bookmarks: { dataProblem: null as string | null, inBackups: true, backupsProblem: null as string | null, unchecked: [] as unknown[] },
   maintenance: {
     lastRunAt: "2026-11-20T11:00:00.000Z",
     nextDueAt: "2026-11-21T11:00:00.000Z",
@@ -361,6 +362,48 @@ describe("Status and Servers", () => {
     expect(unavailable.textContent).toMatch(/^Old inventorylevel 2 database; this server opens level 4 onlyServer start, /);
     const failed = within(screen.getByRole("region", { name: "Maintenance by database" })).getAllByRole("row")[2] as HTMLElement;
     expect(failed.textContent).toMatch(/Failed: disk full$/);
+  });
+
+  it("has nothing that needs attention when no file went back and bookmarks are kept", async () => {
+    start("/server/status");
+    await screen.findByRole("region", { name: "Server" });
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+  });
+
+  it("shows old files put back, copies another server refused, and bookmarks it can't keep, with what to do", async () => {
+    const old = { noticedAt: "2026-12-30T14:02:00.000Z", found: "backups", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newCopyAt: null, replaced: null };
+    const databases = {
+      ...STATUS.databases,
+      oldFiles: [
+        { databaseId: "d-1", name: "Sales tickets", shared: true, oldFile: old },
+        { databaseId: "d-2", name: "Notes", shared: false, oldFile: old },
+        { databaseId: "d-3", name: "Done nearly", shared: true, oldFile: { ...old, newCopyAt: "2026-12-30T15:00:00.000Z", replaced: "x" } },
+      ],
+      rewound: [{ databaseId: "d-4", name: "Ledger" }],
+    };
+    const bookmarks = { dataProblem: "it is full", inBackups: true, backupsProblem: "it is read only", unchecked: [{ databaseId: "d-5", name: "Plans" }] };
+    start("/server/status", { "GET /api/v0/server/status": { body: { ...STATUS, databases, bookmarks } } });
+    const region = await screen.findByRole("region", { name: "Needs attention" });
+    expect([...region.querySelectorAll(".attention-list > li")].map((item) => item.querySelector("strong")?.textContent)).toEqual([
+      "This server's whole data folder was probably put back from an old copy.",
+      "Sales tickets: an old file of this database was put back.",
+      "Notes: an old file of this database was put back.",
+      "Done nearly: one step left after an old file was put back.",
+      "Ledger: another server found that this copy went back.",
+      "Plans: couldn't be checked at the last start.",
+      "An old database file put back may not be noticed.",
+      "An old copy of the whole data folder put back may not be noticed.",
+    ]);
+    expect(region.textContent).toContain("in the backups folder: it is read only.");
+  });
+
+  it("says to set the server up anew once the others refuse it because its whole data folder went back", async () => {
+    const databases = { ...STATUS.databases, directoryWentBack: true };
+    start("/server/status", { "GET /api/v0/server/status": { body: { ...STATUS, databases, bookmarks: { ...STATUS.bookmarks, inBackups: false } } } });
+    const region = await screen.findByRole("region", { name: "Needs attention" });
+    expect(within(region).getAllByRole("listitem").length).toBe(4);
+    expect(region.textContent).toContain("Set this server up anew and join it to the deployment again");
+    expect(screen.getByRole("region", { name: "Last backup" }).textContent).toContain("With no backups folder, an old copy of the whole data folder put back isn't noticed at a start.");
   });
 
   it("shows the last backup and the free space where the data and the backups are", async () => {

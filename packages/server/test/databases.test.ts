@@ -294,6 +294,7 @@ describe("databases", () => {
       syncPending: false,
       otherHolders: [],
       newCopy: null,
+      oldFile: null,
     });
     expect(response.headers.get("location")).toBe(base(id));
     const acl = await ok(admin.api("GET", `${base(id)}/acl`));
@@ -317,8 +318,8 @@ describe("databases", () => {
     const second = await newDatabase("Archive");
     expect((await ok(admin.api("GET", "/api/v0/databases"))).body).toEqual({
       databases: [
-        { databaseId: second, name: "Archive", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }), syncPending: false, otherHolders: [], newCopy: null },
-        { databaseId: db, name: "Notes", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }), syncPending: false, otherHolders: [], newCopy: null },
+        { databaseId: second, name: "Archive", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }), syncPending: false, otherHolders: [], newCopy: null, oldFile: null },
+        { databaseId: db, name: "Notes", createdAt: expect.any(String), createdBy: adminId, access: { visible: true, read: true, write: true, create: true, admin: true }, state: "ok", home: expect.objectContaining({ here: true }), syncPending: false, otherHolders: [], newCopy: null, oldFile: null },
       ],
       unavailable: [],
     });

@@ -44,6 +44,8 @@ export interface MaintenanceOptions {
   readonly backup?: () => Promise<unknown>;
   /** Housekeeping after the purge, such as removing files restores replaced long enough ago. */
   readonly tidy?: () => void;
+  /** Runs once every database is done, also when stopping: purging and compacting changed the files. */
+  readonly after?: () => Promise<void>;
   readonly now: () => Date;
   readonly log: (message: string) => void;
 }
@@ -226,6 +228,7 @@ export class Maintenance {
         log(`Tidying up failed: ${message(error)}`);
       }
     }
+    await this.#options.after?.();
     // Databases this run didn't reach keep what the last run recorded. A run
     // stopped for shutdown doesn't count as the day's run: the next start
     // runs again.

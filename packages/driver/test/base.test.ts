@@ -76,6 +76,11 @@ describe("createDriver", () => {
     }
   });
 
+  it("refuses a bookmark for database.adopt from a driver that can't compare one, rather than ignoring it", async () => {
+    const error = await failure(fake({}, { ...INFO, capabilities: ["backup"] }).callByName("database.adopt", { storage: { kind: "memory" }, principal: { id: "a" }, bookmark: {} }));
+    expect([error.code, error.details]).toEqual(["NOT_SUPPORTED", { operation: "database.adopt", capability: "bookmark" }]);
+  });
+
   it("refuses an undeclared capability before reading the input", async () => {
     for (const input of [{}, null, "not even an object"]) {
       const error = await failure(fake().callByName("sync.export", input));

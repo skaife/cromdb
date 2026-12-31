@@ -143,6 +143,26 @@ export const DatabaseHome: Schema = object({
   waitingFor: { type: "array", items: string },
 });
 
+/**
+ * An old file of the database that someone put back, found by the server at
+ * a start. It goes on with that file: nothing is refused, but the other
+ * servers that hold the database don't take its changes until it gets a new
+ * copy.
+ */
+export const OldFile: Schema = object({
+  noticedAt: timestamp,
+  /** "data": this database's file alone; "backups": found only by what is kept in the backups folder, so the whole data directory was likely put back. */
+  found: { enum: ["data", "backups"] },
+  /** The file's last change when it was found; null if it had none. */
+  fileChangeAt: { type: ["string", "null"], format: "date-time" },
+  /** The server knew of changes up to then. What it had between the two isn't in the file. */
+  lastKnownAt: timestamp,
+  /** When a new copy took its place; null while it is in use. */
+  newCopyAt: { type: ["string", "null"], format: "date-time" },
+  /** The name the old file is kept under since then, to recover from. */
+  replaced: nullableString,
+});
+
 export const Database: Schema = object({
   databaseId: string,
   name: string,
@@ -159,12 +179,14 @@ export const Database: Schema = object({
   state: { enum: ["ok", "stale", "backup", "rewound", "retired"] },
   /** Its home; null before it is in the deployment's catalog. */
   home: { oneOf: [{ type: "null" }, DatabaseHome] },
-  /** Changes wait until this server has synced it with another server that holds it, since this server started (503 SYNC_PENDING). */
+  /** The server can't tell whether its copy is the latest, so changes wait until it has synced it with another server that holds it (503 SYNC_PENDING). */
   syncPending: boolean,
   /** The other servers of the deployment that hold it: a bad copy here gets a new copy from one of them. */
   otherHolders: { type: "array", items: object({ serverId: string, name: string }) },
   /** A new copy this server asked for and waits for, from a server that runs the link to it; null when none. */
   newCopy: { oneOf: [{ type: "null" }, object({ from: string, fromName: string, requestedAt: timestamp })] },
+  /** An old file of it that was put back, until that is dealt with; for its admins and server admins, else null. */
+  oldFile: { oneOf: [{ type: "null" }, OldFile] },
 });
 
 /** A registered database the server couldn't open. Only server admins see these. */
@@ -602,6 +624,26 @@ export const ServerStatus: Schema = object({
     available: integer,
     /** "since" is when the server tried to open it: at its start. */
     unavailable: { type: "array", items: object({ databaseId: string, name: string, reason: string, since: timestamp }) },
+    /** Those with an old file that was put back, until that is dealt with. */
+    oldFiles: { type: "array", items: object({ databaseId: string, name: string, oldFile: OldFile, shared: boolean }) },
+    /** Those another server found to have gone back: they take no changes until they get a new copy. */
+    rewound: { type: "array", items: object({ databaseId: string, name: string }) },
+    /** Another server found that this server's directory went back, as when its whole data directory was put back: nothing syncs until it is set up anew. */
+    directoryWentBack: boolean,
+  }),
+  /**
+   * The bookmarks that show an old file put back. dataProblem and
+   * backupsProblem say why they can't be kept beside the data, or in the
+   * backups folder; null where they are kept. Without a backups folder
+   * (inBackups false), the whole data directory put back isn't noticed at a
+   * start. unchecked: databases whose bookmark was gone at this start, taken
+   * as they are.
+   */
+  bookmarks: object({
+    dataProblem: nullableString,
+    inBackups: boolean,
+    backupsProblem: nullableString,
+    unchecked: { type: "array", items: object({ databaseId: string, name: string }) },
   }),
   maintenance: object({
     /** null before the first run. */
@@ -971,6 +1013,7 @@ export const NAMED_SCHEMAS: Readonly<Record<string, Schema>> = {
   DatabaseRestored,
   SkippedDatabase,
   BackupList,
+  OldFile,
   ServerStatus,
   PeerInfo,
   JoinRequestBody,

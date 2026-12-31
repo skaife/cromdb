@@ -2,9 +2,9 @@
 // whether a newer version is published (when the update check is on); how
 // many databases it serves and which it couldn't open; the last backup and
 // the free space where the data and the backups are kept; warnings for the
-// databases the newest backup skipped; and what the last
-// nightly maintenance did to each database. Peers come when servers sync
-// with each other (S5).
+// databases the newest backup skipped; old files put back, first of all
+// (OldFilesSection); and what the last nightly maintenance did to each
+// database. The other servers are on the Servers page.
 
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
@@ -13,6 +13,7 @@ import type { Schemas } from "../../api/schema.ts";
 import { errorMessage, formatMoment } from "../../app/format.ts";
 import { usePageTitle } from "../../app/title.ts";
 import { lastRunText, skippedDatabaseWarning, skippedWarning, spaceText } from "./BackupsPage.tsx";
+import { OldFilesSection } from "./OldFilesSection.tsx";
 import { hourLabel } from "./server-settings.ts";
 
 type Status = Schemas["ServerStatus"];
@@ -88,6 +89,7 @@ function StatusBody({ status }: { status: Status }) {
   const failed = maintenance.databases.filter((result) => !result.ok).length;
   return (
     <>
+      <OldFilesSection status={status} />
       <div className="stat-cards">
         <section className="card stat-card" aria-labelledby="status-server">
           <h2 id="status-server" className="stat-label">
@@ -127,6 +129,7 @@ function StatusBody({ status }: { status: Status }) {
             {!backups.enabled ? "Backups are off" : backups.last === null ? "None yet" : backups.last.ok ? formatMoment(backups.last.at) : "Failed"}
           </p>
           {backups.last === null ? null : <p className="muted small">{lastRunText(backups.last)}</p>}
+          {status.bookmarks.inBackups ? null : <p className="muted small">With no backups folder, an old copy of the whole data folder put back isn&apos;t noticed at a start.</p>}
           <p className="muted small">
             <Link to="/server/backups">Backups</Link>
           </p>
@@ -224,10 +227,6 @@ function StatusBody({ status }: { status: Status }) {
           Each night the server removes deletions older than each database keeps them, and compacts a file once a quarter of it, and at least 64 MB, is free space.
         </p>
       </section>
-
-      <p className="card later-note small">
-        <strong>Peers</strong> <span className="muted">come when servers sync with each other: the other servers, when each last synced, how far behind it is, and Sync now.</span>
-      </p>
     </>
   );
 }

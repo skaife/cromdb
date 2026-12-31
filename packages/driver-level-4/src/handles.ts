@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { DriverError, type Opened, type Principal, type Storage } from "@cromdb/driver";
-import { Session, describeDatabase, type Database, type DatabaseDescription, type ReplicaTicket, type SqliteAdapter } from "cromdb";
+import { DriverError, type Inspected, type Opened, type Principal, type Storage } from "@cromdb/driver";
+import { Session, describeDatabase, inspectDatabase, type Bookmark, type Database, type DatabaseDescription, type ReplicaTicket, type SqliteAdapter } from "cromdb";
 import { openExisting, openForCreate, storageKey } from "./storage.js";
 
 /** The one database level this driver serves. */
@@ -45,7 +45,7 @@ export class Handles {
     this.#now = now;
   }
 
-  #openAs(principal: Principal, adapter: SqliteAdapter, options: { replicaName?: string; replicaOf?: ReplicaTicket; adopt?: boolean } = {}): Promise<Database> {
+  #openAs(principal: Principal, adapter: SqliteAdapter, options: { replicaName?: string; replicaOf?: ReplicaTicket; adopt?: boolean; bookmark?: Bookmark } = {}): Promise<Database> {
     return Session.withId(principal.id).openDatabase(adapter, { ...options, now: this.#now });
   }
 
@@ -140,18 +140,41 @@ export class Handles {
     });
   }
 
+  /** Reads what the storage holds, at any level the engine reads, and compares it with a bookmark if given. Writes nothing. */
+  async inspect(storage: Storage, bookmark?: Bookmark): Promise<Inspected> {
+    const key = this.#reserve(storage);
+    try {
+      const adapter = openExisting(storage);
+      try {
+        const found = inspectDatabase(adapter, bookmark);
+        if (found === undefined) {
+          throw new DriverError("NO_DATABASE", "There is no database in this storage");
+        }
+        const { databaseId, instanceId, level, lastSeq, lastChangeAt, wentBack } = found;
+        return { databaseId, instanceId, level, lastSeq, lastChangeAt, wentBack: wentBack === null ? null : { why: wentBack.why, forked: wentBack.forked } };
+      } finally {
+        adapter.close();
+      }
+    } finally {
+      if (key !== undefined) {
+        this.#keys.delete(key);
+      }
+    }
+  }
+
   /**
-   * Opens a backup as a new replica, as principal, who must be an admin of
-   * it: a new instance ID, and the replica it was a backup of retired. The
-   * engine refuses storage that isn't a backup, writing nothing.
+   * Opens a backup, or storage the bookmark shows went back, as a new
+   * replica, as principal, who must be an admin of it: a new instance ID, and
+   * the replica it was retired. The engine refuses any other storage, writing
+   * nothing.
    */
-  async adopt(storage: Storage, principal: Principal): Promise<Opened & { retired: string }> {
+  async adopt(storage: Storage, principal: Principal, bookmark?: Bookmark): Promise<Opened & { retired: string }> {
     Session.withId(principal.id);
     return this.#openExisting(storage, async (adapter, described) => {
       if (described.level !== LEVEL) {
         throw refuseLevel(described.level);
       }
-      const db = await this.#openAs(principal, adapter, { adopt: true });
+      const db = await this.#openAs(principal, adapter, { adopt: true, ...(bookmark === undefined ? {} : { bookmark }) });
       const opened = this.#register(adapter, this.#keyOf(storage), { databaseId: db.databaseId, instanceId: db.instanceId, level: db.level }, { principal, db });
       return { ...opened, retired: described.instanceId };
     });

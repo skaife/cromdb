@@ -100,14 +100,14 @@ test("the Servers page says what waits for a first sync, and when a failing serv
   await second.context().close();
 });
 
-test("a database waiting for a first sync takes no changes, and a stale copy offers a new copy", async ({ browser }, info) => {
+test("a database the server can't check takes no changes until a sync, and a stale copy offers a new copy", async ({ browser }, info) => {
   const second = await secondPage(browser);
   const watched = await watch(second);
   await logInSecond(second);
   let change: (database: Record<string, unknown>) => Record<string, unknown> = (database) => ({ ...database, syncPending: true });
   await rewrite(second, /^\/api\/v0\/databases\/[^/]+$/, (database) => change(database));
   await openShared(second);
-  await expect(second.getByText("Waiting for a first sync.")).toBeVisible();
+  await expect(second.getByText("Waiting for a sync.")).toBeVisible();
   await expect(second.getByRole("link", { name: "New document" })).toHaveCount(0);
   await checkScreen(second, info, "database-sync-pending", watched);
 
@@ -119,6 +119,51 @@ test("a database waiting for a first sync takes no changes, and a stale copy off
   await expect(dialog).toContainText("dev-server retires this server's copy and gives it a new one, made from its own.");
   await checkScreen(second, info, "database-stale-new-copy", watched);
   await dialog.getByRole("button", { name: "Cancel" }).click();
+  await second.context().close();
+});
+
+test("an old file put back shows on the database's page and on Server status, with what works and what to do", async ({ browser }, info) => {
+  const second = await secondPage(browser);
+  const watched = await watch(second);
+  await logInSecond(second);
+  const old = { noticedAt: "2026-12-30T14:02:00.000Z", found: "data", fileChangeAt: "2026-12-28T09:15:00.000Z", lastKnownAt: "2026-12-30T13:58:00.000Z", newCopyAt: null as string | null, replaced: null as string | null };
+  let change: (database: Record<string, unknown>) => Record<string, unknown> = (database) => ({ ...database, oldFile: old });
+  await rewrite(second, /^\/api\/v0\/databases\/[^/]+$/, (database) => change(database));
+  const id = await openShared(second);
+  await expect(second.getByText("An old file of this database was put back.")).toBeVisible();
+  await expect(second.getByRole("link", { name: "New document" })).toBeVisible();
+  await expect(second.getByRole("button", { name: "Get a new copy from dev-server…" })).toBeVisible();
+  await checkScreen(second, info, "database-old-file", watched);
+
+  change = (database) => ({ ...database, oldFile: { ...old, newCopyAt: "2026-12-30T14:20:00.000Z", replaced: "x" } });
+  await second.reload();
+  await expect(second.getByText("One step left after an old file was put back.")).toBeVisible();
+  await checkScreen(second, info, "database-old-file-new-copy", watched);
+
+  change = (database) => ({ ...database, oldFile: old, otherHolders: [] });
+  await second.reload();
+  await expect(second.getByText("Everything works.")).toBeVisible();
+  await expect(second.getByRole("button", { name: "Done with the old file" })).toBeVisible();
+  await checkScreen(second, info, "database-old-file-alone", watched);
+
+  let refused = false;
+  await rewrite(second, /^\/api\/v0\/server\/status$/, (status) => ({
+    ...status,
+    databases: {
+      ...(status["databases"] as Record<string, unknown>),
+      oldFiles: [{ databaseId: id, name: SHARED, shared: true, oldFile: refused ? { ...old, found: "backups" } : old }],
+      rewound: refused ? [] : [{ databaseId: "x", name: "Ledger" }],
+      directoryWentBack: refused,
+    },
+    bookmarks: { dataProblem: null, inBackups: true, backupsProblem: refused ? null : "it is read only", unchecked: [] },
+  }));
+  await (await openMenu(second)).getByRole("link", { name: "Status" }).click();
+  await expect(second.getByRole("region", { name: "Needs attention" })).toContainText(`${SHARED}: an old file of this database was put back.`);
+  await checkScreen(second, info, "status-old-files", watched);
+  refused = true;
+  await second.reload();
+  await expect(second.getByRole("region", { name: "Needs attention" })).toContainText("whole data folder was put back from an old copy");
+  await checkScreen(second, info, "status-data-folder-back", watched);
   await second.context().close();
 });
 

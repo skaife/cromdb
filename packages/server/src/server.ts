@@ -16,6 +16,7 @@ import { LoginStates } from "./auth/login-states.js";
 import { LogoutReturns } from "./auth/logout-returns.js";
 import { Backups, fileSystemSpace, type Space } from "./backups/backups.js";
 import { OidcClient, type Fetch } from "./auth/oidc.js";
+import { Bookmarks } from "./bookmarks.js";
 import { SESSION_FLUSH_MS, Sessions } from "./auth/sessions.js";
 import { dataPaths, type DataPaths } from "./data-dir.js";
 import { Databases } from "./databases.js";
@@ -190,6 +191,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       let backups: Backups | undefined;
       let updates: UpdateCheck | undefined;
       let peers: Peers | undefined;
+      let bookmarks: Bookmarks | undefined;
       try {
         const opened = await openServerFile(driver, paths.directory, "the directory", log);
         if (opened.databaseId !== identity.directoryDatabaseId) {
@@ -230,8 +232,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         if (deployment.deployment === undefined && deployment.servers().length === 1) {
           await deployment.ensureDeployment(identity.deploymentId, now(), "setup");
         }
-        const databases = await Databases.open({ driver, paths, serverDb, log });
         const backupsDir = options.backupsDir === null ? undefined : (options.backupsDir ?? (process.env["CROMDB_BACKUPS"] || undefined));
+        let served: Databases | undefined;
+        const marks = new Bookmarks({
+          driver,
+          serverDb,
+          folder: paths.bookmarks,
+          backupsFolder: backupsDir === undefined ? undefined : resolve(backupsDir),
+          handle: (databaseId) => served?.bookmarkHandle(databaseId),
+          now,
+          log,
+        });
+        bookmarks = marks;
+        const databases = await Databases.open({ driver, paths, serverDb, log, bookmarks: marks, now });
+        served = databases;
+        const databaseIds = () => databases.list().map((state) => state.record.databaseId);
         // Both are live settings, so the saved values are the ones in effect.
         backups = new Backups({
           driver,
@@ -265,6 +280,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           zone,
           ...(made.enabled ? { backup: () => made.run("scheduled") } : {}),
           tidy: () => void databases.pruneReplaced(now()),
+          after: () => marks.saveAll(databaseIds(), { backup: true }),
           now,
           log,
         });
@@ -332,6 +348,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           deployment,
           directoryHandle: opened.handle,
           databases,
+          bookmarks: marks,
           sessions,
           settings: () => admin.running,
           version: PACKAGE.version,
@@ -342,7 +359,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         });
         const madePeers = peers;
         await madePeers.afterChange();
-        if (!justJoined) madePeers.holdWrites();
+        if (!justJoined) await madePeers.holdWrites();
         const app = createApp({
           adminUi,
           trustProxy: settings.trustProxy,
@@ -357,6 +374,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             deployment,
             peers: madePeers,
             databases,
+            bookmarks: marks,
             sessions,
             loginStates,
             logoutReturns,
@@ -383,6 +401,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           app,
           start() {
             madeMaintenance.start();
+            marks.start(databaseIds);
             if (options.syncTimer !== false) madePeers.start();
           },
           async stop() {
@@ -391,6 +410,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             await madePeers.close();
             await madeMaintenance.stop();
             await made.settled();
+            await marks.stop();
           },
           async flush() {
             try {
@@ -398,6 +418,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             } catch (error) {
               log(`Writing sessions at shutdown failed: ${error instanceof Error ? error.message : String(error)}`);
             }
+            await marks.saveAll(databaseIds(), { backup: true });
           },
         } as Parts & { start(): void; flush(): Promise<void> };
       } catch (error) {
@@ -406,6 +427,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         await peers?.close();
         await maintenance?.stop();
         await backups?.settled();
+        await bookmarks?.stop();
         throw error;
       }
     };
@@ -435,6 +457,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         deployment: stub,
         peers: stub,
         databases: stub,
+        bookmarks: stub,
         sessions: { use: () => undefined } as unknown as Sessions,
         loginStates: stub,
         logoutReturns: stub,

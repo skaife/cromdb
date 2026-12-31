@@ -66,6 +66,37 @@ async function levels(data: string): Promise<Record<string, number | string>> {
 }
 
 describe("a level-3 data directory", () => {
+  it("has a file of it put back after the upgrade found as an old one, raised, and used on under a new identity", async () => {
+    const data = copyFixture();
+    const first = await start(data);
+    const [state] = first.server.databases.list();
+    if (state?.status !== "open") throw new Error("not open");
+    const { databaseId, createdBy } = state.record;
+    const { driver } = first.server.databases;
+    const was = (await driver.call("database.info", { handle: state.handle })).instanceId;
+    await driver.call("documents.create", { handle: state.handle, principal: { id: createdBy }, content: { title: "Later" } });
+    await first.server.close();
+
+    copyFileSync(join(FIXTURE, "databases", NOTES_FILE), join(data, "databases", NOTES_FILE));
+    const second = await start(data);
+    try {
+      const now = second.server.databases.get(databaseId);
+      if (now?.status !== "open") throw new Error(`not open: ${JSON.stringify(now)}`);
+      const { instanceId, level } = await second.server.databases.driver.call("database.info", { handle: now.handle });
+      expect(level).toBe(4);
+      expect(instanceId).not.toBe(was);
+      const notice = second.server.databases.oldFile(databaseId);
+      expect(notice).toMatchObject({ was, instanceId, found: "data", newCopyAt: null });
+      expect(Date.parse(notice?.fileChangeAt ?? "")).toBeLessThan(FIXTURE_CLOCK.getTime());
+      await second.server.databases.driver.call("documents.create", { handle: now.handle, principal: { id: createdBy }, content: { title: "Works" } });
+    } finally {
+      await second.server.close();
+    }
+    const third = await start(data);
+    expect(third.server.databases.oldFile(databaseId)).toMatchObject({ was });
+    await third.server.close();
+  });
+
   it("is raised at start, everything in it kept, and logged", async () => {
     const data = copyFixture();
     const { server, logs } = await start(data);

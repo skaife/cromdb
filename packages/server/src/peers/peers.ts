@@ -9,12 +9,17 @@
 //   round with each peer it has a link to (round.ts), and keeps the result
 //   for the Servers page. A token over 30 days old is swapped for a new one.
 //
-// Writes held: after a start, a database another server of the deployment
-// holds takes no changes until a hello with one of them succeeds (either way
-// over a link), so a copy that went back is found before it writes over what
-// the others have. The directory is held the same way for changes people
-// make (invitations, admissions, disabling). A server admin may take writes
+// Writes held: after a start, the directory takes no changes people make
+// (invitations, admissions, disabling) until a hello with another server of
+// the deployment succeeds (either way over a link), so a copy that went back
+// is found before it writes over what the others have. A database takes
+// changes from the first moment: its bookmark shows whether its file went
+// back (bookmarks.ts). Only one whose bookmark is gone is held as the
+// directory is, when another server holds it. A server admin may take writes
 // at once, which is logged.
+//
+// Before a database's changes leave for another server, its bookmark is
+// kept, so no server holds a change of it that the bookmark doesn't cover.
 //
 // After anything changes the directory (a round, or a peer's apply), the
 // people and the servers are read again, and the follow-ups run: sessions of
@@ -27,6 +32,7 @@ import { randomUUID } from "node:crypto";
 import { DriverError, type Driver, type JsonObject } from "@cromdb/driver";
 import type { Fetch } from "../auth/oidc.js";
 import type { Sessions } from "../auth/sessions.js";
+import type { Bookmarks } from "../bookmarks.js";
 import type { Databases, OpenDatabase } from "../databases.js";
 import { Deployment, DeploymentError, newLinkId } from "../directory/deployment.js";
 import { SERVER_PRINCIPAL, type Directory } from "../directory/directory.js";
@@ -228,6 +234,8 @@ export interface PeersOptions {
   readonly directoryHandle: string;
   /** The databases this server holds. */
   readonly databases: Databases;
+  /** The databases' bookmarks, kept before anything of theirs is sent. */
+  readonly bookmarks: Bookmarks;
   readonly sessions: Sessions;
   /** The settings in effect, read each time. */
   readonly settings: () => Settings;
@@ -355,6 +363,8 @@ export class Peers {
   #removedLogged = false;
   /** Databases (the directory by its database ID) whose writes wait for a first hello since this start. */
   readonly #held = new Set<string>();
+  /** Another server found, in the last round with it, that this server's directory went back. */
+  #directoryRefused = false;
   /** When each link's last round ended, for the timer. */
   readonly #roundEnded = new Map<string, number>();
   /** When this server last took a peer's changes of each database (a round's pull, or a peer's push), as written down. */
@@ -386,6 +396,11 @@ export class Peers {
   /** The directory's database ID, which names it among held writes. */
   get directoryDatabaseId(): string {
     return this.#options.identity.directoryDatabaseId;
+  }
+
+  /** Whether another server found that this server's copy of the directory went back: nothing syncs with it until this server is set up anew. */
+  async directoryWentBack(): Promise<boolean> {
+    return this.#directoryRefused || (await this.#driver.call("sync.state", this.#on)).rewound;
   }
 
   get fingerprint(): string {
@@ -488,12 +503,27 @@ export class Peers {
 
   async hello(caller: PeerCaller, databaseId: string, hello: JsonObject): Promise<JsonObject> {
     const handle = this.#syncable(databaseId);
-    await this.#engine(() => this.#driver.call("sync.checkPeer", { handle, principal: SERVER_PRINCIPAL, hello }));
+    try {
+      await this.#driver.call("sync.checkPeer", { handle, principal: SERVER_PRINCIPAL, hello });
+    } catch (error) {
+      if (!(error instanceof DriverError) || error.code !== "REWIND_DETECTED") return await this.#engine(() => Promise.reject(error as Error));
+      // The caller's copy went back, unless this one did (then it has no
+      // hello). Ours goes with the refusal: it shows the caller's copy how
+      // far it once was, so that copy can mark itself.
+      const proof = await this.#driver.call("sync.hello", { handle, principal: SERVER_PRINCIPAL }).catch(() => undefined);
+      throw new PeerError("SYNC_REFUSED", error.message, { code: error.code, ...(proof === undefined ? {} : { hello: proof.hello }) });
+    }
     const ours = await this.#engine(() => this.#driver.call("sync.hello", { handle, principal: SERVER_PRINCIPAL }));
+    await this.#keepBookmark(databaseId);
     this.#hellos.set(`${caller.linkId} ${databaseId}`, this.#now().getTime());
     this.#servedCall(caller, 0, true);
-    this.#greeted(databaseId, caller.serverId);
+    await this.#greeted(databaseId, caller.serverId);
     return ours.hello;
+  }
+
+  /** Before anything of a database leaves for another server. What goes wrong is logged, and shown on the Status page; the sync goes on. */
+  async #keepBookmark(databaseId: string): Promise<void> {
+    if (databaseId !== this.directoryDatabaseId) await this.#options.bookmarks.save(databaseId);
   }
 
   #requireHello(caller: PeerCaller, databaseId: string): string {
@@ -508,6 +538,7 @@ export class Peers {
   async exportFor(caller: PeerCaller, databaseId: string, since: number, limit: number): Promise<JsonObject> {
     const handle = this.#requireHello(caller, databaseId);
     const { batch } = await this.#engine(() => exportFitting(async (tries) => (await this.#driver.call("sync.export", { handle, principal: SERVER_PRINCIPAL, since, limit: tries })).batch, limit));
+    await this.#keepBookmark(databaseId);
     this.#servedCall(caller, 0);
     return batch;
   }
@@ -788,16 +819,19 @@ export class Peers {
   // Writes held until the first hello
 
   /**
-   * Holds the writes of the directory and of each database open here that
-   * another remaining server of the deployment holds. Called once, at start.
+   * Holds the writes of the directory, and of each database whose bookmark is
+   * gone and that another remaining server holds; one nobody else holds is
+   * taken as it is. Called once, at start.
    */
-  holdWrites(): void {
+  async holdWrites(): Promise<void> {
     const others = (holders: readonly ServerRecord[]) => holders.some((server) => server.serverId !== this.serverId);
-    if (this.#deployment.self?.removed != null) return;
-    if (others(this.#deployment.remaining())) this.#held.add(this.#options.identity.directoryDatabaseId);
-    for (const state of this.#options.databases.list()) {
-      if (state.status === "open" && others(this.#deployment.holders(state.record.databaseId))) this.#held.add(state.record.databaseId);
+    const removed = this.#deployment.self?.removed != null;
+    for (const databaseId of [...this.#options.databases.unsure]) {
+      if (!removed && others(this.#deployment.holders(databaseId))) this.#held.add(databaseId);
+      else await this.#options.databases.takeAsIs(databaseId, true);
     }
+    if (removed) return;
+    if (others(this.#deployment.remaining())) this.#held.add(this.#options.identity.directoryDatabaseId);
     const held = this.heldWrites();
     if (held.length > 0) this.#log(`Changes wait until this server reaches another server that holds them: ${held.map((entry) => (entry.directory ? "the directory" : JSON.stringify(entry.name))).join(", ")}`);
   }
@@ -830,24 +864,26 @@ export class Peers {
       "SYNC_PENDING",
       directory
         ? "Waiting to reach another server of the deployment: changes to people and invitations wait until this server has synced the directory with one since it started"
-        : "Waiting to reach a server that holds this database: changes wait until this server has synced it with one since it started",
+        : "This server can't tell whether its copy of this database is the latest: changes wait until it has synced with another server that holds it",
       { databaseId, directory },
       HELD_RETRY_SECONDS,
     );
   }
 
-  #greeted(databaseId: string, serverId: string): void {
+  async #greeted(databaseId: string, serverId: string): Promise<void> {
     if (!this.#held.delete(databaseId)) return;
+    await this.#options.databases.takeAsIs(databaseId);
     const what = databaseId === this.#options.identity.directoryDatabaseId ? "the directory" : `database ${JSON.stringify(this.#options.databases.get(databaseId)?.record.name ?? databaseId)}`;
     this.#log(`Changes to ${what} are taken again: it synced with ${this.#deployment.server(serverId)?.name ?? serverId}`);
   }
 
   /** A server admin takes writes now, before a first hello: one database (or the directory), or all. Logged. Returns what was released. */
-  takeWrites(databaseId: string | undefined, by: string): HeldWrites[] {
+  async takeWrites(databaseId: string | undefined, by: string): Promise<HeldWrites[]> {
     const released = this.heldWrites().filter((entry) => databaseId === undefined || entry.databaseId === databaseId);
     if (databaseId !== undefined && released.length === 0) throw new PeerError("NOT_FOUND", "Changes to that database aren't waiting");
     for (const entry of released) {
       this.#held.delete(entry.databaseId);
+      await this.#options.databases.takeAsIs(entry.databaseId);
       this.#log(`Changes to ${entry.directory ? "the directory" : `database ${JSON.stringify(entry.name)}`} taken now by ${by}, before this server reached another that holds it`);
     }
     return released;
@@ -860,11 +896,17 @@ export class Peers {
     const path = (what: string) => `/sync/${encodeURIComponent(databaseId)}/${what}`;
     const call = <T>(what: string, body: unknown) => callPeer<T>(this.#options.fetch, link.peerUrl, path(what), { body, token: tokenRef.token });
     return {
-      hello: async (hello) => (await call<{ hello: JsonObject }>("hello", { hello })).hello,
+      hello: async (hello) => {
+        await this.#keepBookmark(databaseId);
+        return (await call<{ hello: JsonObject }>("hello", { hello })).hello;
+      },
       greeted: () => this.#greeted(databaseId, link.peer),
       exportSince: async (since, limit) => (await call<{ batch: JsonObject }>("export", { since, limit })).batch,
       position: async (sourceInstanceId) => (await call<{ since: number }>("position", { sourceInstanceId })).since,
-      apply: async (batch) => call<{ applied: number; skipped: number; hasMore: boolean }>("apply", { batch }),
+      apply: async (batch) => {
+        await this.#keepBookmark(databaseId);
+        return call<{ applied: number; skipped: number; hasMore: boolean }>("apply", { batch });
+      },
     };
   }
 
@@ -901,10 +943,14 @@ export class Peers {
     try {
       link = await this.#rotateIfDue(link);
       result = await syncRound(this.#driver, this.#options.directoryHandle, this.#peerSync(link, this.#options.identity.directoryDatabaseId, link));
+      this.#directoryRefused = false;
       if (result.received > 0) await this.afterChange();
       await this.#collectTickets(link);
       databases = await this.#databaseRounds(link);
     } catch (error) {
+      // The hello that comes along says it is this server's copy that went
+      // back (see hello): the directory's isn't marked, only shown.
+      if (result === undefined && error instanceof PeerCallError && error.details?.["code"] === "REWIND_DETECTED" && isObject(error.details["hello"])) this.#directoryRefused = true;
       if (error instanceof PeerCallError) {
         failure = { failure: error.failure, code: error.code ?? null, message: error.message };
       } else if (error instanceof DriverError) {
@@ -971,6 +1017,7 @@ export class Peers {
         await this.#sawIn(databaseId);
         results.push({ databaseId, error: null, received: round.received, sent: round.sent });
       } catch (error) {
+        if (error instanceof PeerCallError && error.details?.["code"] === "REWIND_DETECTED" && isObject(error.details["hello"])) await this.#markWentBack(state, link.peer, error.details["hello"]);
         if (error instanceof PeerCallError && (error.failure === "unreachable" || error.failure === "revoked" || error.failure === "tooLarge")) throw error;
         const failure =
           error instanceof PeerCallError
@@ -982,6 +1029,19 @@ export class Peers {
       }
     }
     return results;
+  }
+
+  /**
+   * Another server refused this one's copy of a database as gone back, and
+   * sent its hello along: held against this copy, it shows the engine here
+   * the same, which marks the copy, so this server shows it too.
+   */
+  async #markWentBack(state: OpenDatabase, peer: string, hello: JsonObject): Promise<void> {
+    const on = { handle: state.handle, principal: SERVER_PRINCIPAL };
+    await this.#driver.call("sync.checkPeer", { ...on, hello }).catch(() => undefined);
+    if ((await this.#driver.call("sync.state", on).catch(() => undefined))?.rewound === true) {
+      this.#log(`Database ${JSON.stringify(state.record.name)} went back: ${this.#deployment.server(peer)?.name ?? peer} holds changes of this server's copy that its file no longer has. It takes no changes until it gets a new copy`);
+    }
   }
 
   #emptyStatus(link: RunLink): LinkStatus {

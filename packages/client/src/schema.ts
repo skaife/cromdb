@@ -85,6 +85,7 @@ export interface Schemas {
       fromName: string;
       requestedAt: string;
     };
+    oldFile: null | Schemas["OldFile"];
   };
   UnavailableDatabase: {
     databaseId: string;
@@ -481,6 +482,14 @@ export interface Schemas {
     sets: Schemas["BackupSet"][];
     skippedDatabases: Schemas["SkippedDatabase"][];
   };
+  OldFile: {
+    noticedAt: string;
+    found: "data" | "backups";
+    fileChangeAt: string | null;
+    lastKnownAt: string;
+    newCopyAt: string | null;
+    replaced: string | null;
+  };
   ServerStatus: {
     serverName: string;
     publicUrl: string;
@@ -497,6 +506,26 @@ export interface Schemas {
         name: string;
         reason: string;
         since: string;
+      })[];
+      oldFiles: ({
+        databaseId: string;
+        name: string;
+        oldFile: Schemas["OldFile"];
+        shared: boolean;
+      })[];
+      rewound: ({
+        databaseId: string;
+        name: string;
+      })[];
+      directoryWentBack: boolean;
+    };
+    bookmarks: {
+      dataProblem: string | null;
+      inBackups: boolean;
+      backupsProblem: string | null;
+      unchecked: ({
+        databaseId: string;
+        name: string;
       })[];
     };
     maintenance: {
@@ -910,6 +939,7 @@ export const OPERATIONS = {
   acceptSuspect: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/accept", ifMatch: false },
   acceptSuspectWithContent: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/accept-content", ifMatch: false },
   discardSuspect: { method: "POST", path: "/api/v0/databases/{databaseId}/suspects/{key}/discard", ifMatch: false },
+  oldFileDone: { method: "POST", path: "/api/v0/databases/{databaseId}/old-file/done", ifMatch: false },
   adoptDatabase: { method: "POST", path: "/api/v0/databases/{databaseId}/adopt", ifMatch: false },
 } as const;
 
@@ -1980,6 +2010,23 @@ export interface Operations {
       401: Schemas["Error"];
       403: Schemas["Error"];
       404: Schemas["Error"];
+      413: Schemas["Error"];
+      415: Schemas["Error"];
+      500: Schemas["Error"];
+      503: Schemas["Error"];
+    };
+  };
+  oldFileDone: {
+    params: { databaseId: string; };
+    query: Record<string, never>;
+    body: undefined;
+    ifMatch: false;
+    responses: {
+      204: undefined;
+      401: Schemas["Error"];
+      403: Schemas["Error"];
+      404: Schemas["Error"];
+      409: Schemas["Error"];
       413: Schemas["Error"];
       415: Schemas["Error"];
       500: Schemas["Error"];

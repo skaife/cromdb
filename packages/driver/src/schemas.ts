@@ -159,6 +159,17 @@ export const SCHEMAS = {
     input: object({ handle }),
     output: object({ databaseId: string, instanceId: string, level }),
   },
+  "database.inspect": {
+    input: object({ storage, bookmark: enginePayload }, ["storage"]),
+    output: object({
+      databaseId: string,
+      instanceId: string,
+      level,
+      lastSeq: count,
+      lastChangeAt: nullable(string),
+      wentBack: nullable(object({ why: string, forked: boolean })),
+    }),
+  },
   "database.close": {
     input: object({ handle }),
     output: object({}),
@@ -180,7 +191,7 @@ export const SCHEMAS = {
     output: object({}),
   },
   "database.adopt": {
-    input: object({ storage, principal }),
+    input: object({ storage, principal, bookmark: enginePayload }, ["storage", "principal"]),
     output: object({ handle, databaseId: string, instanceId: string, level, retired: string }),
   },
   "database.recover": {
@@ -205,6 +216,10 @@ export const SCHEMAS = {
       { stale: boolean, staleSource: string, purgedThrough: count, backupOf: string, rewound: boolean, retired: boolean },
       ["stale", "purgedThrough", "rewound", "retired"],
     ),
+  },
+  "sync.bookmark": {
+    input: onDatabase({}),
+    output: object({ bookmark: enginePayload }),
   },
   "documents.get": {
     input: onDatabase({ id: string, ifVersion: string }, ["ifVersion"]),

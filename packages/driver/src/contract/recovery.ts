@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import type { OperationName, Storage, SuspectData } from "../operations.js";
 import { assert, assertEqual, type ContractContext } from "./context.js";
 import type { ContractCheck } from "./index.js";
@@ -134,6 +134,53 @@ export const BACKUP_CHECKS: readonly ContractCheck[] = [
       await ctx.call("database.close", { handle: adopted.handle });
       const reopened = await ctx.call("database.open", { storage: file(path) });
       assertEqual(reopened.instanceId, adopted.instanceId, "the adopted replica's instance ID, opened again");
+    },
+  },
+  {
+    capabilities: ["bookmark", "documents", "backup", "replicas"],
+    name: "database.inspect finds a file that went back, and database.adopt goes on with it as a new replica",
+    async run(ctx) {
+      const path = ctx.filePath();
+      const old = ctx.filePath();
+      if (path === undefined || old === undefined) {
+        return;
+      }
+      const a = replica(await ctx.call("database.create", { storage: file(path), principal: ALICE }));
+      const { document } = await ctx.call("documents.create", { ...a.alice, content: { n: 1 } });
+      const { bookmark: early } = await ctx.call("sync.bookmark", a.alice);
+      await ctx.fails("ALREADY_OPEN", "database.inspect", { storage: file(path) });
+      await ctx.call("database.close", { handle: a.alice.handle });
+      copyFileSync(path, old);
+
+      const again = await ctx.call("database.open", { storage: file(path) });
+      const on = { handle: again.handle, principal: ALICE };
+      const { document: later } = await ctx.call("documents.create", { ...on, content: { n: 2 } });
+      const { bookmark } = await ctx.call("sync.bookmark", on);
+      await ctx.call("database.close", { handle: again.handle });
+      const good = await ctx.call("database.inspect", { storage: file(path), bookmark });
+      assertEqual([good.databaseId, good.instanceId, good.wentBack, good.lastChangeAt], [a.databaseId, a.instanceId, null, later.updatedAt], "a file where its bookmark says");
+      assertEqual((await ctx.call("database.inspect", { storage: file(path), bookmark: early })).wentBack, null, "a file further on than its bookmark");
+
+      const before = readFileSync(old);
+      const back = await ctx.call("database.inspect", { storage: file(old), bookmark });
+      assert(back.wentBack !== null && !back.wentBack.forked, "a file behind its bookmark wasn't found to have gone back");
+      assert(back.lastSeq < good.lastSeq, "a file that went back has an earlier end");
+      assertEqual(back.lastChangeAt, document.updatedAt, "the old file's last change");
+      assertEqual((await ctx.call("database.inspect", { storage: file(old) })).wentBack, null, "a file looked at without a bookmark");
+      assert(readFileSync(old).equals(before), "database.inspect changed the file");
+      await ctx.fails("NOT_SUPPORTED", "database.adopt", { storage: file(old), principal: ALICE });
+      await ctx.fails("NOT_SUPPORTED", "database.adopt", { storage: file(path), principal: ALICE, bookmark });
+
+      const adopted = await ctx.call("database.adopt", { storage: file(old), principal: ALICE, bookmark });
+      assert(adopted.instanceId !== a.instanceId, "a file that went back kept its instance ID");
+      assertEqual([adopted.databaseId, adopted.retired], [a.databaseId, a.instanceId], "the new replica's database and the identity it retired");
+      const now = { handle: adopted.handle, principal: ALICE };
+      assertEqual((await ctx.call("documents.get", { ...now, id: document.id })).document?.content, { n: 1 }, "a document in the file that went back");
+      await ctx.call("documents.create", { ...now, content: { n: 3 } });
+      await ctx.call("database.close", { handle: adopted.handle });
+      assertEqual((await ctx.call("database.inspect", { storage: file(old), bookmark })).wentBack, null, "the old bookmark, once the file has its new identity");
+      await ctx.fails("NO_DATABASE", "database.inspect", { storage: { kind: "memory" } });
+      await ctx.fails("INVALID_INPUT", "database.inspect", { storage: file(old), bookmark: { seq: 1 } });
     },
   },
   {

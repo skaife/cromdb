@@ -3,9 +3,11 @@ export { SUPPORTED_LEVELS, VERSION } from "./engine.js";
 export { Session, type SessionKind } from "./session.js";
 export {
   describeDatabase,
+  inspectDatabase,
   type Database,
   type DatabaseAccess,
   type DatabaseDescription,
+  type DatabaseInspection,
   type DatabaseSettings,
   type PurgeResult,
   type ReplicaInfo,
