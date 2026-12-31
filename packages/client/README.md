@@ -40,6 +40,22 @@ and for `logout(returnTo)` to come back to a path. With 0.6.0, an app
 served from the server's own address works, but `logout()` always ends at
 the server's home page.
 
+### Client and server versions
+
+Documents, finding, conflicts, databases, people's names and signing in
+work across these versions, so a client and a server can be updated in
+either order. What differs is the part of the API that is about replicas and
+backups, which few apps use:
+
+| Client | Server | Works |
+| --- | --- | --- |
+| 0.2.0 | 0.8.0 or later | Everything. |
+| 0.2.0 | 0.7.0 and 0.7.1 | Everything but what Server 0.8.0 renamed or added. `call("getNewReplica")` is refused (404). `newReplica`, `thisReplica`, `ofThisReplica`, a database's `backups` and `oldFile` are missing from answers, though the types have them. |
+| 0.1.0 | 0.8.0 | Everything but the old names: `call("getNewCopy")` is refused (404), and `newCopy`, `thisCopy`, `ofThisCopy` and `copies` are missing from answers. |
+
+The [changelog](https://github.com/skaife/cromdb/blob/main/packages/client/CHANGELOG.md)
+lists every old name with its new one.
+
 ## Use
 
 ```ts

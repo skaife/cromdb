@@ -3,6 +3,38 @@
 `@cromdb/client`, a typed client for CromDB Server's HTTP API. While it is
 0.x, a release may change the API; this file says what changed.
 
+## 0.2.0
+
+The API's names say replica where they said copy, as CromDB Server 0.8.0
+does. An app that only works with documents, conflicts, people and
+databases needs no change, unless it uses a name below.
+
+Breaking, old name and new name. The old names are gone:
+
+- `call("getNewCopy")` is now `call("getNewReplica")`; its path
+  `.../new-copy` is `.../new-replica`.
+- `newCopy` of a `Database` is now `newReplica`.
+- `thisCopy`, in the answer of `call("listReplicas")`, is now
+  `thisReplica`.
+- `copies`, in the answer of `call("getDatabaseBackups")`, is now
+  `backups`, and `ofThisCopy` in each is `ofThisReplica`.
+- `Schemas["NewCopyMade"]` is now `Schemas["NewReplicaMade"]`.
+
+The renamed parts need CromDB Server 0.8.0. Everything else works with
+0.7.0 and 0.7.1 as before; the README says what works across versions.
+
+New, with Server 0.8.0:
+
+- `call()` has `listAccessDifferences`, `dismissAccessDifferences` and
+  `oldFileDone`.
+- A `Database` has `oldFile`, an old file of it that was put back. The
+  other types for replicas, backups, suspects and the server's status have
+  the fields Server 0.8.0 added.
+
+The README says that a database is addressed by its ID, not its name, and
+its first example does so. It also describes what the calls return, the
+filters, and what to do about common errors.
+
 ## 0.1.0
 
 The first version.

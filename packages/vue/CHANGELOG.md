@@ -3,6 +3,26 @@
 `@cromdb/vue`, Vue 3 composables on `@cromdb/client`. While it is 0.x, a
 release may change the API; this file says what changed.
 
+## 0.4.0
+
+It installs `@cromdb/client` 0.2.0, whose names say replica where they said
+copy. The composables and components themselves haven't changed.
+
+Breaking, for an app that uses one of these:
+
+- `newCopy` of a database in `useDatabases()` is now `newReplica`.
+- The client that `useCromDBClient()` gives is 0.2.0:
+  `call("getNewCopy")` is now `call("getNewReplica")`, and
+  [its changelog](https://github.com/skaife/cromdb/blob/main/packages/client/CHANGELOG.md)
+  lists the other names.
+- An app with `@cromdb/client` in its own `package.json` needs 0.2.0 there
+  too, or it gets two versions of the client.
+
+New: a database in `useDatabases()` has `oldFile`, from Server 0.8.0.
+
+The renamed and new fields need CromDB Server 0.8.0. Everything else works
+with 0.7.0 and 0.7.1 as before.
+
 ## 0.3.0 (2026-12-27)
 
 Who made a change, and conflicts in the form's own words.

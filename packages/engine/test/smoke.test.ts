@@ -3,6 +3,6 @@ import { VERSION } from "../src/index.js";
 
 describe("smoke", () => {
   it("loads", () => {
-    expect(VERSION).toBe("0.8.2");
+    expect(VERSION).toBe("0.9.0");
   });
 });

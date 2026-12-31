@@ -1,6 +1,6 @@
 {
   "name": "@cromdb/vue",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Vue 3 composables for apps that use a CromDB Server: live, component-bound state on @cromdb/client.",
   "license": "MIT",
   "author": "Scott Skaife <crom@skaife.org>",
@@ -55,7 +55,7 @@
     "test:browser": "vite build -c e2e/vite.config.ts && vite build -c e2e/first-app/vite.config.ts && vite build -c e2e/components/vite.config.ts && playwright test && playwright test -c playwright.origins.config.ts && playwright test -c playwright.first-app.config.ts && playwright test -c playwright.components.config.ts"
   },
   "dependencies": {
-    "@cromdb/client": "0.1.0"
+    "@cromdb/client": "0.2.0"
   },
   "peerDependencies": {
     "vue": "^3.5.2"

@@ -17,7 +17,8 @@
     "cromdb-0.6.0": "npm:cromdb@^0.6.0",
     "cromdb-0.7.0": "npm:cromdb@^0.7.0",
     "cromdb-0.8.0": "npm:cromdb@0.8.0",
-    "cromdb-0.8.1": "npm:cromdb@0.8.1"
+    "cromdb-0.8.1": "npm:cromdb@0.8.1",
+    "cromdb-0.8.2": "npm:cromdb@0.8.2"
   },
   "devDependencies": {
     "@types/node": "^26.6.3",

@@ -44,7 +44,10 @@ logic only, with no markup: an app draws what it likes with them. They
 need a CromDB Server: 0.7.0 or later for an app on another address, and
 for `logout(returnTo)` to come back to a path; with 0.6.0, an app served
 from the server's own address works, but `logout()` always ends at the
-server's home page.
+server's home page. From 0.4.0, `newReplica` and `oldFile` of a database in
+`useDatabases()` need Server 0.8.0; everything else works with 0.7.0 and
+0.7.1 too (see
+[Client and server versions](https://github.com/skaife/cromdb/blob/main/packages/client/README.md#client-and-server-versions)).
 
 ## Setup
 

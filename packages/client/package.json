@@ -1,6 +1,6 @@
 {
   "name": "@cromdb/client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A typed client for the CromDB Server's HTTP API, for apps in the browser, in any framework.",
   "license": "MIT",
   "author": "Scott Skaife <crom@skaife.org>",
