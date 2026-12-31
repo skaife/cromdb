@@ -86,7 +86,7 @@ describe("a level-3 data directory", () => {
       expect(level).toBe(4);
       expect(instanceId).not.toBe(was);
       const notice = second.server.databases.oldFile(databaseId);
-      expect(notice).toMatchObject({ was, instanceId, found: "data", newCopyAt: null });
+      expect(notice).toMatchObject({ was, instanceId, found: "data", newReplicaAt: null });
       expect(Date.parse(notice?.fileChangeAt ?? "")).toBeLessThan(FIXTURE_CLOCK.getTime());
       await second.server.databases.driver.call("documents.create", { handle: now.handle, principal: { id: createdBy }, content: { title: "Works" } });
     } finally {

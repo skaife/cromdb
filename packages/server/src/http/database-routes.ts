@@ -53,8 +53,8 @@ function accessJson(access: Access) {
 }
 
 /** An old file put back, as the API shows it. */
-export function oldFileJson({ noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced }: OldFile) {
-  return { noticedAt, found, fileChangeAt, lastKnownAt, newReplicaAt: newCopyAt, replaced };
+export function oldFileJson({ noticedAt, found, fileChangeAt, lastKnownAt, newReplicaAt, replaced }: OldFile) {
+  return { noticedAt, found, fileChangeAt, lastKnownAt, newReplicaAt, replaced };
 }
 
 async function databaseJson(context: Context, database: OpenDatabase, access: Access) {
@@ -588,7 +588,7 @@ export const DATABASE_ROUTES: readonly Route[] = [
       const lists = context.body as AclLists;
       requireHome(context, db.record.databaseId, "its access lists");
       const old = context.services.databases.oldFile(db.record.databaseId);
-      if (old !== undefined && old.newCopyAt === null && context.services.peers.otherHolders(db.record.databaseId).length > 0) {
+      if (old !== undefined && old.newReplicaAt === null && context.services.peers.otherHolders(db.record.databaseId).length > 0) {
         throw new ApiError("NOT_ALLOWED", "An old file of this database was put back on this server, and the other servers that hold it don't take changes from it: bring it up to date on its page first, then change the access lists");
       }
       const problem = aclProblem(lists);

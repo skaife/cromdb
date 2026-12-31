@@ -1891,7 +1891,7 @@ export class Peers {
     if (target.holds[databaseId] !== replaces) throw new PeerError("NOT_ALLOWED", `That isn't ${target.name}'s replica of this database`);
     const others = this.otherHolders(databaseId).filter((server) => server.serverId !== target.serverId);
     const old = this.#options.databases.oldFile(databaseId);
-    if (!anyway && others.length > 0 && old !== undefined && old.newCopyAt === null && old.joinedAt === null) {
+    if (!anyway && others.length > 0 && old !== undefined && old.newReplicaAt === null && old.joinedAt === null) {
       const name = this.#deployment.self?.name ?? "This server";
       throw new PeerError("NOT_ALLOWED", `${name} is using an old file of this database itself: bring that up to date first, on ${name}, or link this server to ${others.map((server) => server.name).join(" or ")}`, { oldFile: true });
     }

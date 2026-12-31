@@ -203,7 +203,7 @@ export class Databases {
         finished = (await this.#driver.call("sync.state", { handle, principal: SERVER_PRINCIPAL })).backupOf === undefined;
         await this.#driver.call("database.close", { handle });
         const notice = this.oldFile(record.databaseId);
-        if (finished && notice !== undefined) await keepOldFile(this.#serverDb, { ...notice, instanceId, newCopyAt: this.#now().toISOString(), replaced: basename(aside), joinedAt: null });
+        if (finished && notice !== undefined) await keepOldFile(this.#serverDb, { ...notice, instanceId, newReplicaAt: this.#now().toISOString(), replaced: basename(aside), joinedAt: null });
       } catch {
         finished = false;
       }
@@ -226,7 +226,7 @@ export class Databases {
     const notice: OldFile =
       pending !== undefined && pending.instanceId === null && pending.was === old.instanceId
         ? pending
-        : { databaseId, was: old.instanceId, instanceId: null, noticedAt: this.#now().toISOString(), found: old.by, fileChangeAt: old.fileChangeAt, lastKnownAt: old.lastKnownAt, newCopyAt: null, replaced: null, joinedAt: null };
+        : { databaseId, was: old.instanceId, instanceId: null, noticedAt: this.#now().toISOString(), found: old.by, fileChangeAt: old.fileChangeAt, lastKnownAt: old.lastKnownAt, newReplicaAt: null, replaced: null, joinedAt: null };
     await keepOldFile(this.#serverDb, notice);
     let { bookmark } = old;
     const { levels } = await this.#driver.call("driver.info", {});
@@ -673,7 +673,7 @@ export class Databases {
     const state = this.#byId.get(databaseId);
     if (notice === undefined || state?.status !== "open") return;
     if (notice.joinedAt !== null) await this.#serverDb.deleteRecord("oldFile", databaseId);
-    else if (notice.newCopyAt !== null) await this.#retireWas(state.handle, notice.was);
+    else if (notice.newReplicaAt !== null) await this.#retireWas(state.handle, notice.was);
   }
 
   /** An empty replica from the ticket in place of the file here, which is kept aside: why it didn't join is logged. */
@@ -700,7 +700,7 @@ export class Databases {
       if (notice !== undefined) {
         // What is left of it: recovering from the file kept.
         const { instanceId } = await this.#driver.call("database.info", { handle: opened.handle });
-        await keepOldFile(this.#serverDb, { ...notice, instanceId, newCopyAt: options.now.toISOString(), replaced: basename(kept), joinedAt: null });
+        await keepOldFile(this.#serverDb, { ...notice, instanceId, newReplicaAt: options.now.toISOString(), replaced: basename(kept), joinedAt: null });
       }
       await this.#settle(databaseId, opened.handle);
       const replaced = `databases/replaced/${basename(kept)}`;

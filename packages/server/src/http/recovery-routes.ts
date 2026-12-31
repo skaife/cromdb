@@ -358,7 +358,7 @@ export const RECOVERY_ROUTES: readonly Route[] = [
       const old = databases.oldFile(databaseId);
       if (old === undefined) throw new ApiError("NOT_FOUND", "There is no old file to deal with for this database");
       const holders = peers.otherHolders(databaseId);
-      if (old.newCopyAt === null && holders.length > 0) {
+      if (old.newReplicaAt === null && holders.length > 0) {
         throw new ApiError("NOT_ALLOWED", `${holders.map((server) => server.name).join(" and ")} ${holders.length === 1 ? "doesn't" : "don't"} take changes from this replica: bring it up to date on its page first`, { holders });
       }
       await databases.oldFileDone(databaseId, personId(context), "marked as done");

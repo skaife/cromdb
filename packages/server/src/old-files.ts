@@ -18,8 +18,8 @@ export interface OldFile {
   /** The file's last change when it was found, and the last this server knew of. */
   readonly fileChangeAt: string | null;
   readonly lastKnownAt: string;
-  /** Since a new replica took its place: when, and the name the old file is kept under in databases/replaced. newCopyAt is only its stored name: the API calls it newReplicaAt. */
-  readonly newCopyAt: string | null;
+  /** Since a new replica took its place: when, and the name the old file is kept under in databases/replaced. */
+  readonly newReplicaAt: string | null;
   readonly replaced: string | null;
   /** Since the file joined the other servers' replicas, with a ticket from one that couldn't tell whether it was too old: until the first sync shows it isn't. */
   readonly joinedAt: string | null;
@@ -30,7 +30,7 @@ const orNull = (value: unknown, is: (value: unknown) => boolean) => value === nu
 
 function read(content: JsonObject): OldFile | undefined {
   const field = (key: string): unknown => (Object.hasOwn(content, key) ? content[key] : undefined);
-  const [databaseId, was, instanceId, noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced, joinedAt] = [
+  const [databaseId, was, instanceId, noticedAt, found, fileChangeAt, lastKnownAt, newReplicaAt, replaced, joinedAt] = [
     field("databaseId"),
     field("was"),
     field("instanceId"),
@@ -38,7 +38,7 @@ function read(content: JsonObject): OldFile | undefined {
     field("found"),
     field("fileChangeAt"),
     field("lastKnownAt"),
-    field("newCopyAt"),
+    field("newReplicaAt"),
     field("replaced"),
     field("joinedAt") ?? null,
   ];
@@ -49,10 +49,10 @@ function read(content: JsonObject): OldFile | undefined {
     (found === "data" || found === "backups") &&
     orNull(fileChangeAt, isIsoTime) &&
     isIsoTime(lastKnownAt) &&
-    orNull(newCopyAt, isIsoTime) &&
+    orNull(newReplicaAt, isIsoTime) &&
     orNull(replaced, text) &&
     orNull(joinedAt, isIsoTime)
-    ? ({ databaseId, was, instanceId, noticedAt, found, fileChangeAt, lastKnownAt, newCopyAt, replaced, joinedAt } as OldFile)
+    ? ({ databaseId, was, instanceId, noticedAt, found, fileChangeAt, lastKnownAt, newReplicaAt, replaced, joinedAt } as OldFile)
     : undefined;
 }
 
