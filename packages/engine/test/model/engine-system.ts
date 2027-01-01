@@ -5,10 +5,10 @@ import type { Database } from "../../src/database.js";
 import { CromDBError } from "../../src/errors.js";
 import { Session } from "../../src/session.js";
 import type { StoredSuspect } from "../../src/storage/adapter.js";
-import { registrationDocId } from "../../src/system-docs.js";
+import { registrationDocId, settingsDocId } from "../../src/system-docs.js";
 import { TestAdapter } from "../helpers.js";
 import type { Flags, Outcome, RecoverySystem } from "./programs.js";
-import { describeRow, writeTag } from "./sync-model.js";
+import { describeRow, registrationId, SETTINGS_ID, writeTag } from "./sync-model.js";
 
 export const ADMIN = "admin";
 
@@ -60,6 +60,10 @@ export class EngineSystem implements RecoverySystem {
 
   get instanceIds(): string[] {
     return this.dbs.map((db) => db.instanceId);
+  }
+
+  get databaseId(): string {
+    return (this.dbs[0] as Database).databaseId;
   }
 
   close(): void {
@@ -368,4 +372,16 @@ export class EngineSystem implements RecoverySystem {
   knowsRetired(y: number, x: number): boolean {
     return this.#statusAt(y, x) === "retired";
   }
+}
+
+/**
+ * The order the engine keeps a database's rows in, for a model beside it. A
+ * new replica's log starts with every row in the order of their IDs, and the
+ * engine's registrations and settings have IDs made from the database's. In
+ * another order, a replica that went back and pulls again can end with the
+ * log it had on one side and a different one on the other, and then only
+ * one of them notices that it went back.
+ */
+export function engineOrder(databaseId: string): (id: string) => string {
+  return (id) => (id === SETTINGS_ID ? settingsDocId(databaseId) : id.startsWith(registrationId("")) ? registrationDocId(databaseId, id.slice(registrationId("").length)) : id);
 }

@@ -6,7 +6,7 @@
 
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
-import { EngineSystem } from "./model/engine-system.js";
+import { engineOrder, EngineSystem } from "./model/engine-system.js";
 import { restartIds } from "./model/ids.js";
 import { ModelSystem } from "./model/model-system.js";
 import {
@@ -187,7 +187,7 @@ describe("the engine's recovery against the model", () => {
         restartIds();
         const engine = await EngineSystem.create(n, START, DAYS);
         try {
-          const model = new ModelSystem(n, START, DAYS, {}, engine.instanceIds);
+          const model = new ModelSystem(n, START, DAYS, {}, engine.instanceIds, engineOrder(engine.databaseId));
           const both = new SideBySide(engine, model);
           both.compare("setup");
           const { now } = await runProgram(both, program, START, (command: Command) => both.compare(JSON.stringify(command)));
@@ -204,6 +204,31 @@ describe("the engine's recovery against the model", () => {
       recoveryRuns(120, SIDE_BY_SIDE_SEED),
     );
   }, 900_000);
+
+  it("notices a restored replica on both or on neither, whichever IDs sort first", async () => {
+    // Replica 2 pulls the same registrations again after the restore, in an
+    // order that depends on the IDs: the log it had, or another one.
+    const program: Command[] = [
+      { op: "fileCopy", r: 2 },
+      { op: "pull", y: 2, x: 1 },
+      { op: "pull", y: 3, x: 2 },
+      { op: "reinstance", r: 0, x: 1 },
+      { op: "restore", r: 2, pick: 0 },
+    ];
+    restartIds();
+    const noticed = new Set<boolean>();
+    for (let run = 0; run < 30; run++) {
+      const engine = await EngineSystem.create(4, START, DAYS);
+      try {
+        const both = new SideBySide(engine, new ModelSystem(4, START, DAYS, {}, engine.instanceIds, engineOrder(engine.databaseId)));
+        await runProgram(both, program, START, (command: Command) => both.compare(JSON.stringify(command)));
+        noticed.add(engine.flags(2).rewound);
+      } finally {
+        engine.close();
+      }
+    }
+    expect([...noticed].sort()).toEqual([false, true]);
+  });
 });
 
 /** The engine, checking each recover against onlyOn. */

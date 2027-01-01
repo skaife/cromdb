@@ -24,8 +24,9 @@ export class ModelSystem implements RecoverySystem {
     days: number,
     faults: ModelFaults = {},
     ids: readonly string[] = Array.from({ length: replicaCount }, () => randomUUID()),
+    order?: (id: string) => string,
   ) {
-    this.model = new Model("admin", faults);
+    this.model = new Model("admin", faults, order);
     const first = this.model.found(ids[0] as string, start);
     this.model.setPurgeAfterDays(first, days, start);
     this.replicas = [first];

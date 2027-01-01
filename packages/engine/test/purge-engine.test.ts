@@ -5,7 +5,7 @@
 
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { EngineSystem } from "./model/engine-system.js";
+import { engineOrder, EngineSystem } from "./model/engine-system.js";
 import { ModelSystem } from "./model/model-system.js";
 import {
   commandArbitrary,
@@ -116,7 +116,7 @@ describe("the engine against the model", () => {
       fc.asyncProperty(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), wholePulls(n))), async ([n, program]) => {
         const engine = await EngineSystem.create(n, START, DAYS);
         try {
-          const model = new ModelSystem(n, START, DAYS, {}, engine.instanceIds);
+          const model = new ModelSystem(n, START, DAYS, {}, engine.instanceIds, engineOrder(engine.databaseId));
           const both = new SideBySide(engine, model);
           both.compare("setup");
           const { now } = await runProgram(both, program, START, (command) => both.compare(JSON.stringify(command)));

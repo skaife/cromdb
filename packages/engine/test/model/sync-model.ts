@@ -216,6 +216,8 @@ export class Model {
   constructor(
     readonly principal: string,
     readonly faults: ModelFaults = {},
+    /** What the rows' IDs sort by. The engine's system documents have other IDs (see engineOrder). */
+    readonly order: (id: string) => string = (id) => id,
   ) {}
 
   // ---- the change log and its checkpoints ----
@@ -334,7 +336,7 @@ export class Model {
     });
     const target = new ModelReplica(id);
     this.#withAppends(target, now, () => {
-      for (const row of [...source.rows.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+      for (const row of [...source.rows.values()].sort((a, b) => (this.order(a.id) < this.order(b.id) ? -1 : 1))) {
         target.rows.set(row.id, row);
         this.#append(target, row.id);
       }
@@ -741,7 +743,7 @@ export class Model {
       return undefined;
     }
     const copy = new ModelReplica(replica.id);
-    for (const row of [...replica.rows.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    for (const row of [...replica.rows.values()].sort((a, b) => (this.order(a.id) < this.order(b.id) ? -1 : 1))) {
       copy.rows.set(row.id, row);
       copy.lastSeq++;
       copy.log.push({ seq: copy.lastSeq, id: row.id, key: entryKey(row, row.id) });
@@ -815,7 +817,7 @@ export class Model {
     for (const row of old.rows.values()) {
       if (row.kind === "document" && row.conflictOf === undefined) primaries.set(row.id, row);
     }
-    for (const primary of [...primaries.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    for (const primary of [...primaries.values()].sort((a, b) => (this.order(a.id) < this.order(b.id) ? -1 : 1))) {
       const here = this.#versions(replica, primary.id);
       if (here.length === 0 && this.faults.recoverSkipsAbsent) {
         continue;
