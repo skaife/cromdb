@@ -7,8 +7,8 @@ made the way an app outside this repository is made, with its own
 [components guide](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/components.md)
 walks through it.
 
-> The components need `@cromdb/vue` 0.3.0 or later. The steps below run
-> the app on the packages built from this repository.
+> The app uses `@cromdb/vue` 0.4.0 and `@cromdb/client` 0.2.0. The steps
+> below run it on the packages built from this repository.
 
 ## What it does
 
