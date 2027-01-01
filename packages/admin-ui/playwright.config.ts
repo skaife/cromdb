@@ -8,12 +8,11 @@
 // Firefox. Set CROMDB_SCREENS to a folder to save a screenshot of each
 // screen there.
 //
-// @playwright/test is pinned to exactly 1.64.1 (package.json). With 1.65.1,
-// the Firefox build Playwright ships crashed (a segfault in its content
+// @playwright/test is pinned to an exact version (package.json), because the
+// Firefox build comes with it. 1.65.1's crashed (a segfault in its content
 // process, not an error in the page) during the documents tests, in some
-// runs and not others; 1.64.1's Firefox (157) ran them all cleanly. Move up
-// when a Playwright release fixes it, and run the Firefox tests a few times
-// first.
+// runs and not others; 1.66.1's (162) ran them all cleanly. Before moving
+// it, run the Firefox tests several times.
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";

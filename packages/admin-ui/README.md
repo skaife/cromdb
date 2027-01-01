@@ -46,8 +46,8 @@ is in the server's README under The admin UI
 ## Browsers
 
 The browser tests run every screen in Chromium and Firefox, at desktop and
-phone width. `@playwright/test` is pinned to exactly 1.64.1: with 1.65.1,
-the Firefox build Playwright ships crashed during the documents tests in
-some runs (a segfault in Firefox's content process, not an error in the
-page), and 1.64.1's Firefox ran them all cleanly. It moves up when a
-Playwright release fixes that.
+phone width. `@playwright/test` is pinned to an exact version, 1.66.1,
+because the Firefox build comes with it: 1.65.1's crashed during the
+documents tests in some runs (a segfault in Firefox's content process, not
+an error in the page), and 1.66.1's ran them all cleanly. Before moving it,
+run the Firefox tests several times.

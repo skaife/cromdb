@@ -14,18 +14,18 @@
   "dependencies": {
     "@cromdb/client": "^0.2.0",
     "@cromdb/vue": "^0.4.0",
-    "vue": "^3.5.47"
+    "vue": "^3.5.49"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
-    "@playwright/test": "1.64.1",
-    "@types/node": "^26.6.3",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "1.66.1",
+    "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "^6.1.2",
     "typescript": "~6.0.3",
-    "vite": "^8.3.8",
-    "vue-tsc": "^3.4.4"
+    "vite": "^8.4.6",
+    "vue-tsc": "^3.4.5"
   },
   "overrides": {
-    "playwright-core": "1.64.1"
+    "playwright-core": "1.66.1"
   }
 }

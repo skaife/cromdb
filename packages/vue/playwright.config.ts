@@ -8,7 +8,7 @@
 // so there is no layout to test at phone width. Set CROMDB_SCREENS to a
 // folder to save screenshots of the key moments there.
 //
-// @playwright/test is pinned to exactly 1.64.1, as in the admin UI (see its
+// @playwright/test is pinned to an exact version, as in the admin UI (see its
 // playwright.config.ts for why).
 
 import { tmpdir } from "node:os";

@@ -43,7 +43,8 @@ function servers(o: Origins): WebServer[] {
       stderr: "pipe",
     },
     {
-      command: `npx vite preview -c e2e/vite.config.ts --port ${port(o.app)}`,
+      // --bypass-lock: two previews of the same app run at once, which Vite otherwise refuses.
+      command: `npx vite preview -c e2e/vite.config.ts --port ${port(o.app)} --bypass-lock`,
       url: `${o.scheme}://127.0.0.1:${port(o.app)}/`,
       ignoreHTTPSErrors: true,
       reuseExistingServer: false,

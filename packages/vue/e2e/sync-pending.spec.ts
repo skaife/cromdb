@@ -78,7 +78,8 @@ test("a save while the server waits to sync goes through once it has", async ({ 
   let serverA = start(devServer("a", project, true));
   await answering(`${A}/api/v0/health`);
   let serverB = start(devServer("b", project, true));
-  start([VITE, "preview", "-c", "e2e/vite.config.ts", "--port", "5233"], { CROMDB_SERVER: B });
+  // --bypass-lock: a second preview of the same app, which Vite otherwise refuses.
+  start([VITE, "preview", "-c", "e2e/vite.config.ts", "--port", "5233", "--bypass-lock"], { CROMDB_SERVER: B });
   await answering(`${APP_B}/`);
 
   const onA = await (await browser.newContext()).newPage();
