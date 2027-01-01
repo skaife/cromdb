@@ -103,7 +103,7 @@ describe("planted faults in the model", () => {
               await heal(system, now, n + 1);
               return resurrections(trace, n).length === 0 && divergence(system).length === 0;
             }),
-            { numRuns: 3000 },
+            { numRuns: 10_000 },
           )
         : await fc.check(
             fc.asyncProperty(connected(4), async (program) => {
@@ -111,7 +111,7 @@ describe("planted faults in the model", () => {
               const { trace } = await runProgram(system, program, START);
               return trace.outcomes.every(({ outcome }) => outcome !== "stale");
             }),
-            { numRuns: 2000 },
+            { numRuns: 10_000 },
           );
     return result.failed;
   }
@@ -125,5 +125,5 @@ describe("planted faults in the model", () => {
     ["age taken from updatedAt", { ageByUpdatedAt: true }, "liveness"],
   ] as const)("%s", async (_name, faults, property) => {
     expect(await caught(faults, property)).toBe(true);
-  }, 120_000);
+  }, 300_000); // A search that needs all 10,000 takes about 35 s on a desktop machine, more on CI.
 });
