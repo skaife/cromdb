@@ -40,7 +40,7 @@ services:
       retries: 60
 
   alpha:
-    image: ghcr.io/skaife/cromdb-server:${CROMDB_VERSION:-0.8.0}
+    image: ghcr.io/skaife/cromdb-server:${CROMDB_VERSION:-0.8.1}
     network_mode: service:keycloak
     depends_on:
       keycloak:
@@ -66,7 +66,7 @@ services:
     stop_grace_period: 60s
 
   beta:
-    image: ghcr.io/skaife/cromdb-server:${CROMDB_VERSION:-0.8.0}
+    image: ghcr.io/skaife/cromdb-server:${CROMDB_VERSION:-0.8.1}
     network_mode: service:keycloak
     depends_on:
       alpha:
