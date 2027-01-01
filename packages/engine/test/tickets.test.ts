@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_POLICY } from "../src/conflict-policy.js";
 import type { Database } from "../src/database.js";
@@ -464,7 +464,7 @@ describe("refusing to open a ticket", () => {
     walk(base, []);
     const settable = paths.filter((path) => path.length > 0);
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.constantFrom(...settable),
         fc.oneof(fc.jsonValue(), fc.constant(undefined)),
         async (path, replacement) => {

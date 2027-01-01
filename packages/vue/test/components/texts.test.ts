@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import { h } from "vue";
 import { CromPersonName, CromSessionBar, englishTexts } from "../../src/components/index.js";
@@ -52,10 +52,10 @@ describe("the texts", () => {
     }
   });
 
-  it("fill every placeholder with its value as it is, and leave none", () => {
+  it("fill every placeholder with its value as it is, and leave none", async () => {
     const value = fc.string({ maxLength: 12 }).filter((text) => !/[{}]/.test(text));
-    fc.assert(
-      fc.property(fc.constantFrom(...KEYS), fc.dictionary(fc.constantFrom("thing", "name", "creator", "saver", "when", "value"), value), (key, params) => {
+    await fc.assert(
+      fc.property(fc.constantFrom(...KEYS), fc.dictionary(fc.constantFrom<string>("thing", "name", "creator", "saver", "when", "value"), value), (key, params) => {
         const text = englishTexts[key];
         const needed = templates(text).flatMap(placeholders);
         const all: Record<string, string> = { thing: "task", name: "Ana", creator: "Ana", saver: "Bob", when: "today", names: "Bob and Carol", value: "x", label: "Groceries", page: "2", n: "2", count: "3", ...params };

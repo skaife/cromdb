@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   changesBetween,
@@ -36,8 +36,8 @@ const snapshot = fc.record({ content, readers: people, writers: people }) as fc.
 const plainRules: ChangeRules = { marked: new Set(), markedAny: false, restoredBefore: new Set(), computed: [], noRestore: [] };
 
 describe("fields", () => {
-  it("put and read back a value at any field, making objects on the way", () => {
-    fc.assert(
+  it("put and read back a value at any field, making objects on the way", async () => {
+    await fc.assert(
       fc.property(content, fc.array(key, { minLength: 1, maxLength: 3 }), value, (start, keys, put) => {
         const target = copyValue(start);
         const field = keys.map((name) => `/${name.replaceAll("~", "~0").replaceAll("/", "~1")}`).join("");
@@ -79,16 +79,16 @@ describe("fields", () => {
 });
 
 describe("changes", () => {
-  it("are none when mine is base", () => {
-    fc.assert(
+  it("are none when mine is base", async () => {
+    await fc.assert(
       fc.property(snapshot, snapshot, (base, theirs) => {
         expect(changesBetween(base, copyValue(base), theirs, plainRules)).toEqual([]);
       }),
     );
   });
 
-  it("restoring every one into theirs gives mine at those fields, and theirs everywhere else", () => {
-    fc.assert(
+  it("restoring every one into theirs gives mine at those fields, and theirs everywhere else", async () => {
+    await fc.assert(
       fc.property(snapshot, snapshot, snapshot, (base, mine, theirs) => {
         const changes = changesBetween(base, mine, theirs, plainRules);
         const result = copyValue(theirs.content);
@@ -106,8 +106,8 @@ describe("changes", () => {
     );
   });
 
-  it("each say truly where mine and theirs have the field, and whether theirs has mine already", () => {
-    fc.assert(
+  it("each say truly where mine and theirs have the field, and whether theirs has mine already", async () => {
+    await fc.assert(
       fc.property(snapshot, snapshot, snapshot, (base, mine, theirs) => {
         for (const change of changesBetween(base, mine, theirs, plainRules)) {
           if (!change.field.startsWith("/")) continue;
@@ -121,8 +121,8 @@ describe("changes", () => {
     );
   });
 
-  it("without base, are every difference from theirs", () => {
-    fc.assert(
+  it("without base, are every difference from theirs", async () => {
+    await fc.assert(
       fc.property(snapshot, snapshot, (mine, theirs) => {
         const changes = changesBetween(null, mine, theirs, plainRules);
         expect(changes.every((change) => change.base === undefined && !change.sameAsTheirs)).toBe(true);

@@ -130,8 +130,8 @@ describe("canonicalName", () => {
     expect(canonicalName("\u{1D412}")).toBe("s");
   });
 
-  it("is idempotent", () => {
-    fc.assert(
+  it("is idempotent", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "binary" }), (s) => {
         const once = canonicalName(s);
         expect(canonicalName(once)).toBe(once);

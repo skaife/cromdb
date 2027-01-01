@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import Sqlite from "better-sqlite3";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -156,7 +156,7 @@ describe.each([
 
   it("matches find for random documents, filters and limits (property)", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.array(fc.record({ n: fc.integer({ min: 0, max: 2 }), sameTime: fc.boolean(), hidden: fc.boolean(), deleted: fc.boolean() }), { maxLength: 30 }),
         fc.constantFrom<FindFilter>({}, { where: { n: 0 } }, { where: { n: 2 } }, { topLevel: true }),
         fc.integer({ min: 1, max: 7 }),

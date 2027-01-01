@@ -114,9 +114,9 @@ describe("Unicode versions", () => {
     expect(compareUnicodeVersions("17.0.0", "17.0")).toBe(0);
   });
 
-  it("is antisymmetric", () => {
+  it("is antisymmetric", async () => {
     const version = fc.tuple(fc.nat(30), fc.nat(5)).map(([major, minor]) => `${major}.${minor}`);
-    fc.assert(
+    await fc.assert(
       fc.property(version, version, (a, b) => {
         expect(compareUnicodeVersions(a, b)).toBe(-compareUnicodeVersions(b, a) || 0);
       }),

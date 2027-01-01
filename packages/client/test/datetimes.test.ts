@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { decodeContent, encodeContent, encodeWhere } from "../src/datetimes.js";
 import { joinPointer, parsePointer } from "../src/pointer.js";
@@ -54,8 +54,8 @@ function at(root: unknown, pointer: string): unknown {
 }
 
 describe("JSON Pointers", () => {
-  it("give back the keys they were made from", () => {
-    fc.assert(
+  it("give back the keys they were made from", async () => {
+    await fc.assert(
       fc.property(fc.array(key, { maxLength: 5 }), (keys) => {
         expect(parsePointer(joinPointer(keys))).toEqual(keys);
       }),
@@ -70,8 +70,8 @@ describe("JSON Pointers", () => {
 });
 
 describe("datetimes", () => {
-  it("come back as the same instants after a write and a read", () => {
-    fc.assert(
+  it("come back as the same instants after a write and a read", async () => {
+    await fc.assert(
       fc.property(content, (input) => {
         const encoded = encodeContent(input);
         // What goes to the server is JSON alone.
@@ -81,8 +81,8 @@ describe("datetimes", () => {
     );
   });
 
-  it("are each named once in fieldTypes, as an ISO string at that pointer", () => {
-    fc.assert(
+  it("are each named once in fieldTypes, as an ISO string at that pointer", async () => {
+    await fc.assert(
       fc.property(content, (input) => {
         const { content: sent, fieldTypes } = encodeContent(input);
         const pointers = Object.keys(fieldTypes);
@@ -96,8 +96,8 @@ describe("datetimes", () => {
     );
   });
 
-  it("never change the content given", () => {
-    fc.assert(
+  it("never change the content given", async () => {
+    await fc.assert(
       fc.property(content, (input) => {
         const before = times(input);
         const { content: sent, fieldTypes } = encodeContent(input);

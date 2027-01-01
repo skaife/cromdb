@@ -148,8 +148,8 @@ describe("immutability", () => {
 });
 
 describe("vector clock properties", () => {
-  it("compares clocks reflexively and symmetrically", () => {
-    fc.assert(
+  it("compares clocks reflexively and symmetrically", async () => {
+    await fc.assert(
       fc.property(clockArbitrary, clockArbitrary, (a, b) => {
         expect(compare(a, a)).toBe("equal");
 
@@ -164,8 +164,8 @@ describe("vector clock properties", () => {
     );
   });
 
-  it("compares before transitively", () => {
-    fc.assert(
+  it("compares before transitively", async () => {
+    await fc.assert(
       fc.property(clockArbitrary, clockArbitrary, clockArbitrary, (a, b, c) => {
         if (compare(a, b) === "before" && compare(b, c) === "before") {
           expect(compare(a, c)).toBe("before");
@@ -174,8 +174,8 @@ describe("vector clock properties", () => {
     );
   });
 
-  it("increments to a clock after the original and adds one edit", () => {
-    fc.assert(
+  it("increments to a clock after the original and adds one edit", async () => {
+    await fc.assert(
       fc.property(clockArbitrary, fc.constantFrom(...instanceIds), (clock, instanceId) => {
         const incremented = increment(clock, instanceId);
 
@@ -185,8 +185,8 @@ describe("vector clock properties", () => {
     );
   });
 
-  it("merges commutatively, associatively, idempotently, and above both inputs", () => {
-    fc.assert(
+  it("merges commutatively, associatively, idempotently, and above both inputs", async () => {
+    await fc.assert(
       fc.property(clockArbitrary, clockArbitrary, clockArbitrary, (a, b, c) => {
         const merged = merge(a, b);
 
@@ -199,8 +199,8 @@ describe("vector clock properties", () => {
     );
   });
 
-  it("canonicalizes clocks with an antisymmetric strict total order", () => {
-    fc.assert(
+  it("canonicalizes clocks with an antisymmetric strict total order", async () => {
+    await fc.assert(
       fc.property(clockArbitrary, clockArbitrary, clockArbitrary, (a, b, c) => {
         const order = canonicalCompare(a, b);
 

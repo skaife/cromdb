@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref, type VNode } from "vue";
 import type { ConflictVersion } from "@cromdb/client";
@@ -65,8 +65,8 @@ const json = fc.letrec((tie) => ({
 })).value;
 
 describe("the conflict as rows (pure)", () => {
-  it("compares values as JSON with keys in any order", () => {
-    fc.assert(
+  it("compares values as JSON with keys in any order", async () => {
+    await fc.assert(
       fc.property(fc.dictionary(fc.string({ maxLength: 4 }), json, { maxKeys: 5 }), (object) => {
         const reversed = Object.fromEntries(Object.entries(object).reverse());
         expect(canonical(reversed)).toBe(canonical(object));
@@ -96,9 +96,9 @@ describe("the conflict as rows (pure)", () => {
     expect(rows[2]?.cells[0]?.text).toBe("2026-12-30T00:00:00.000Z");
   });
 
-  it("gets back the content it started from through the editor, odd field names too", () => {
+  it("gets back the content it started from through the editor, odd field names too", async () => {
     const content = fc.dictionary(fc.constantFrom("title", "__proto__", "constructor", "toString", "a/b", ""), fc.oneof(json, fc.date({ noInvalidDate: true, min: new Date(0), max: new Date(Date.UTC(9999, 0)) })), { maxKeys: 6 });
-    fc.assert(
+    await fc.assert(
       fc.property(content, (original) => {
         // Every row typed again as it was: each value goes through its text.
         const built = editorContent({ ...original }, rowsOf(original).map((row) => ({ ...row, was: `${row.text}?` })));
@@ -160,14 +160,14 @@ describe("the conflict in the form's words (pure)", () => {
 
   const pointers = fc.uniqueArray(fc.constantFrom("/a", "/a/b", "/a/b/c", "/b", "/b/a", "/c", "/~1", "/"), { maxLength: 4 });
   const formats = fc.constantFrom<(value: unknown) => string | null>(valueText, () => "same", () => null, () => "", (value) => JSON.stringify(value) ?? null);
-  const contents = fc.dictionary(
+  const contents: fc.Arbitrary<Record<string, unknown>> = fc.dictionary(
     fc.constantFrom("a", "b", "c", "/", ""),
     fc.oneof(json, fc.dictionary(fc.constantFrom("a", "b", "c"), fc.oneof(json, fc.dictionary(fc.constantFrom("c", "d"), json, { maxKeys: 2 })), { maxKeys: 3 })),
     { maxKeys: 4 },
   );
 
-  it("never leaves out a difference, and never shows two values that differ alike, whatever the form's fields", () => {
-    fc.assert(
+  it("never leaves out a difference, and never shows two values that differ alike, whatever the form's fields", async () => {
+    await fc.assert(
       fc.property(contents, contents, pointers, formats, (one, other, fields, format) => {
         const rows = conflictRows([version("a", one), version("b", other)], fields.map((pointer) => field(pointer, format)), "Not set");
         for (const key of new Set([...Object.keys(one), ...Object.keys(other)])) {
@@ -181,8 +181,8 @@ describe("the conflict in the form's words (pure)", () => {
     );
   });
 
-  it("changes nothing by showing it: content edited with any fields and left alone is the content", () => {
-    fc.assert(
+  it("changes nothing by showing it: content edited with any fields and left alone is the content", async () => {
+    await fc.assert(
       fc.property(contents, pointers, fc.func(fc.boolean()), (content, fields, edits) => {
         const items = editorItems(content, fields.map((pointer) => ({ pointer, label: null, edits })));
         const built = editorContent(content, items.flatMap((item) => ("row" in item ? [item.row] : [])));

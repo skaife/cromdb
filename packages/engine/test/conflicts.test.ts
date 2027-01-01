@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { conflictRowId } from "../src/conflict.js";
 import type { Conflict } from "../src/conflict-object.js";
@@ -280,7 +280,7 @@ describe("detecting conflicts", () => {
       // How often the hard cases came up, so the property can't pass vacuously.
       const seen = { conflictAtEnd: 0, writerKey: 0, partialResolve: 0 };
       await fc.assert(
-        fc.asyncProperty(fc.array(op, { minLength: 8, maxLength: 28 }), async (ops) => {
+        fc.property(fc.array(op, { minLength: 8, maxLength: 28 }), async (ops) => {
           runs++;
           const first = await founder();
           const replicas = [first];
@@ -680,10 +680,10 @@ describe("versions for stateless callers", () => {
     expect((await load(b.db, id)).version).toBe((await load(a.db, id)).version);
   });
 
-  it("gives equal versions exactly for equal clocks", () => {
+  it("gives equal versions exactly for equal clocks", async () => {
     const key = fc.constantFrom(newId(), newId(), `${newId()}/2`);
     const clock = fc.dictionary(key, fc.nat({ max: 3 }));
-    fc.assert(
+    await fc.assert(
       fc.property(clock, clock, (x, y) => {
         expect(documentVersion(x, 2) === documentVersion(y, 2)).toBe(canonicalString(x) === canonicalString(y));
       }),

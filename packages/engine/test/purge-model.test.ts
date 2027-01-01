@@ -2,7 +2,7 @@
 // test/model). purge-engine.test.ts runs the same programs on the engine
 // against the model.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { ModelSystem } from "./model/model-system.js";
 import {
@@ -15,6 +15,7 @@ import {
   runProgram,
   type Command,
 } from "./model/programs.js";
+import { findsFailure } from "./model/search.js";
 import type { ModelFaults } from "./model/sync-model.js";
 
 const START = Date.parse("2026-01-01T00:00:00.000Z");
@@ -51,7 +52,7 @@ async function noResurrection(replicas: number, program: Command[], faults: Mode
 describe("the purge and staleness model", () => {
   it("never shows a finally deleted document live again on a replica that held its tombstone", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), general(n))), async ([n, program]) => {
+      fc.property(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), general(n))), async ([n, program]) => {
         expect(await noResurrection(n, program)).toEqual([]);
       }),
       { numRuns: 400 },
@@ -60,7 +61,7 @@ describe("the purge and staleness model", () => {
 
   it("brings every replica that isn't stale to the same documents after pulls between every pair", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), general(n))), async ([n, program]) => {
+      fc.property(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), general(n))), async ([n, program]) => {
         const system = new ModelSystem(n, START, 2);
         const { now } = await runProgram(system, program, START);
         await heal(system, now, n + 1);
@@ -72,7 +73,7 @@ describe("the purge and staleness model", () => {
 
   it("never refuses a replica that keeps covering the others within the purge time", async () => {
     await fc.assert(
-      fc.asyncProperty(connected(4), async (program) => {
+      fc.property(connected(4), async (program) => {
         const system = new ModelSystem(4, START, 2);
         const { trace, now } = await runProgram(system, program, START);
         expect(trace.outcomes.filter(({ outcome }) => outcome === "stale")).toEqual([]);
@@ -94,26 +95,24 @@ describe("planted faults in the model", () => {
 
   async function caught(faults: ModelFaults, property: "resurrection" | "late" | "liveness"): Promise<boolean> {
     const programs = property === "late" ? late : general;
-    const result =
-      property !== "liveness"
-        ? await fc.check(
-            fc.asyncProperty(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), programs(n))), async ([n, program]) => {
-              const system = new ModelSystem(n, START, 2, faults);
-              const { trace, now } = await runProgram(system, program, START);
-              await heal(system, now, n + 1);
-              return resurrections(trace, n).length === 0 && divergence(system).length === 0;
-            }),
-            { numRuns: 10_000 },
-          )
-        : await fc.check(
-            fc.asyncProperty(connected(4), async (program) => {
-              const system = new ModelSystem(4, START, 2, faults);
-              const { trace } = await runProgram(system, program, START);
-              return trace.outcomes.every(({ outcome }) => outcome !== "stale");
-            }),
-            { numRuns: 10_000 },
-          );
-    return result.failed;
+    return property !== "liveness"
+      ? findsFailure(
+          fc.property(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), programs(n))), async ([n, program]) => {
+            const system = new ModelSystem(n, START, 2, faults);
+            const { trace, now } = await runProgram(system, program, START);
+            await heal(system, now, n + 1);
+            return resurrections(trace, n).length === 0 && divergence(system).length === 0;
+          }),
+          { numRuns: 10_000 },
+        )
+      : findsFailure(
+          fc.property(connected(4), async (program) => {
+            const system = new ModelSystem(4, START, 2, faults);
+            const { trace } = await runProgram(system, program, START);
+            return trace.outcomes.every(({ outcome }) => outcome !== "stale");
+          }),
+          { numRuns: 10_000 },
+        );
   }
 
   it.each([

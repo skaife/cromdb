@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { mergePeople, mergeTwo } from "../src/directory/merge.js";
 import { personContent, readPerson, STATUSES, type Person } from "../src/directory/person.js";
@@ -35,30 +35,30 @@ const person: fc.Arbitrary<Person> = fc.record({
 const normal = (p: Person) => mergePeople([p]);
 
 describe("merging versions of a person", () => {
-  it("is commutative", () => {
-    fc.assert(fc.property(person, person, (a, b) => {
+  it("is commutative", async () => {
+    await fc.assert(fc.property(person, person, (a, b) => {
         expect(mergeTwo(a, b)).toEqual(mergeTwo(b, a));
       }),
     );
   });
 
-  it("is associative", () => {
-    fc.assert(
+  it("is associative", async () => {
+    await fc.assert(
       fc.property(person, person, person, (a, b, c) => {
         expect(mergeTwo(mergeTwo(a, b), c)).toEqual(mergeTwo(a, mergeTwo(b, c)));
       }),
     );
   });
 
-  it("is idempotent", () => {
-    fc.assert(fc.property(person, (a) => {
+  it("is idempotent", async () => {
+    await fc.assert(fc.property(person, (a) => {
         expect(mergeTwo(normal(a), normal(a))).toEqual(normal(a));
       }),
     );
   });
 
-  it("gives the same person for the versions in any order", () => {
-    fc.assert(
+  it("gives the same person for the versions in any order", async () => {
+    await fc.assert(
       fc.property(fc.array(person, { minLength: 1, maxLength: 5 }), fc.nat(), (versions, seed) => {
         const shuffled = [...versions].sort((x, y) => ((JSON.stringify(x).length * 31 + seed) % 7) - ((JSON.stringify(y).length * 17 + seed) % 7));
         expect(mergePeople(shuffled)).toEqual(mergePeople(versions));
@@ -66,8 +66,8 @@ describe("merging versions of a person", () => {
     );
   });
 
-  it("lets disabled beat active beat invited, whatever the times", () => {
-    fc.assert(
+  it("lets disabled beat active beat invited, whatever the times", async () => {
+    await fc.assert(
       fc.property(person, person, (a, b) => {
         const rank = { invited: 0, active: 1, disabled: 2 };
         const merged = mergeTwo(a, b);
@@ -79,8 +79,8 @@ describe("merging versions of a person", () => {
     );
   });
 
-  it("keeps every login, once each, with its earliest time", () => {
-    fc.assert(
+  it("keeps every login, once each, with its earliest time", async () => {
+    await fc.assert(
       fc.property(person, person, (a, b) => {
         const merged = mergeTwo(a, b);
         const keys = (p: Person) => p.logins.map((l) => `${l.issuer} ${l.subject}`);
@@ -94,8 +94,8 @@ describe("merging versions of a person", () => {
     );
   });
 
-  it("takes every other field from the newer version", () => {
-    fc.assert(
+  it("takes every other field from the newer version", async () => {
+    await fc.assert(
       fc.property(person, person, (a, b) => {
         fc.pre(a.emailAt !== b.emailAt && a.displayNameAt !== b.displayNameAt && a.serverAdminAt !== b.serverAdminAt);
         const merged = mergeTwo(a, b);
@@ -107,13 +107,13 @@ describe("merging versions of a person", () => {
     );
   });
 
-  it("refuses two different people", () => {
-    const a = fc.sample(person, 1)[0] as Person;
+  it("refuses two different people", async () => {
+    const a = (await fc.sample(person, { numRuns: 1 }))[0] as Person;
     expect(() => mergeTwo(a, { ...a, personId: "other" })).toThrow("Can't merge two people");
   });
 
-  it("stores and reads a person unchanged", () => {
-    fc.assert(
+  it("stores and reads a person unchanged", async () => {
+    await fc.assert(
       fc.property(person, (p) => {
         const { content, fieldTypes } = personContent(normal(p));
         expect(readPerson(content)).toEqual({ person: normal(p) });
@@ -124,8 +124,8 @@ describe("merging versions of a person", () => {
   });
 });
 
-describe("reading a person document", () => {
-  const good = personContent(fc.sample(person, 1)[0] as Person).content;
+describe("reading a person document", async () => {
+  const good = personContent((await fc.sample(person, { numRuns: 1 }))[0] as Person).content;
 
   it("names what is missing or wrong", () => {
     expect(readPerson({ ...good, status: "boss" })).toEqual({ problem: "missing or of the wrong type: status" });

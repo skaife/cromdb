@@ -2,7 +2,7 @@
 // server stands, and, by simulation, that two servers are never the home at
 // once however takeovers and syncs interleave.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   ackFor,
@@ -30,8 +30,8 @@ const arbitraryRecord = fc.record({
 });
 
 describe("home records", () => {
-  it("merge the same in any order, and merging one again changes nothing", () => {
-    fc.assert(
+  it("merge the same in any order, and merging one again changes nothing", async () => {
+    await fc.assert(
       fc.property(arbitraryRecord, arbitraryRecord, arbitraryRecord, (x, y, z) => {
         expect(mergeHomeTwo(x, y)).toEqual(mergeHomeTwo(y, x));
         expect(mergeHomeTwo(mergeHomeTwo(x, y), z)).toEqual(mergeHomeTwo(x, mergeHomeTwo(y, z)));
@@ -149,8 +149,8 @@ const step: fc.Arbitrary<Step> = fc.oneof(
 );
 
 describe("two servers are never the home at once", () => {
-  it("whatever takeovers and syncs happen, in any order", () => {
-    fc.assert(
+  it("whatever takeovers and syncs happen, in any order", async () => {
+    await fc.assert(
       fc.property(fc.array(step, { minLength: 1, maxLength: 60 }), (steps) => {
         const start = record(1, "a", "start", "2026-12-01T00:00:00.000Z");
         const servers: Server[] = NAMES.map(() => ({ records: [start], marks: new Map() }));
@@ -184,8 +184,8 @@ describe("two servers are never the home at once", () => {
     );
   });
 
-  it("and once every server has synced with every other, one of them is", () => {
-    fc.assert(
+  it("and once every server has synced with every other, one of them is", async () => {
+    await fc.assert(
       fc.property(fc.array(fc.integer({ min: 0, max: 3 }), { minLength: 1, maxLength: 4 }), (takers) => {
         const start = record(1, "a", "start", "2026-12-01T00:00:00.000Z");
         const servers: Server[] = NAMES.map(() => ({ records: [start], marks: new Map() }));

@@ -3,11 +3,12 @@
 // suspects, mixed with purge and staleness. recovery-engine.test.ts runs the
 // same programs on the engine against the model.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { restartIds } from "./model/ids.js";
 import { ModelSystem } from "./model/model-system.js";
 import { divergence, heal, recoveryProgramArbitrary, recoveryRuns, rescue, resurrections, runProgram, type Command } from "./model/programs.js";
+import { findsFailure } from "./model/search.js";
 import type { ModelFaults, ModelReplica } from "./model/sync-model.js";
 import { compare, type VectorClock } from "../src/vector-clock.js";
 
@@ -42,7 +43,7 @@ async function problems(n: number, program: Command[], faults: ModelFaults = {})
 describe("the recovery model", () => {
   it("keeps every rule: no resurrection but by an accepted suspect, blocked replicas never write or sync, retired IDs never accepted, recover finds nothing twice, and everyone converges after replacing the blocked", async () => {
     await fc.assert(
-      fc.asyncProperty(sized, async ([n, program]) => {
+      fc.property(sized, async ([n, program]) => {
         restartIds();
         expect(await problems(n, program)).toEqual([]);
       }),
@@ -53,11 +54,10 @@ describe("the recovery model", () => {
 
 describe("planted faults in the recovery model", () => {
   async function caught(faults: ModelFaults): Promise<boolean> {
-    const result = await fc.check(
-      fc.asyncProperty(sized, async ([n, program]) => (await problems(n, program, faults)).length === 0),
+    return findsFailure(
+      fc.property(sized, async ([n, program]) => (await problems(n, program, faults)).length === 0),
       { numRuns: 3000 },
     );
-    return result.failed;
   }
 
   it.each([

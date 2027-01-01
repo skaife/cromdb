@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../src/database.js";
 import type { Document } from "../src/document.js";
@@ -251,9 +251,9 @@ describe("where", () => {
     await expect(db.find({ where: { x: new Date(Number.NaN) } })).rejects.toThrow(RangeError);
   });
 
-  it("is a type-exact equality on top-level primitives (property)", () => {
+  it("is a type-exact equality on top-level primitives (property)", async () => {
     const primitive = fc.oneof(fc.string(), fc.double({ noNaN: true, noDefaultInfinity: true }), fc.boolean(), fc.constant(null));
-    fc.assert(
+    await fc.assert(
       fc.property(primitive, primitive, fc.boolean(), (stored, wanted, datetime) => {
         const envelope = {
           content: { field: stored },

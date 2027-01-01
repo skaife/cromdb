@@ -3,7 +3,7 @@
 // same results required; and the model's properties, run on the engine
 // directly, partial pulls included.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { engineOrder, EngineSystem } from "./model/engine-system.js";
 import { ModelSystem } from "./model/model-system.js";
@@ -113,7 +113,7 @@ function connected(replicas: number): fc.Arbitrary<Command[]> {
 describe("the engine against the model", () => {
   it("gives the same outcome and the same documents on every replica after every step", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), wholePulls(n))), async ([n, program]) => {
+      fc.property(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), wholePulls(n))), async ([n, program]) => {
         const engine = await EngineSystem.create(n, START, DAYS);
         try {
           const model = new ModelSystem(n, START, DAYS, {}, engine.instanceIds, engineOrder(engine.databaseId));
@@ -134,7 +134,7 @@ describe("the engine against the model", () => {
 describe("the properties, on the engine", () => {
   it("never shows a finally deleted document live again on a replica that held its tombstone", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), general(n))), async ([n, program]) => {
+      fc.property(fc.integer({ min: 3, max: 4 }).chain((n) => fc.tuple(fc.constant(n), general(n))), async ([n, program]) => {
         const engine = await EngineSystem.create(n, START, DAYS);
         try {
           const { trace, now } = await runProgram(engine, program, START);
@@ -151,7 +151,7 @@ describe("the properties, on the engine", () => {
 
   it("never refuses a replica that keeps covering the others within the purge time", async () => {
     await fc.assert(
-      fc.asyncProperty(connected(4), async (program) => {
+      fc.property(connected(4), async (program) => {
         const engine = await EngineSystem.create(4, START, DAYS);
         try {
           const { trace, now } = await runProgram(engine, program, START);

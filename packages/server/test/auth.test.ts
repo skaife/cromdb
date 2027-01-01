@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLevel4Driver } from "@cromdb/driver-level-4";
 import type { Driver } from "@cromdb/driver";
@@ -38,8 +38,8 @@ describe("returnTo", () => {
     }
   });
 
-  it("never gives a path that leaves the server, whatever it is given", () => {
-    fc.assert(
+  it("never gives a path that leaves the server, whatever it is given", async () => {
+    await fc.assert(
       fc.property(fc.oneof(fc.string(), fc.string().map((s) => `/${s}`), fc.webUrl(), fc.string().map((s) => `//${s}`)), (value) => {
         const result = safeReturnTo(value);
         expect(result === "/" || result === value).toBe(true);
@@ -87,8 +87,8 @@ describe("returnTo to an app on an allowed origin", () => {
     expect(safeReturnTo("https://app.example.org/", []), "nothing listed").toBe("/");
   });
 
-  it("never gives a URL off the listed origins, whatever it is given", () => {
-    fc.assert(
+  it("never gives a URL off the listed origins, whatever it is given", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(fc.string(), fc.webUrl(), fc.string().map((s) => `https://app.example.org${s}`), fc.string().map((s) => `https://app.example.org/${s}`), fc.string().map((s) => `/${s}`)),
         (value) => {

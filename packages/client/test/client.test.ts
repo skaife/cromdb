@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClient, CromDBError, CROSS_SITE, type CromDBClient } from "../src/index.js";
 
@@ -365,7 +365,7 @@ describe("temporary 503s", () => {
   it("never wait longer in all than retryFor, whatever the server says", async () => {
     vi.useFakeTimers();
     await fc.assert(
-      fc.asyncProperty(fc.array(fc.integer({ min: 0, max: 30 }), { minLength: 1, maxLength: 12 }), fc.integer({ min: 0, max: 40_000 }), async (waits, retryFor) => {
+      fc.property(fc.array(fc.integer({ min: 0, max: 30 }), { minLength: 1, maxLength: 12 }), fc.integer({ min: 0, max: 40_000 }), async (waits, retryFor) => {
         const { client, sent } = clientWith(
           (_request, index) => (index < waits.length ? serverError(503, "SYNC_PENDING", { "retry-after": String(waits[index]) }) : { json: DOCUMENT }),
           retryFor,

@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { api, ApiError, fillPath, onSessionEnded } from "../src/api/client.ts";
 import { fakeFetch, unauthenticated } from "./fake-server.ts";
@@ -12,8 +12,8 @@ describe("the API client", () => {
     expect(() => fillPath("/api/v0/people/{personId}", {})).toThrow("No value for {personId}");
   });
 
-  it("round-trips any path parameter through the URL", () => {
-    fc.assert(
+  it("round-trips any path parameter through the URL", async () => {
+    await fc.assert(
       fc.property(fc.string(), (value) => {
         const path = fillPath("/api/v0/people/{personId}", { personId: value });
         expect(path.slice("/api/v0/people/".length)).not.toContain("/");

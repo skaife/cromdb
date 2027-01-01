@@ -17,7 +17,7 @@
 //
 // Each rule in the engine is also left out, to show the properties notice.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import type { Bookmark } from "../src/bookmark.js";
 import type { Database } from "../src/database.js";
@@ -29,6 +29,7 @@ import { canonicalString } from "../src/vector-clock.js";
 import { TestAdapter } from "./helpers.js";
 import { restartIds } from "./model/ids.js";
 import { recoveryRuns } from "./model/programs.js";
+import { findsFailure } from "./model/search.js";
 
 vi.mock("node:crypto", async (importOriginal) => {
   const crypto = await importOriginal<typeof import("node:crypto")>();
@@ -488,7 +489,7 @@ describe("replicas that went back and join again, with random programs", () => {
   it("every edit made after going back is kept or shown, replicas hold the same or show the difference, and no healthy one goes stale", async () => {
     const totals = { joined: 0, tooOld: 0, forkedJoin: 0, unnoticed: 0, introduced: 0, clashes: 0, c: 0, f: 0 };
     await fc.assert(
-      fc.asyncProperty(arbitrary, async (program) => {
+      fc.property(arbitrary, async (program) => {
         expect(await problems(program, {}, totals)).toEqual([]);
       }),
       recoveryRuns(Number(process.env["CROMDB_JOIN_RUNS"] ?? 250), 20261230),
@@ -529,10 +530,10 @@ describe("replicas that went back and join again, with random programs", () => {
     ["one clock taken for one version", { clockAlone: true }, "d:"],
     ["an old file that goes on under its old identity", { oldIdentity: true }, "c:"],
   ] as const)("notices %s (planted)", async (_name, faults, expected) => {
-    const result = await fc.check(
-      fc.asyncProperty(arbitrary, async (program) => !(await problems(program, faults).catch(() => [] as string[])).some((problem) => problem.startsWith(expected))),
+    const found = await findsFailure(
+      fc.property(arbitrary, async (program) => !(await problems(program, faults).catch(() => [] as string[])).some((problem) => problem.startsWith(expected))),
       { ...recoveryRuns(1000, 7), endOnFailure: true },
     );
-    expect(result.failed).toBe(true);
+    expect(found).toBe(true);
   }, 900_000);
 });

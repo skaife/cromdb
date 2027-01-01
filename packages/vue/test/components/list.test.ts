@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { h, ref } from "vue";
 import type { StoredDocument } from "@cromdb/client";
@@ -40,8 +40,8 @@ const ids = (documents: readonly { id: string }[]) => documents.map((document) =
 describe("sorting and grouping (pure)", () => {
   const value = fc.oneof(fc.integer({ min: -50, max: 50 }), fc.string({ maxLength: 4 }), fc.boolean(), fc.constant(null), fc.constant(undefined), fc.date({ noInvalidDate: true }));
 
-  it("sorts by a field: a total order, missing and null last either way, equal ones in the order they came, the input unchanged", () => {
-    fc.assert(
+  it("sorts by a field: a total order, missing and null last either way, equal ones in the order they came, the input unchanged", async () => {
+    await fc.assert(
       fc.property(fc.array(value, { maxLength: 12 }), fc.boolean(), (values, descending) => {
         const documents = values.map((v, n) => doc(`d${n}`, v === undefined ? {} : { v }));
         const before = ids(documents);
@@ -76,8 +76,8 @@ describe("sorting and grouping (pure)", () => {
     expect(ids(sortDocuments(documents, byN, true, "en-US"))).toEqual(["c", "a", "b"]);
   });
 
-  it("groups: the groups named first, in their order, even empty; then other keys as met; documents in order; counts right", () => {
-    fc.assert(
+  it("groups: the groups named first, in their order, even empty; then other keys as met; documents in order; counts right", async () => {
+    await fc.assert(
       fc.property(fc.array(fc.constantFrom("get", "got", "later", "__proto__"), { maxLength: 15 }), (keys) => {
         const documents = keys.map((key, n) => doc(`d${n}`, { key }));
         const groups = groupDocuments(documents, (d) => String(d.content["key"]), [

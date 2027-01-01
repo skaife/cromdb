@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { arrange, conflictRowId, latestCount, writerClock, writerKeyIndex, type Arrangement } from "../src/conflict.js";
 import { DEFAULT_POLICY, compareRank, policyNamed } from "../src/conflict-policy.js";
@@ -82,16 +82,16 @@ function shuffle<T>(items: readonly T[], keys: readonly number[]): T[] {
 }
 
 describe("arrange", () => {
-  it("is order-independent", () => {
-    fc.assert(
+  it("is order-independent", async () => {
+    await fc.assert(
       fc.property(versionsArbitrary, fc.array(fc.integer(), { minLength: 8, maxLength: 8 }), (versions, keys) => {
         expect(clocks(arrange(shuffle(versions, keys), policy, rules))).toEqual(clocks(arrange(versions, policy, rules)));
       }),
     );
   });
 
-  it("gives the same result one version at a time, in any order, as all at once", () => {
-    fc.assert(
+  it("gives the same result one version at a time, in any order, as all at once", async () => {
+    await fc.assert(
       fc.property(versionsArbitrary, fc.array(fc.integer(), { minLength: 8, maxLength: 8 }), (versions, keys) => {
         const [first, ...rest] = shuffle(versions, keys) as [DocumentEnvelope, ...DocumentEnvelope[]];
         let state = arrange([first], policy, rules);
@@ -103,8 +103,8 @@ describe("arrange", () => {
     );
   });
 
-  it("keeps exactly the versions no authorized version is after", () => {
-    fc.assert(
+  it("keeps exactly the versions no authorized version is after", async () => {
+    await fc.assert(
       fc.property(versionsArbitrary, (versions) => {
         const result = arrange(versions, policy, rules);
         const kept = [result.primary, ...result.others];
@@ -137,8 +137,8 @@ describe("arrange", () => {
     expect(arrange([forged, ancestor, next], policy, rules)).toEqual({ primary: next, others: [] });
   });
 
-  it("ranks the others highest first, below the primary", () => {
-    fc.assert(
+  it("ranks the others highest first, below the primary", async () => {
+    await fc.assert(
       fc.property(versionsArbitrary, (versions) => {
         const kept = (({ primary, others }) => [primary, ...others])(arrange(versions, policy, rules));
         for (let index = 1; index < kept.length; index++) {
@@ -221,8 +221,8 @@ describe("default@1 ranking", () => {
     expect(rank(y, x)).toBe(1);
   });
 
-  it("is a strict total order over different clocks", () => {
-    fc.assert(
+  it("is a strict total order over different clocks", async () => {
+    await fc.assert(
       fc.property(versionArbitrary, versionArbitrary, versionArbitrary, (x, y, z) => {
         const xy = rank(x, y);
         expect(xy + rank(y, x)).toBe(0);
@@ -238,8 +238,8 @@ describe("default@1 ranking", () => {
 });
 
 describe("conflictRowId", () => {
-  it("is a UUID derived from the document and the clock alone", () => {
-    fc.assert(
+  it("is a UUID derived from the document and the clock alone", async () => {
+    await fc.assert(
       fc.property(clockArbitrary, (clock) => {
         const id = conflictRowId(DOC, clock);
         expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -250,8 +250,8 @@ describe("conflictRowId", () => {
     );
   });
 
-  it("differs for different clocks", () => {
-    fc.assert(
+  it("differs for different clocks", async () => {
+    await fc.assert(
       fc.property(clockArbitrary, clockArbitrary, (x, y) => {
         fc.pre(canonicalString(x) !== canonicalString(y));
         expect(conflictRowId(DOC, x)).not.toBe(conflictRowId(DOC, y));
@@ -304,10 +304,10 @@ describe("writer keys", () => {
     expect(result).toEqual({ [B]: 1, [`${A}/2`]: 1 });
   });
 
-  it("always gives a clock after base, and never after a stored version base doesn't include", () => {
+  it("always gives a clock after base, and never after a stored version base doesn't include", async () => {
     const key = fc.constantFrom(A, `${A}/1`, `${A}/2`, B, `${B}/1`);
     const clock = fc.dictionary(key, fc.integer({ min: 1, max: 4 }), { minKeys: 1 });
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(clock, { minLength: 1, maxLength: 5 }), fc.nat(), (stored, pick) => {
         const base = stored[pick % stored.length] as VectorClock;
         const vectorClock = writerClock(A, base, stored);

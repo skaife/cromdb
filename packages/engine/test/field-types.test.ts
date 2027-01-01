@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { decodeContent, encodeContent } from "../src/field-types.js";
 
 const keyPool = fc.oneof(
@@ -40,8 +40,8 @@ function deepFreeze<T>(value: T): T {
 }
 
 describe("encodeContent and decodeContent", () => {
-  it("round-trips generated content", () => {
-    fc.assert(
+  it("round-trips generated content", async () => {
+    await fc.assert(
       fc.property(content, (input) => {
         const encoded = encodeContent(input);
         expect(decodeContent(encoded.content, encoded.fieldTypes)).toEqual(input);
@@ -49,8 +49,8 @@ describe("encodeContent and decodeContent", () => {
     );
   });
 
-  it("produces output that survives JSON", () => {
-    fc.assert(
+  it("produces output that survives JSON", async () => {
+    await fc.assert(
       fc.property(content, (input) => {
         const encoded = encodeContent(input);
         expect(JSON.parse(JSON.stringify(encoded))).toEqual(encoded);
@@ -58,8 +58,8 @@ describe("encodeContent and decodeContent", () => {
     );
   });
 
-  it("does not mutate its input", () => {
-    fc.assert(
+  it("does not mutate its input", async () => {
+    await fc.assert(
       fc.property(content, (input) => {
         const encoded = deepFreeze(encodeContent(deepFreeze(input)));
         decodeContent(encoded.content, encoded.fieldTypes);

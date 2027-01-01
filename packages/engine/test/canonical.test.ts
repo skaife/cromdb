@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { canonicalize } from "../src/canonical.js";
@@ -148,16 +148,16 @@ describe("canonicalize: what isn't JSON", () => {
 describe("canonicalize: properties", () => {
   const json = fc.jsonValue({ stringUnit: "grapheme" });
 
-  it("doesn't depend on key order", () => {
-    fc.assert(
+  it("doesn't depend on key order", async () => {
+    await fc.assert(
       fc.property(json, (value) => {
         expect(canonicalize(reversedKeys(value))).toBe(canonicalize(value));
       }),
     );
   });
 
-  it("is stable: the canonical text, parsed again, gives the same text", () => {
-    fc.assert(
+  it("is stable: the canonical text, parsed again, gives the same text", async () => {
+    await fc.assert(
       fc.property(json, (value) => {
         const text = canonicalize(value);
         expect(canonicalize(JSON.parse(text))).toBe(text);
@@ -165,8 +165,8 @@ describe("canonicalize: properties", () => {
     );
   });
 
-  it("is JSON that parses back to the value, with keys sorted", () => {
-    fc.assert(
+  it("is JSON that parses back to the value, with keys sorted", async () => {
+    await fc.assert(
       fc.property(json, (value) => {
         const text = canonicalize(value);
         // -0 is written as 0, as JSON.stringify writes it.
@@ -176,8 +176,8 @@ describe("canonicalize: properties", () => {
     );
   });
 
-  it("throws exactly for strings that aren't well formed", () => {
-    fc.assert(
+  it("throws exactly for strings that aren't well formed", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "binary" }), (value) => {
         if (isWellFormed(value)) {
           expect(canonicalize(value)).toBe(JSON.stringify(value));

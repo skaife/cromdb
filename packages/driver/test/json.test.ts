@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { checkPlainJson, copyJson, isPlainJson, type DriverError } from "../src/index.js";
 
@@ -13,8 +13,8 @@ function pathOf(value: unknown): unknown {
 }
 
 describe("checkPlainJson", () => {
-  it("accepts any JSON value, and copies it exactly", () => {
-    fc.assert(
+  it("accepts any JSON value, and copies it exactly", async () => {
+    await fc.assert(
       fc.property(fc.jsonValue(), (value) => {
         expect(isPlainJson(value)).toBe(true);
         const parsed = JSON.parse(JSON.stringify(value)) as unknown;

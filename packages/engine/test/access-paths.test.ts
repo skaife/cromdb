@@ -7,7 +7,7 @@
 // not when its object was loaded. Property tests then compare random ACLs and
 // document lists with a small reference model.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import { Acl } from "../src/acl-document.js";
 import { Conflict } from "../src/conflict-object.js";
@@ -500,7 +500,7 @@ const caseArbitrary = (principal: fc.Arbitrary<string>, lists: fc.Arbitrary<List
 describe("against the reference model (properties)", () => {
   it("every call gives what the model says", async () => {
     await fc.assert(
-      fc.asyncProperty(caseArbitrary(fc.constantFrom(...POOL, "anonymous")), async (c) => {
+      fc.property(caseArbitrary(fc.constantFrom(...POOL, "anonymous")), async (c) => {
         const outcome = await run(c);
         fc.pre(outcome !== undefined);
         const grant = modelGrant(c.principal, c.lists);
@@ -515,7 +515,7 @@ describe("against the reference model (properties)", () => {
       caseArbitrary(fc.constant(principal), listsArbitrary.map((lists) => ({ ...lists, noAccess: [...new Set([...lists.noAccess, principal])] }))),
     );
     await fc.assert(
-      fc.asyncProperty(locked, async (c) => {
+      fc.property(locked, async (c) => {
         const outcome = await run(c);
         fc.pre(outcome !== undefined);
         const nothing: Record<Op, string> = {
@@ -538,7 +538,7 @@ describe("against the reference model (properties)", () => {
 
   it("nothing grants more than the database's lists", async () => {
     await fc.assert(
-      fc.asyncProperty(caseArbitrary(fc.constantFrom(...POOL, "anonymous")), async (c) => {
+      fc.property(caseArbitrary(fc.constantFrom(...POOL, "anonymous")), async (c) => {
         const outcome = await run(c);
         fc.pre(outcome !== undefined);
         const listed = (list: readonly string[]): boolean => !c.lists.noAccess.includes(c.principal) && admits(c.principal, list);

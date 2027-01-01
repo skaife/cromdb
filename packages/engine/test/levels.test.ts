@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../src/database.js";
 import { SUPPORTED_LEVELS, VERSION } from "../src/engine.js";
@@ -336,11 +336,11 @@ describe("version strings", () => {
     }
   });
 
-  it("never give a version at one level equal to one at another (property)", () => {
+  it("never give a version at one level equal to one at another (property)", async () => {
     const key = fc.constantFrom(newId(), newId(), `${newId()}/2`);
     const clock = fc.dictionary(key, fc.nat({ max: 3 }));
     const levels = fc.uniqueArray(fc.constantFrom(1, 2, 3, 4), { minLength: 2, maxLength: 2 });
-    fc.assert(
+    await fc.assert(
       fc.property(clock, clock, levels, (x, y, [m, n]) => {
         expect(documentVersion(x, m as number)).not.toBe(documentVersion(y, n as number));
         expect(conflictVersion([{ id: "r", vectorClock: x }], m as number)).not.toBe(conflictVersion([{ id: "r", vectorClock: y }], n as number));
@@ -718,8 +718,8 @@ describe("parseHello", () => {
     expect(() => parseHello(inherited)).toThrow();
   });
 
-  it("throws only CromDBErrors for any JSON (property)", () => {
-    fc.assert(
+  it("throws only CromDBErrors for any JSON (property)", async () => {
+    await fc.assert(
       fc.property(fc.oneof(fc.jsonValue(), fc.record({ protocol: fc.constant(1), level: fc.jsonValue(), levels: fc.jsonValue() })), (value) => {
         try {
           parseHello(value);

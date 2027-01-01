@@ -3,7 +3,7 @@
 
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { isDue, isTimeZone, localDateHour, maintenanceDay, maintenanceTimeZone } from "../src/maintenance/schedule.js";
 
@@ -118,8 +118,8 @@ describe("isDue, for any zone, hour and pattern of checks", () => {
     ),
   });
 
-  it("never runs twice for one day, and runs once for every day the server checked", () => {
-    fc.assert(
+  it("never runs twice for one day, and runs once for every day the server checked", async () => {
+    await fc.assert(
       fc.property(scenario, ({ zone, hour, start, gaps }) => {
         const ticks: Date[] = [new Date(start)];
         for (const gap of gaps) ticks.push(new Date((ticks.at(-1) as Date).getTime() + gap));
@@ -134,8 +134,8 @@ describe("isDue, for any zone, hour and pattern of checks", () => {
     );
   });
 
-  it("with hourly checks and no downtime, runs within the two hours after the hour", () => {
-    fc.assert(
+  it("with hourly checks and no downtime, runs within the two hours after the hour", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...ZONES),
         fc.integer({ min: 0, max: 23 }),

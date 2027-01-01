@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { CromDBError } from "../src/errors.js";
 import { MAX_ID_LENGTH, idRules, nameRules, rulesFor } from "../src/principals.js";
@@ -34,8 +34,8 @@ function code(fn: () => unknown): string | undefined {
 }
 
 describe("IDs", () => {
-  it("accepts any string of allowed characters, 1 to 512 long and not reserved, and stores it unchanged (property)", () => {
-    fc.assert(
+  it("accepts any string of allowed characters, 1 to 512 long and not reserved, and stores it unchanged (property)", async () => {
+    await fc.assert(
       fc.property(validId, (id) => {
         expect(Session.withId(id).principal).toBe(id);
         expect(ids.principal(id)).toBe(id);
@@ -44,8 +44,8 @@ describe("IDs", () => {
     );
   });
 
-  it("refuses an ID with any one character outside U+0021 to U+007E (property)", () => {
-    fc.assert(
+  it("refuses an ID with any one character outside U+0021 to U+007E (property)", async () => {
+    await fc.assert(
       fc.property(validId, disallowedChar, fc.nat(), (id, bad, at) => {
         const index = at % (id.length + 1);
         const changed = (id.slice(0, index) + bad + id.slice(index)).slice(0, MAX_ID_LENGTH);
@@ -83,12 +83,12 @@ describe("IDs", () => {
     },
   );
 
-  it("reserves system and anonymous in any case (property)", () => {
+  it("reserves system and anonymous in any case (property)", async () => {
     const casings = (word: string): fc.Arbitrary<string> =>
       fc.array(fc.boolean(), { minLength: word.length, maxLength: word.length }).map((upper) =>
         [...word].map((char, index) => (upper[index] === true ? char.toUpperCase() : char)).join(""),
       );
-    fc.assert(
+    await fc.assert(
       fc.property(fc.oneof(casings("system"), casings("anonymous")), (id) => {
         expect(code(() => Session.withId(id))).toBe("INVALID_PRINCIPAL");
         // Exactly "anonymous" is the special entry that admits everyone,

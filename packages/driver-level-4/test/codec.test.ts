@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { DriverError, JsonObject } from "@cromdb/driver";
 import { decodeContent, encodeContent } from "../src/codec.js";
@@ -29,8 +29,8 @@ function failure(fn: () => unknown): DriverError {
 }
 
 describe("the content codec", () => {
-  it("round-trips content with Dates through JSON and fieldTypes", () => {
-    fc.assert(
+  it("round-trips content with Dates through JSON and fieldTypes", async () => {
+    await fc.assert(
       fc.property(tree, (value) => {
         const content = value as Record<string, unknown>;
         const encoded = encodeContent(content);

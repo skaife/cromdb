@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { ASK_AGAIN_SECONDS, ASK_AGAIN_TIMES, usePersonName } from "../src/index.js";
@@ -38,7 +38,7 @@ describe("usePersonName", () => {
 
   it("splits more than 100 IDs asked at once, and each is asked once", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.array(fc.integer({ min: 0, max: 400 }), { minLength: 1, maxLength: 260 }), async (numbers) => {
+      fc.property(fc.array(fc.integer({ min: 0, max: 400 }), { minLength: 1, maxLength: 260 }), async (numbers) => {
         const server = new FakeServer();
         const ids = numbers.map((n) => `p${n}`);
         for (const id of ids) server.people.set(id, `Name ${id}`);

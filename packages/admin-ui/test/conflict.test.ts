@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "../src/api/schema.ts";
 import { canonical, conflictFields, conflictRows, orderVersions, sameNames } from "../src/screens/documents/conflict.ts";
@@ -76,9 +76,9 @@ describe("a conflict as a table", () => {
     ]);
   });
 
-  it("marks a row as differing exactly when two kept versions hold different values", () => {
+  it("marks a row as differing exactly when two kept versions hold different values", async () => {
     const value = fc.oneof(fc.constant(undefined), fc.jsonValue());
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(value, { minLength: 2, maxLength: 4 }), (values) => {
         const normal = values.map((v) => (v === undefined ? undefined : (JSON.parse(JSON.stringify(v)) as unknown)));
         const versions = normal.map((v, i) => version(`v${i}`, v === undefined ? {} : { f: v }));

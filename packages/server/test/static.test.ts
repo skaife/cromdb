@@ -5,7 +5,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { adminUiDist, isPagePath, loadAdminUi, NOTHING_CSP, pageCsp } from "../src/http/static.js";
 import { fakeHarness, startTestServer, type LoginHarness, type TestServer } from "./harness.js";
@@ -146,8 +146,8 @@ describe("the pieces", () => {
     expect(pageCsp("https://login.example")).not.toContain("unsafe");
   });
 
-  it("send no path under /api/, /auth/ or /assets/ to the page", () => {
-    fc.assert(
+  it("send no path under /api/, /auth/ or /assets/ to the page", async () => {
+    await fc.assert(
       fc.property(fc.constantFrom("/api/", "/auth/", "/assets/"), fc.string(), (prefix, rest) => {
         expect(isPagePath(`${prefix}${rest}`)).toBe(false);
       }),

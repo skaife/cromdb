@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import type { FindFilter } from "@cromdb/client";
@@ -34,7 +34,7 @@ describe("useFind", () => {
 
   it("walks every document once, in order, whatever the page size, and back again", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 0, max: 30 }), fc.integer({ min: 1, max: 7 }), async (count, limit) => {
+      fc.property(fc.integer({ min: 0, max: 30 }), fc.integer({ min: 1, max: 7 }), async (count, limit) => {
         const server = new FakeServer();
         server.addDocuments("db1", count);
         const mounted = mount(() => useFind("db1", undefined, { limit }), { server });
@@ -173,7 +173,7 @@ describe("useFind", () => {
   describe("all", () => {
     it("reads every match through findAll, page after page, as one page with paging off", async () => {
       await fc.assert(
-        fc.asyncProperty(fc.integer({ min: 0, max: 30 }), fc.integer({ min: 1, max: 7 }), async (count, limit) => {
+        fc.property(fc.integer({ min: 0, max: 30 }), fc.integer({ min: 1, max: 7 }), async (count, limit) => {
           const server = new FakeServer();
           server.addDocuments("db1", count);
           const mounted = mount(() => useFind("db1", undefined, { all: true, limit }), { server });

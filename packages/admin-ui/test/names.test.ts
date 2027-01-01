@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { NameBook, shortId } from "../src/api/names.ts";
 
@@ -57,8 +57,8 @@ describe("names", () => {
     expect(book.label("toString", undefined).text).toBe("toString");
   });
 
-  it("never shows an empty label, and shortens only long IDs", () => {
-    fc.assert(
+  it("never shows an empty label, and shortens only long IDs", async () => {
+    await fc.assert(
       fc.property(fc.string({ minLength: 1 }), (id) => {
         const text = new NameBook(async () => new Map()).label(id, undefined).text;
         expect(text.length).toBeGreaterThan(0);

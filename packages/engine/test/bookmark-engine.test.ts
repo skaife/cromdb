@@ -4,7 +4,7 @@
 // worked out here on its own, from which replica was taken when. Each rule is
 // also taken out, to show the properties would notice.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { parseBookmark, type Bookmark } from "../src/bookmark.js";
 import { CromDBError } from "../src/errors.js";
@@ -13,6 +13,7 @@ import type { TestAdapter } from "./helpers.js";
 import { ADMIN, EngineSystem } from "./model/engine-system.js";
 import { restartIds } from "./model/ids.js";
 import { divergence, heal, recoveryProgramArbitrary, rescue, resurrections, runProgram, type Command, type Outcome } from "./model/programs.js";
+import { findsFailure } from "./model/search.js";
 
 // IDs that follow the seed, so a failure's seed and path replay it.
 vi.mock("node:crypto", async (importOriginal) => {
@@ -318,7 +319,7 @@ describe("bookmarks, with random programs", () => {
   it("a file that went back never goes on under its old identity, a good one is never refused, and replicas end the same", async () => {
     const totals = { accepted: 0, refused: 0, adopted: 0, restarts: 0 };
     await fc.assert(
-      fc.asyncProperty(arbitrary, async ([n, program, saveEvery, restartEvery]) => {
+      fc.property(arbitrary, async ([n, program, saveEvery, restartEvery]) => {
         expect(await problems(n, program, saveEvery, restartEvery, {}, totals)).toEqual([]);
       }),
       { numRuns: Number(process.env["CROMDB_BOOKMARK_RUNS"] ?? 150) },
@@ -336,13 +337,13 @@ describe("bookmarks, with random programs", () => {
     ["a purged entry taken for another one", { purgedIsMissing: true }, "a good file was refused"],
     ["the bookmark written before the change", { aheadOfStorage: true }, "a good file was refused"],
   ] as const)("notices %s (planted)", async (_name, faults, expected) => {
-    const result = await fc.check(
-      fc.asyncProperty(arbitrary, async ([n, program, saveEvery, restartEvery]) => {
+    const found = await findsFailure(
+      fc.property(arbitrary, async ([n, program, saveEvery, restartEvery]) => {
         const found = await problems(n, program, saveEvery, restartEvery, faults).catch(() => []);
         return !found.some((problem) => problem.includes(expected));
       }),
       { numRuns: 1000, endOnFailure: true },
     );
-    expect(result.failed).toBe(true);
+    expect(found).toBe(true);
   }, 900_000);
 });

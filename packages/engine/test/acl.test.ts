@@ -117,8 +117,8 @@ describe("canAccess", () => {
     expect(canAccess("anonymous", ["Anonymous"])).toBe(true);
   });
 
-  it('"anonymous" grants every named principal too, in any case', () => {
-    fc.assert(
+  it('"anonymous" grants every named principal too, in any case', async () => {
+    await fc.assert(
       fc.property(nameArbitrary, (name) => {
         expect(canAccess(name, ["anonymous"])).toBe(true);
         expect(canAccess(name, ["Anonymous"])).toBe(true);
@@ -138,8 +138,8 @@ describe("canAccess", () => {
     expect(canAccess("Sc\u043Ett", ["Scott"])).toBe(false); // Cyrillic o
   });
 
-  it("grants any named principal through *, and through its own name", () => {
-    fc.assert(
+  it("grants any named principal through *, and through its own name", async () => {
+    await fc.assert(
       fc.property(nameArbitrary, (name) => {
         expect(canAccess(name, ["*"])).toBe(true);
         expect(canAccess(name, ["alice9 x", name])).toBe(true);
@@ -148,8 +148,8 @@ describe("canAccess", () => {
     );
   });
 
-  it("refuses a named principal not in a list without * or anonymous", () => {
-    fc.assert(
+  it("refuses a named principal not in a list without * or anonymous", async () => {
+    await fc.assert(
       fc.property(nameArbitrary, fc.array(nameArbitrary), (name, others) => {
         const list = others.filter((other) => canonicalName(other) !== canonicalName(name));
         expect(canAccess(name, list)).toBe(false);

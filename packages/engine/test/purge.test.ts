@@ -2,7 +2,7 @@
 // behaviour at a time. The randomized checks against the reference model are
 // in purge-model.test.ts and purge-engine.test.ts.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../src/database.js";
 import type { DocumentEnvelope } from "../src/envelope.js";
@@ -408,9 +408,9 @@ describe("system document merges", () => {
   it.each([
     ["registrations", registration, mergeRegistrationContent],
     ["settings", settings, mergeSettingsContent],
-  ] as const)("merge %s commutatively, associatively and idempotently", (_name, arbitrary, content) => {
+  ] as const)("merge %s commutatively, associatively and idempotently", async (_name, arbitrary, content) => {
     const m = (x: DocumentEnvelope, y: DocumentEnvelope) => mergeSystemVersions(x, y, content);
-    fc.assert(
+    await fc.assert(
       fc.property(arbitrary, arbitrary, arbitrary, (x, y, z) => {
         expect(m(x, y)).toEqual(m(y, x));
         expect(m(m(x, y), z)).toEqual(m(x, m(y, z)));

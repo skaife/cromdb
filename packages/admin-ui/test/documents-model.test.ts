@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../src/api/schema.ts";
 import { cellOf, loadColumns, saveColumns, titleOf } from "../src/screens/documents/columns.ts";
@@ -37,8 +37,8 @@ describe("the filter", () => {
     parentId: fc.option(fc.string({ minLength: 1 }), { nil: undefined }),
   });
 
-  it("survives the address: what goes in comes back", () => {
-    fc.assert(
+  it("survives the address: what goes in comes back", async () => {
+    await fc.assert(
       fc.property(filters, (filter) => {
         const search = new URLSearchParams(filterToSearch(filter).toString());
         expect(filterFromSearch(search)).toEqual(filter);
@@ -155,10 +155,10 @@ describe("a document's title", () => {
 describe("the side panel's width", () => {
   afterEach(() => window.localStorage.clear());
 
-  it("stays between 320 pixels and 70% of the window", () => {
+  it("stays between 320 pixels and 70% of the window", async () => {
     expect(panelMax(1280)).toBe(896);
     expect(panelMax(300)).toBe(PANEL_MIN);
-    fc.assert(
+    await fc.assert(
       fc.property(fc.integer({ min: -2000, max: 5000 }), fc.integer({ min: 200, max: 4000 }), (wanted, window) => {
         const width = clampWidth(wanted, window);
         expect(width).toBeGreaterThanOrEqual(PANEL_MIN);

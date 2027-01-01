@@ -5,7 +5,7 @@
 
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { changesUrl, githubSource, newestAbove, parseVersion, tagsOfRefs, UPDATE_CHECK_EVERY_MS, UPDATE_FIRST_CHECK_MS, UpdateCheck, type UpdateSource } from "../src/update-check.js";
 
@@ -23,9 +23,9 @@ describe("versions", () => {
     expect(newestAbove([], "0.4.0")).toBeUndefined();
   });
 
-  it("pick the highest tag above the running one, whatever the order", () => {
+  it("pick the highest tag above the running one, whatever the order", async () => {
     const version = fc.tuple(fc.nat(30), fc.nat(30), fc.nat(30));
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(version, { maxLength: 12 }), version, (tags, running) => {
         const text = (v: readonly number[]) => v.join(".");
         const order = (a: readonly number[], b: readonly number[]) => (a[0] ?? 0) - (b[0] ?? 0) || (a[1] ?? 0) - (b[1] ?? 0) || (a[2] ?? 0) - (b[2] ?? 0);

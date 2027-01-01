@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   blankRow,
@@ -45,8 +45,8 @@ const dated = fc
 const row = (type: FieldType, text: string, extra: Partial<FieldRow> = {}): FieldRow => ({ key: "k", name: "f", added: false, type, text, nestedDates: [], ...extra });
 
 describe("content as rows", () => {
-  it("comes back the same, with the same fieldTypes, for any content", () => {
-    fc.assert(
+  it("comes back the same, with the same fieldTypes, for any content", async () => {
+    await fc.assert(
       fc.property(dated, ({ content: value, fieldTypes }) => {
         const rows = contentToRows(value, fieldTypes);
         const built = rowsToContent(rows);
@@ -59,9 +59,9 @@ describe("content as rows", () => {
     );
   });
 
-  it("comes back the same after every row is retyped as it was shown", () => {
+  it("comes back the same after every row is retyped as it was shown", async () => {
     // As if each value were typed in again: dates go through the local-time text.
-    fc.assert(
+    await fc.assert(
       fc.property(content, (value) => {
         const rows = contentToRows(value, {}).map(({ loaded: _loaded, ...rest }) => rest);
         const built = rowsToContent(rows);
@@ -177,10 +177,10 @@ describe("changing a row's type", () => {
     expect(built.ok && built.content).toEqual({ f: 100000 });
   });
 
-  it("never changes a value that isn't text: back to the old type gives the same value", () => {
+  it("never changes a value that isn't text: back to the old type gives the same value", async () => {
     // Text is normalized on the way (" 12 " becomes 12), so it is tested above.
     const types: FieldType[] = ["text", "number", "boolean", "date", "json"];
-    fc.assert(
+    await fc.assert(
       fc.property(json.filter((value) => typeof value !== "string"), fc.constantFrom(...types), (value, to) => {
         const [start] = contentToRows({ f: value }, {});
         if (start === undefined) return;
@@ -197,8 +197,8 @@ describe("changing a row's type", () => {
 });
 
 describe("dates", () => {
-  it("are shown in local time and read back, from local text or an ISO string with a zone", () => {
-    fc.assert(
+  it("are shown in local time and read back, from local text or an ISO string with a zone", async () => {
+    await fc.assert(
       fc.property(ISO, (iso) => {
         const shown = formatDate(iso);
         const read = parseDate(shown);

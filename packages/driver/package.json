@@ -30,7 +30,7 @@
     "ajv": "^8.21.0"
   },
   "peerDependencies": {
-    "fast-check": "^4.10.2"
+    "fast-check": "^5.0.1"
   },
   "peerDependenciesMeta": {
     "fast-check": {
@@ -39,7 +39,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "fast-check": "^4.10.2",
+    "fast-check": "^5.0.1",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }

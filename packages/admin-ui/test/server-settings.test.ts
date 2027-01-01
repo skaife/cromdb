@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { anythingWaiting, fieldOfPath, formOf, formProblems, httpsOf, originProblemText, originRowOfPath, savedOrigins, settingsOf, waitingForRestart, type ServerSettings } from "../src/screens/server/server-settings.ts";
 import { keptNote, skippedDatabaseWarning, skippedWarning } from "../src/screens/server/BackupsPage.tsx";
@@ -43,8 +43,8 @@ const settings = fc.record({
 });
 
 describe("the server settings form", () => {
-  it("gives back the settings it was made from, untouched", () => {
-    fc.assert(
+  it("gives back the settings it was made from, untouched", async () => {
+    await fc.assert(
       fc.property(settings, (saved) => {
         expect(settingsOf(formOf(saved), saved)).toEqual(saved);
       }),

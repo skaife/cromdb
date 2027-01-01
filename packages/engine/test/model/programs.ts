@@ -3,7 +3,7 @@
 // purge-engine.test.ts and recovery-engine.test.ts), and the properties
 // themselves.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { DocumentEnvelope } from "../../src/envelope.js";
 import { canonicalString, compare, type VectorClock } from "../../src/vector-clock.js";
 import { HOUR, says } from "./sync-model.js";

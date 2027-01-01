@@ -23,8 +23,8 @@ describe("derivedId", () => {
     expect(derivedId(DNS_NAMESPACE.toUpperCase(), "www.example.com")).toBe("2ed6657d-e927-568b-95e1-2665a8aea6a2");
   });
 
-  it("is a deterministic version 5 UUID", () => {
-    fc.assert(
+  it("is a deterministic version 5 UUID", async () => {
+    await fc.assert(
       fc.property(fc.uuid(), fc.string({ unit: "binary" }), (namespace, name) => {
         const id = derivedId(namespace, name);
         expect(id).toMatch(UUID_V5);
@@ -33,8 +33,8 @@ describe("derivedId", () => {
     );
   });
 
-  it("gives different names different IDs", () => {
-    fc.assert(
+  it("gives different names different IDs", async () => {
+    await fc.assert(
       fc.property(fc.uuid(), fc.string(), fc.string(), (namespace, a, b) => {
         fc.pre(a !== b);
         expect(derivedId(namespace, a)).not.toBe(derivedId(namespace, b));

@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -377,8 +377,8 @@ describe("selectChanges", () => {
     expect(selectChanges([], 2, 3)).toEqual({ docIds: [], toSeq: 2, hasMore: false });
   });
 
-  it("pages through every document, each once per page, in first-seen order", () => {
-    fc.assert(
+  it("pages through every document, each once per page, in first-seen order", async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.constantFrom("a", "b", "c", "d", "e", "__proto__", "constructor"), { maxLength: 40 }),
         fc.integer({ min: 1, max: 6 }),
@@ -1146,10 +1146,10 @@ describe("refusals", () => {
 });
 
 describe("validateEnvelope", () => {
-  it("accepts any engine-shaped envelope after a JSON round trip, as a copy", () => {
+  it("accepts any engine-shaped envelope after a JSON round trip, as a copy", async () => {
     const databaseId = newId();
     const instanceId = newId();
-    fc.assert(
+    await fc.assert(
       fc.property(fc.dictionary(fc.string(), fc.jsonValue()), fc.boolean(), (content, deleted) => {
         const envelope: DocumentEnvelope = {
           id: newId(),

@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { editable, effective, gridLists, gridRows, LISTS, newRow, rowNote, rowWarns, sameLists, saveProblem, setBox, type Lists } from "../src/screens/access/grid.ts";
 
@@ -16,20 +16,20 @@ describe("the access grid", () => {
     expect(rows[0]?.in).toEqual({ admins: true, creators: false, writers: false, readers: false, noAccess: false });
   });
 
-  it("gives back the lists it was made from, each in any order", () => {
+  it("gives back the lists it was made from, each in any order", async () => {
     const name = fc.constantFrom(ME, SERVER, "*", "p-bob", "p-carol", "p-dana");
     const list = fc.uniqueArray(name);
-    fc.assert(
+    await fc.assert(
       fc.property(fc.record({ admins: list, creators: list, writers: list, readers: list, noAccess: list }), (given) => {
         expect(sameLists(gridLists(gridRows(given, ME)), given)).toBe(true);
       }),
     );
   });
 
-  it("keeps each list in its own order when saved unchanged", () => {
+  it("keeps each list in its own order when saved unchanged", async () => {
     const name = fc.constantFrom(ME, SERVER, "*", "p-bob", "p-carol", "p-dana");
     const list = fc.uniqueArray(name);
-    fc.assert(
+    await fc.assert(
       fc.property(fc.record({ admins: list, creators: list, writers: list, readers: list, noAccess: list }), (given) => {
         expect(gridLists(gridRows(given, ME), given)).toEqual(given);
       }),

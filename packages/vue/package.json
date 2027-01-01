@@ -65,7 +65,7 @@
     "@playwright/test": "1.66.1",
     "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "^6.1.2",
-    "fast-check": "^4.10.2",
+    "fast-check": "^5.0.1",
     "jsdom": "^31.3.0",
     "typescript": "^7.1.2",
     "typescript6": "npm:typescript@~6.0.3",

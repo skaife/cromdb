@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCromDBClient, useDocument, useNewDocument, useSession } from "../src/index.js";
 import { DRAFT_MAX_CHARS, decodeDraft, encodeDraft } from "../src/drafts.js";
@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 describe("drafts: encoding", () => {
-  it("brings back any content as it was, Dates included", () => {
+  it("brings back any content as it was, Dates included", async () => {
     const key = fc.constantFrom("a", "b", "__proto__", "x/y", "t~", "0");
     const value = fc.letrec<{ value: unknown }>((tie) => ({
       value: fc.oneof(
@@ -67,7 +67,7 @@ describe("drafts: encoding", () => {
         fc.dictionary(key, tie("value"), { maxKeys: 3 }),
       ),
     })).value;
-    fc.assert(
+    await fc.assert(
       fc.property(value, (original) => {
         expect(decodeDraft(encodeDraft(original))).toEqual(original);
       }),

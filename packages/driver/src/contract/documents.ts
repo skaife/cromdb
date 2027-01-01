@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { JsonObject } from "../json.js";
 import type { DocumentData, FieldTypes } from "../operations.js";
 import { assert, assertEqual, type ContractContext } from "./context.js";
@@ -115,7 +115,7 @@ export const DOCUMENT_CHECKS: readonly ContractCheck[] = [
     async run(ctx) {
       const { alice } = await open(ctx);
       await fc.assert(
-        fc.asyncProperty(datedContent, async ({ content, fieldTypes }) => {
+        fc.property(datedContent, async ({ content, fieldTypes }) => {
           const { document } = await ctx.call("documents.create", { ...alice, content, fieldTypes });
           assertEqual(stored(document), { content, fieldTypes }, "created");
           const { document: read } = await ctx.call("documents.get", { ...alice, id: document.id });
@@ -302,7 +302,7 @@ export const DOCUMENT_CHECKS: readonly ContractCheck[] = [
       }
       assertEqual((await page({ where: { tag: "fixed" } }, 3)).sort(), [...created].sort(), "pages of 3 over 7 documents");
       await fc.assert(
-        fc.asyncProperty(fc.integer({ min: 0, max: 12 }), fc.integer({ min: 0, max: 6 }), fc.integer({ min: 1, max: 5 }), async (matching, others, limit) => {
+        fc.property(fc.integer({ min: 0, max: 12 }), fc.integer({ min: 0, max: 6 }), fc.integer({ min: 1, max: 5 }), async (matching, others, limit) => {
           tag++;
           const mine: string[] = [];
           for (let i = 0; i < matching + others; i++) {

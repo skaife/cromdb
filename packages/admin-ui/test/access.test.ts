@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { accessBadges } from "../src/screens/databases/access.ts";
 
@@ -13,8 +13,8 @@ describe("access badges", () => {
     expect(accessBadges(access({}))).toEqual({ badges: [], note: "no access to documents" });
   });
 
-  it("shows a badge for each right and nothing else, for any access", () => {
-    fc.assert(
+  it("shows a badge for each right and nothing else, for any access", async () => {
+    await fc.assert(
       fc.property(fc.record({ read: fc.boolean(), write: fc.boolean(), create: fc.boolean(), admin: fc.boolean() }), (flags) => {
         const { badges, note } = accessBadges(access(flags));
         expect([...badges].sort()).toEqual((Object.keys(flags) as (keyof typeof flags)[]).filter((name) => flags[name]).sort());
