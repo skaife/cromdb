@@ -183,10 +183,11 @@ shopping list walkthrough.
 
 ## How it works
 
-All three containers share Keycloak's network, so `localhost` and
-`127.0.0.1` mean the same place inside them as in your browser: the
-login provider has one address everyone uses, with no host names to set
-up. The ports are published on this machine's own address only, so
+The two servers share Keycloak's network, so `localhost` and `127.0.0.1`
+mean the same place inside them as in your browser: the login provider
+has one address everyone uses, with no host names to set up. The two
+containers of the shopping list app are on a network of their own: they
+only serve the app's files, and the browser does the calling. The ports are published on this machine's own address only, so
 nothing here can be reached from the network.
 
 ## A real setup

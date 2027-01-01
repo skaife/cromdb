@@ -128,7 +128,8 @@ and log in with the bootstrap admin. If the browser can't open that
 address, see "When the browser can't open host.docker.internal" above.
 Then:
 
-1. **A realm.** Top left, the realm list, Create realm. Name it `cromdb`.
+1. **A realm.** Manage realms, at the top of the menu on the left, then
+   Create realm. Name it `cromdb`.
    The issuer URL is then `http://host.docker.internal:8180/realms/cromdb`.
 2. **A client.** In the cromdb realm: Clients, Create client.
    - Client type OpenID Connect, Client ID `cromdb`. Next.

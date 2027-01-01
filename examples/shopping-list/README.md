@@ -7,8 +7,7 @@ made the way an app outside this repository is made, with its own
 [components guide](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/components.md)
 walks through it.
 
-> The app uses `@cromdb/vue` 0.4.0 and `@cromdb/client` 0.2.0. The steps
-> below run it on the packages built from this repository.
+> The app uses `@cromdb/vue` 0.4.0 and `@cromdb/client` 0.2.0, from npm.
 
 ## What it does
 
@@ -47,26 +46,29 @@ Give the family access to it in the admin UI: readers, writers and
 creators for those who shop, readers only for those who should only look.
 The app runs on another address of the same site as the server, so a
 server admin lists its origin, `http://localhost:5173`, on the admin UI's
-Settings page under Apps on other addresses (see
+Settings page under Apps on other addresses. For Sign out to come back to
+the app, register `http://localhost:8080/auth/logged-out` at the login
+service too, as a post-logout redirect URI (see
 [Running an app on another address](https://github.com/skaife/cromdb/blob/main/packages/client/README.md#running-an-app-on-another-address)).
 
-From a clone of this repository, with the server on `http://localhost:8080`:
+With the server on `http://localhost:8080`:
 
 ```sh
+git clone https://github.com/skaife/cromdb.git
+cd cromdb/examples/shopping-list
 npm ci
-npm run build
-cd examples/shopping-list
-npm ci
-npm run use-packed
 VITE_CROMDB_SERVER=http://localhost:8080 npm run dev
 ```
 
-Then open http://localhost:5173.
+In PowerShell, the last line is two:
 
-`npm run use-packed` replaces `@cromdb/client` and `@cromdb/vue` from npm
-with tarballs packed from the repository's build, the files a release
-would publish. It changes neither `package.json` nor the lockfile.
-Without it, the app gets the versions its lockfile names from npm.
+```powershell
+$env:VITE_CROMDB_SERVER = "http://localhost:8080"
+npm run dev
+```
+
+Then open http://localhost:5173. Nothing else in the repository needs to be
+built: the app's packages come from npm.
 
 ### A built copy, served on its own
 
@@ -84,14 +86,28 @@ for `npm run dev`, comes first.
 
 ## Check it
 
+`npm run typecheck` needs nothing more. The browser tests run beside the
+repository's own server, so they need the whole repository built, and the
+browsers. From the repository's root:
+
 ```sh
+npm ci
+npm run build
+cd examples/shopping-list
+npm ci
+npx playwright install chromium firefox
 npm run typecheck
 npm run test:browser
 ```
 
+To check the app against the packages of the same commit instead of the
+ones on npm, as CI does, run `npm run use-packed` before the last two. It
+replaces `@cromdb/client` and `@cromdb/vue` with tarballs packed from the
+repository's build, the files a release would publish, and changes neither
+`package.json` nor the lockfile. `npm ci` puts the ones from npm back.
+
 The browser tests build the app and run it in Chromium and Firefox beside
 a CromDB Server of their own, the repository's development server, with
 its stand-in login service and three people: Ada and Bob, who may change
-the lists, and Ivy, who may only read them. Install the browsers first
-with `npx playwright install chromium firefox`. Set `CROMDB_SCREENS` to a
+the lists, and Ivy, who may only read them. Set `CROMDB_SCREENS` to a
 folder to keep screenshots of each screen.

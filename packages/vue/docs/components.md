@@ -290,11 +290,13 @@ The shopping list's items, grouped and sorted:
 with
 
 ```ts
+import type { StoredDocument } from "@cromdb/client";
+
 const groups = [
   { key: "get", label: "To get" },
   { key: "cart", label: "In the cart" },
 ];
-const groupOf = (document) => (document.content.done === true ? "cart" : "get");
+const groupOf = (document: StoredDocument) => (document.content.done === true ? "cart" : "get");
 ```
 
 `CromTable` takes `columns` (`{ field, label, sortable?, format? }`), and

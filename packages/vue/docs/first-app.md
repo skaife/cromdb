@@ -52,14 +52,21 @@ session with the app's calls. The same host on another port is the same
 site, so `localhost:5173` and `localhost:8080` work together. Use the same
 host name in both: `localhost` and `127.0.0.1` are different sites.
 
+Sign out comes back to the app by way of the server, and the login service
+has to allow that address. In Keycloak: Clients, `cromdb`, add
+`http://localhost:8080/auth/logged-out` to Valid post logout redirect
+URIs, beside `http://localhost:8080/`, and Save. Without it, Sign out ends
+at Keycloak's page "Invalid redirect uri".
+
 **If CromDB runs on another machine**, such as a VM at `192.168.1.20`,
 whose public URL is `http://192.168.1.20:8080`: list
-`http://192.168.1.20:5173`, set `baseUrl` to `"http://192.168.1.20:8080"`
-in step 4, run the app with `npm run dev -- --host`, and open
-`http://192.168.1.20:5173`. The same IP address on another port is the
-same site; a different IP address is a different site. The server warns
-that a plain `http://` address leaves the machine: fine for a try on a
-network you trust, but use HTTPS for real.
+`http://192.168.1.20:5173`, register
+`http://192.168.1.20:8080/auth/logged-out`, set `baseUrl` to
+`"http://192.168.1.20:8080"` in step 4, run the app with
+`npm run dev -- --host`, and open `http://192.168.1.20:5173`. The same IP
+address on another port is the same site; a different IP address is a
+different site. The server warns that a plain `http://` address leaves the
+machine: fine for a try on a network you trust, but use HTTPS for real.
 
 ## 3. Make the project
 
@@ -239,8 +246,9 @@ form shows that version, and `alreadyMade` says who made the change.
 npm run dev
 ```
 
-Open `http://localhost:5173` and Sign in. Add a note, open it, change it,
-Save.
+Open `http://localhost:5173` and Sign in. If you are still signed in to
+the admin UI in this browser, the app knows you already and shows your
+name instead. Add a note, open it, change it, Save.
 
 ## What to try
 

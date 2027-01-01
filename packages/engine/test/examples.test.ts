@@ -27,7 +27,7 @@ function dedent(lines: readonly string[]): string[] {
   return lines.map((line) => line.slice(indent));
 }
 
-/** The ```ts blocks of the README, each as lines, with "cromdb" imports pointed at the source. */
+/** The ```ts blocks of the README, each as lines, with "cromdb" imports pointed at the source, and its file at the example's. */
 function readmeBlocks(): string[][] {
   const blocks: string[][] = [];
   let block: string[] | undefined;
@@ -40,7 +40,7 @@ function readmeBlocks(): string[][] {
       blocks.push(block);
       block = undefined;
     } else {
-      block.push(line.replace(/ from "cromdb";$/, ' from "../src/index.js";'));
+      block.push(line.replace(/ from "cromdb";$/, ' from "../src/index.js";').replace('SqliteAdapter.open("notes.db")', "SqliteAdapter.open(file)"));
     }
   }
   return blocks;

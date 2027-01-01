@@ -21,8 +21,8 @@ An embeddable, replicated, offline-first document database with vector-clock con
 > Don't rely on CromDB for data you can't afford to lose. The API may
 > change before 1.0.
 >
-> Next: moving databases made by 0.3.0 and earlier to user IDs, then
-> replica trust.
+> Next: indexes, for sorting, categories, distinct values and
+> "contains" in queries.
 
 ## CromDB Server
 
@@ -82,6 +82,17 @@ Requires Node 24.13.1 or newer, and is tested on Linux, Windows and macOS with N
 
 ## Quick start
 
+In a folder of its own:
+
+```sh
+mkdir notes
+cd notes
+npm init -y
+npm install cromdb
+```
+
+Put the three blocks of code below, one after the other, in a file called `notes.mts`, and run it with `node notes.mts`. Node runs TypeScript as it is, and `.mts` tells it the file is a module. The database is the file `notes.db` in the same folder: it stays there, so each run adds two more documents.
+
 Open a database file and a session. A session identifies its user by ID, such as the account ID your sign-in system gives. A new database admits only the session that created it, as its admin; the admin decides who else may read, edit and create documents.
 
 ```ts
@@ -90,7 +101,7 @@ import { Session, SqliteAdapter } from "cromdb";
 // Open (or create) a database file. A session identifies its user by
 // ID, such as an account ID from your sign-in system. A new database
 // admits only the session that created it, as its admin.
-const adapter = SqliteAdapter.open(file);
+const adapter = SqliteAdapter.open("notes.db");
 const alice = Session.withId("alice");
 const db = await alice.openDatabase(adapter);
 
@@ -148,14 +159,27 @@ do {
 } while (after !== undefined);
 ```
 
+The first run prints, with an ID of its own:
+
+```
+alice created 5f0c2f5e-3c53-4a0e-9d3b-6a1f0f5d7c21
+items now: milk, eggs
+alice sees 1 open note(s)
+bob sees: Groceries
+bob sees: Bob's list
+page 1: 2 document(s)
+```
+
 Pages are positions in the order (`createdAt`, then `id`), not a snapshot: each page is read when it is asked for. A document present for the whole pass is seen exactly once, one created during the pass shows up on a later page, and one deleted doesn't. A document that arrives by sync with an earlier `createdAt` than the pass has reached is missed by that pass. A page can hold fewer than `limit` documents and still have a `next`; only an undefined `next` means the end. The cursor works on any replica and after a restart, with the same filter.
 
 ## Replication
 
-Make a second replica, edit both, and sync:
+Make a second replica, edit both, and sync. This is a program of its own, with both replicas in memory: put it in `sync.mts` beside `notes.mts`, and run it with `node sync.mts`.
 
 ```ts
 import { Session, SqliteAdapter, sync } from "cromdb";
+
+const alice = Session.withId("alice");
 
 // The first replica, and an empty adapter for the second.
 const adapterA = SqliteAdapter.open(":memory:");
@@ -461,10 +485,12 @@ Everything public is exported from `packages/engine/src/index.ts`, and the doc c
 git clone https://github.com/skaife/cromdb.git
 cd cromdb
 npm install
+npm run build
 npm test
 npm run typecheck
-npm run build
 ```
+
+Build before the tests: the packages use each other's builds.
 
 ## License
 
