@@ -649,11 +649,12 @@ check out the new `server-vX.Y.Z`
 tag, run `npm ci` and `npm run build`, and start it again.
 
 Update the servers of a deployment one at a time, and wait until each one
-syncs again (its row on the Servers page) before the next. 0.7.1 and 0.8.0
-servers sync with each other meanwhile. One thing waits: where every server
-is linked only to one in the middle, a 0.7.1 server refuses that middle
-server's database after it got a new identity (an old file put back, or a new
-replica), until it is updated to 0.8.0 itself. Then it goes on by itself.
+syncs again (its row on the Servers page) before the next. 0.7.1, 0.8.0 and
+0.8.1 servers sync with each other meanwhile. One thing waits: where every
+server is linked only to one in the middle, a 0.7.1 server refuses that
+middle server's database after it got a new identity (an old file put back,
+or a new replica), until it is updated to 0.8.0 or later itself. Then it
+goes on by itself.
 
 ### Releasing
 

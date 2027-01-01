@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1
+
+A newer SQLite library and a corrected README. Nothing in the engine itself changed: no new level, no new format, and 0.9.0 and 0.9.1 replicas sync both ways as before.
+
+- better-sqlite3 13.2.0 is now the lowest version, with SQLite 3.54.1 (before: 13.0.3, with 3.53.4). Files written with either open with the other.
+- The README's quick start is corrected. It now starts from an empty folder, says which file to make and how to run it, and shows what it prints. The replication example is a program of its own.
+
 ## 0.9.0
 
 An old file of a replica that someone puts back in its place no longer has to cost anything: a bookmark notices it, the file goes on under a new instance ID, and it joins the other replicas again with everything it holds. No new level: 0.8.2 and 0.9.0 replicas sync both ways as before.

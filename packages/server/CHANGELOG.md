@@ -2,6 +2,25 @@
 
 CromDB Server, the `@cromdb/server` package and the `ghcr.io/skaife/cromdb-server` image. Each release is tagged `server-vX.Y.Z`. While it is 0.x, a release may change settings or behavior; this file says what to look out for.
 
+## 0.8.1
+
+Newer libraries, and corrected guides. The server itself works as before, and its API hasn't changed.
+
+To look out for:
+
+- Back up with 0.8.0 before you upgrade, as always.
+- Several servers: update one at a time, and wait until each syncs again before the next. 0.8.0 and 0.8.1 servers sync with each other.
+
+Changed:
+
+- SQLite is 3.54.1 (before: 3.53.4). This is engine 0.9.1 (see [its changes](https://github.com/skaife/cromdb/blob/main/packages/engine/CHANGELOG.md)).
+- The libraries for signing in (openid-client 6.9.1), for checking requests (ajv 8.21.0) and for telling whether an app is on the same site (tldts 7.6.10), and the one the admin UI's pages are built on (react-router 8.5.5), are newer.
+
+Corrected in the guides:
+
+- [Your first app](https://github.com/skaife/cromdb/blob/main/packages/vue/docs/first-app.md) and the shopping list example now say that the server's `/auth/logged-out` address must be registered with the login provider. Without it, Sign out ends on the provider's error page.
+- The Docker guide says where Keycloak 26.8.4 lists its realms.
+
 ## 0.8.0
 
 An old database file that someone puts back is noticed at the next start, and one button brings it up to date with everything that was saved in it.
